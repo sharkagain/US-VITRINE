@@ -1422,3 +1422,33 @@ textarea:focus-visible {
   margin: 8px 0;
   font-size: 13px;
 }
+/* Custom Russian upload labels keep native gallery/camera access without OS button text. */
+.admin .upload-label {
+  position: relative;
+  justify-content: center;
+  min-height: 82px;
+  cursor: pointer;
+  color: #fff;
+  font-size: 14px;
+}
+.admin .upload-label input[type='file'] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 1px;
+  padding: 0;
+  opacity: 0;
+  overflow: hidden;
+}
+.admin .upload-label:focus-within {
+  outline: 2px solid #999;
+  outline-offset: 3px;
+}
+.staff-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 52px;
+  font-size: 14px;
+}
