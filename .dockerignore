@@ -1,0 +1,13 @@
+.git
+node_modules
+data
+backups
+.env
+.env.*
+!.env.example
+test-results
+playwright-report
+docs/screenshots
+
+tests
+**/*.test.ts

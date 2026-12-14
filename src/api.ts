@@ -14,6 +14,8 @@ export async function api<T>(
     ...options,
     headers,
     credentials: 'same-origin',
+  }).catch(() => {
+    throw new Error('Нет соединения с сервером. Проверьте сеть и повторите.');
   });
   const data = await response
     .json()

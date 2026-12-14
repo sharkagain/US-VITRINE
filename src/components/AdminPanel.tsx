@@ -27,7 +27,7 @@ type Draft = {
 const initial: Draft = {
   sku: '',
   name: '',
-  brand: '',
+  brand: 'Не указан',
   category: 'Одежда',
   description: '',
   condition: 'Новый · с бирками',

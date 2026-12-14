@@ -1,4 +1,5 @@
 import { z } from 'zod';
+z.config(z.locales.ru());
 const text = (max: number) => z.string().trim().min(1).max(max);
 export const managerSchema = z
   .string()

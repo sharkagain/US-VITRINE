@@ -379,14 +379,20 @@ export function createApp(config: Config) {
     rateLimit({ windowMs: 60000, limit: 20, legacyHeaders: false }),
     (_req, res, next) => {
       if (imageJobs >= 2)
-        return res
-          .status(429)
-          .json({
-            error:
-              'Обрабатываем другие фотографии. Повторите через несколько секунд.',
-          });
+        return res.status(429).json({
+          error:
+            'Обрабатываем другие фотографии. Повторите через несколько секунд.',
+        });
       imageJobs++;
-      res.once('finish', () => imageJobs--);
+      let released = false;
+      const release = () => {
+        if (!released) {
+          imageJobs--;
+          released = true;
+        }
+      };
+      res.once('finish', release);
+      res.once('close', release);
       next();
     },
     upload.single('image'),
@@ -516,6 +522,10 @@ export function createApp(config: Config) {
   app.use(express.static(path.resolve('dist'), { index: false }));
   app.get('/', (_req, res) => res.sendFile(path.resolve('dist/index.html')));
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof SyntaxError)
+      return res
+        .status(400)
+        .json({ error: 'Некорректный формат данных запроса' });
     if (err instanceof ZodError)
       return res.status(400).json({
         error: err.issues

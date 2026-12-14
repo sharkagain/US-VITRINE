@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import request from 'supertest';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createHmac } from 'node:crypto';
@@ -388,6 +388,10 @@ describe('Ассортимент, фотографии и оформление',
     await expect(restoreBackup(snapshot, target)).rejects.toThrow(
       'пустой каталог',
     );
+    await writeFile(path.join(snapshot, photo.body.url.slice(1)), 'corrupted');
+    await expect(
+      restoreBackup(snapshot, path.join(directory, 'invalid-restore')),
+    ).rejects.toThrow('Повреждён');
     expect(restarted.store.get(p.id)).toBeDefined();
   });
 });

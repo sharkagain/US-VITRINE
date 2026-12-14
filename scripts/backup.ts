@@ -7,6 +7,7 @@ import {
   rm,
   readFile,
   readdir,
+  access,
 } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
@@ -26,10 +27,19 @@ export async function makeBackup(dataDir: string, targetDir: string) {
     // Session cookies and CSRF tokens must not survive a restoration.
     const snapshot = new DatabaseSync(path.join(staging, 'store.sqlite'));
     snapshot.exec('DELETE FROM sessions; PRAGMA journal_mode=DELETE;');
+    const references = (
+      snapshot.prepare('SELECT data FROM products').all() as { data: string }[]
+    ).flatMap((row) =>
+      (JSON.parse(row.data).images as string[]).filter((image) =>
+        image.startsWith('/uploads/'),
+      ),
+    );
     snapshot.close();
     await cp(path.join(dataDir, 'uploads'), path.join(staging, 'uploads'), {
       recursive: true,
     });
+    for (const image of references)
+      await access(path.join(staging, image.slice(1)));
     const files = [
       'store.sqlite',
       ...(await readdir(path.join(staging, 'uploads'))).map(
