@@ -1,0 +1,28 @@
+import type { Session } from '../shared/types';
+let csrfToken = '',
+  sessionToken = '';
+export async function api<T>(
+  url: string,
+  options: RequestInit = {},
+): Promise<T> {
+  const headers = new Headers(options.headers);
+  if (options.body && !(options.body instanceof FormData))
+    headers.set('Content-Type', 'application/json');
+  if (sessionToken) headers.set('Authorization', `Bearer ${sessionToken}`);
+  if (csrfToken) headers.set('X-CSRF-Token', csrfToken);
+  const response = await fetch(url, {
+    ...options,
+    headers,
+    credentials: 'same-origin',
+  });
+  const data = await response
+    .json()
+    .catch(() => ({ error: 'Некорректный ответ сервера' }));
+  if (!response.ok) throw new Error(data.error ?? 'Сервис временно недоступен');
+  return data as T;
+}
+export function applySession(value: Session) {
+  csrfToken = value.csrfToken ?? '';
+  sessionToken = value.sessionToken ?? '';
+  return value;
+}

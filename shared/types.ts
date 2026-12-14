@@ -1,0 +1,57 @@
+export type Product = {
+  id: string;
+  sku: string;
+  brand: string;
+  name: string;
+  category: string;
+  price: number;
+  oldPrice?: number;
+  sizes: string[];
+  stock: Record<string, number>;
+  condition: string;
+  description: string;
+  images: string[];
+  published: boolean;
+  isDemo: boolean;
+  availability: 'available' | 'sold_out';
+  createdAt: string;
+  updatedAt: string;
+  version: number;
+};
+export type CartItem = {
+  id: string;
+  size: string;
+  quantity: number;
+  unitPrice?: number;
+};
+export type User = {
+  id: number;
+  first_name: string;
+  last_name?: string;
+  username?: string;
+};
+export type Session = {
+  user: User | null;
+  isAdmin: boolean;
+  csrfToken?: string;
+  sessionToken?: string;
+};
+export type Settings = { manager: string; allowDemo: boolean };
+export type Catalog = {
+  products: Product[];
+  brands: string[];
+  categories: string[];
+  settings: Settings;
+};
+export type Quote = {
+  ok: boolean;
+  issues: {
+    id: string;
+    message: string;
+    price?: number;
+    availableQuantity?: number;
+  }[];
+  total: number;
+  message: string;
+  url: string | null;
+};

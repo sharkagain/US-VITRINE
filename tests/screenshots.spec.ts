@@ -47,6 +47,19 @@ test('мобильные экраны 393 × 852: каталог, товар и 
   };
   await capture('catalog');
   await page
+    .getByRole('button', { name: 'Добавить в избранное: Кроссовки Court Low' })
+    .click();
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: 'Избранное', exact: true })
+    .click();
+  await capture('favorites');
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: 'Каталог', exact: true })
+    .click();
+
+  await page
     .getByRole('button', { name: 'Выбрать размер: Кроссовки Court Low' })
     .click();
   await page.getByRole('button', { name: '42', exact: true }).click();

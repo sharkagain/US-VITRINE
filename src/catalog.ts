@@ -1,16 +1,16 @@
-export type Product = {
-  id: string;
-  brand: string;
-  name: string;
-  category: string;
-  price: number;
-  oldPrice?: number;
-  sizes: string[];
-  condition: string;
-  description: string;
-  images: string[];
-};
-export const demoProducts: Product[] = [
+import type { Product, CartItem } from '../shared/types';
+export type { Product, CartItem } from '../shared/types';
+const fixtures: Omit<
+  Product,
+  | 'sku'
+  | 'stock'
+  | 'published'
+  | 'isDemo'
+  | 'availability'
+  | 'createdAt'
+  | 'updatedAt'
+  | 'version'
+>[] = [
   {
     id: 'nk-01',
     brand: 'НЕ УКАЗАН',
@@ -21,7 +21,7 @@ export const demoProducts: Product[] = [
     condition: 'Новый · с коробкой',
     description:
       'Низкий силуэт и спокойная палитра для повседневных образов. Демонстрационная карточка: наличие и характеристики условные.',
-    images: ['/images/shoe-1.jpg', '/images/shoe-2.jpg'],
+    images: ['/images/shoe-white1.png'],
   },
   {
     id: 'nb-02',
@@ -33,7 +33,7 @@ export const demoProducts: Product[] = [
     condition: 'Новый · с коробкой',
     description:
       'Низкие кроссовки с замшевыми вставками и светлой подошвой. Комфорт на каждый день. Демонстрационный товар.',
-    images: ['/images/shoe-3.jpg'],
+    images: ['/images/shoe-white2.png'],
   },
   {
     id: 'st-03',
@@ -70,7 +70,7 @@ export const demoProducts: Product[] = [
     condition: 'Новый · с коробкой',
     description:
       'Чистые линии и универсальный низкий силуэт. Классика, которая работает с любым образом. Демонстрационный товар.',
-    images: ['/images/shoe-4.jpg'],
+    images: ['/images/shoe-white3.png'],
   },
   {
     id: 'ac-06',
@@ -110,11 +110,24 @@ export const demoProducts: Product[] = [
     images: ['/images/bag.jpg'],
   },
 ];
-// Replace this adapter with an HTTP implementation when the backend is ready.
+export const demoProducts: Product[] = fixtures.map((p) => ({
+  ...p,
+  sku: `DEMO-${p.id.toUpperCase()}`,
+  stock: Object.fromEntries(p.sizes.map((s) => [s, 10])),
+  published: true,
+  isDemo: true,
+  availability: 'available',
+  createdAt: '2026-12-14T00:00:00.000Z',
+  updatedAt: '2026-12-14T00:00:00.000Z',
+  version: 1,
+}));
 export const catalogRepository = {
-  list: async (): Promise<Product[]> => demoProducts,
+  list: async (): Promise<Product[]> => {
+    const response = await fetch('/api/catalog');
+    if (!response.ok) throw new Error('Каталог недоступен');
+    return (await response.json()).products;
+  },
 };
-export type CartItem = { id: string; size: string; quantity: number };
 export const money = (n: number) =>
   new Intl.NumberFormat('ru-RU', {
     style: 'currency',

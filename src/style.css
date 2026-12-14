@@ -1031,3 +1031,394 @@ dialog::backdrop {
   padding: 0;
   mix-blend-mode: normal;
 }
+/* Shared dark theme for the storefront and staff workspace. */
+:root {
+  color: #fff;
+  background: #090909;
+  color-scheme: dark;
+  --bg: #090909;
+  --surface: #141414;
+  --input: #1c1c1c;
+  --muted: #999;
+  --line: #292929;
+}
+body,
+header,
+main {
+  background: var(--bg);
+  color: #fff;
+}
+.wordmark,
+.wordmark span {
+  font-size: 26px;
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: -1px;
+  color: #fff;
+}
+.wordmark {
+  gap: 7px;
+  align-items: baseline;
+}
+.search,
+.filter-button,
+.category-row button,
+.badge {
+  background: var(--input);
+  color: var(--muted);
+}
+.search input {
+  color: #fff;
+}
+.search input::placeholder {
+  color: var(--muted);
+}
+.category-row button.selected,
+.primary {
+  background: #fff;
+  color: #090909;
+}
+.primary:active {
+  background: #ddd;
+}
+.filter-button.has-filters:after {
+  background: white;
+}
+.brand,
+.sizes,
+.prices del,
+.cart-item p,
+.empty p,
+.catalog-status,
+.profile p,
+.detail-info p,
+.detail-info small,
+.detail-info .condition,
+.copy-order,
+.order-preview,
+.reset,
+.summary > p,
+.summary > div,
+.detail-favorite {
+  color: var(--muted);
+}
+.product-info h3,
+.prices strong,
+.summary .summary-total,
+.profile-links button {
+  color: white;
+}
+.choose-size,
+.quantity,
+.size-options button,
+.profile-links button,
+.profile details,
+.cart-item {
+  border-color: var(--line);
+}
+.choose-size:active {
+  background: var(--input);
+}
+.results-line {
+  color: var(--muted);
+}
+.bottom-nav {
+  background: #090909f5;
+  border-color: var(--line);
+}
+.bottom-nav button {
+  color: var(--muted);
+}
+.bottom-nav button.active {
+  color: #fff;
+}
+.bottom-nav b,
+.counter {
+  background: #fff;
+  color: #090909;
+  border-color: var(--bg);
+}
+.product-visual,
+.gallery,
+.cart-item > button:first-child {
+  background: #fff;
+}
+.product-visual img,
+.gallery > img,
+.cart-item > button:first-child img {
+  object-fit: contain;
+  mix-blend-mode: normal;
+  padding: 12px;
+}
+.product-visual img[src*='shoe'],
+.gallery img[src*='shoe'],
+.cart-item > button:first-child img[src*='shoe'] {
+  object-fit: contain;
+  padding: 12px;
+  mix-blend-mode: normal;
+}
+.favorite {
+  color: #111;
+}
+.favorite svg {
+  filter: none;
+}
+.product-tag {
+  background: #f3f3f3;
+  color: #222;
+}
+.gallery-disclaimer {
+  background: #f3f3f3;
+  color: #555;
+}
+.gallery-controls {
+  color: #111;
+}
+.gallery-controls > span,
+.gallery-controls > button {
+  background: #f3f3f3;
+}
+.gallery-dots button:before {
+  border-color: #111;
+}
+.gallery-dots button[aria-pressed='true']:before {
+  background: #111;
+}
+dialog {
+  background: var(--surface);
+  color: white;
+}
+.close-dialog {
+  background: var(--input);
+  color: #fff;
+}
+.size-options button {
+  background: var(--input);
+  color: #fff;
+}
+.size-options button.selected {
+  background: #fff;
+  color: #090909;
+  border-color: #fff;
+}
+.filter-dialog select,
+.order-preview textarea {
+  background: var(--input);
+  color: white;
+  border-color: var(--line);
+}
+.filter-dialog input[type='range'] {
+  accent-color: #fff;
+}
+.toast {
+  background: #fff;
+  color: #090909;
+}
+.summary .primary {
+  color: #090909;
+}
+.summary-total strong {
+  color: white;
+}
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+summary:focus-visible,
+textarea:focus-visible {
+  outline-color: #aaa;
+}
+.gallery:focus-visible {
+  outline-color: #111;
+}
+.admin {
+  padding: 16px;
+}
+.admin label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  margin: 14px 0;
+  color: #999;
+}
+.admin input,
+.admin textarea,
+.admin select {
+  width: 100%;
+  min-height: 44px;
+  background: var(--input);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: white;
+  padding: 11px;
+  font-size: 16px;
+}
+.admin textarea {
+  min-height: 90px;
+  resize: vertical;
+}
+.admin .row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.admin .row > * {
+  flex: 1;
+  min-width: 0;
+}
+.admin button {
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font-size: 13px;
+}
+.admin .primary {
+  border: 0;
+  width: 100%;
+  margin-top: 16px;
+}
+.admin .tabs {
+  display: flex;
+  gap: 5px;
+  overflow: auto;
+  margin: 18px 0;
+}
+.admin .tabs button {
+  white-space: nowrap;
+}
+.admin .tabs .selected {
+  background: white;
+  color: #111;
+}
+.admin-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 14px;
+  border-radius: 8px;
+  margin: 12px 0;
+}
+.admin-card h3 {
+  font-size: 15px;
+  margin-bottom: 8px;
+}
+.admin-card p {
+  color: #999;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.admin .notice,
+.checkout-notice {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 12px;
+  margin: 12px 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #ddd;
+}
+.admin .error {
+  color: #ffb5b5;
+}
+.admin h2 {
+  font-size: 24px;
+}
+.admin .photo-list {
+  display: flex;
+  gap: 8px;
+  overflow: auto;
+}
+.admin .photo-list > div {
+  flex: 0 0 90px;
+}
+.admin .photo-list img {
+  width: 90px;
+  height: 90px;
+  object-fit: contain;
+  background: white;
+  border-radius: 4px;
+}
+.admin input[type='checkbox'] {
+  width: 22px;
+  min-height: 22px;
+  accent-color: white;
+}
+.admin .check {
+  flex-direction: row;
+  align-items: center;
+}
+.staff-link {
+  border: 1px solid var(--line) !important;
+  border-radius: 6px;
+  padding: 14px !important;
+  margin-bottom: 16px;
+}
+.unavailable {
+  font-size: 11px;
+  color: #999;
+  margin: 8px 0;
+}
+.stock-size {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+.stock-size span {
+  min-width: 40px;
+}
+.admin .stock-size input {
+  width: 90px;
+}
+.upload-label {
+  border: 1px dashed #555;
+  padding: 14px;
+  border-radius: 6px;
+}
+.demo-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #999;
+  font-size: 11px;
+  margin: 0 0 10px;
+}
+.demo-switch button {
+  min-height: 30px;
+  padding: 6px 10px;
+  background: var(--input);
+  border-radius: 4px;
+}
+.demo-switch button[aria-pressed='true'] {
+  color: white;
+  border: 1px solid #555;
+}
+.product-info .prices {
+  color: #fff;
+}
+.admin-card .stock-size {
+  display: inline-flex;
+  flex-direction: row;
+  width: calc(50% - 6px);
+  margin: 10px 6px 6px 0;
+  gap: 6px;
+}
+.admin-card .stock-size input {
+  min-height: 40px;
+  width: 78px;
+}
+.admin-card .stock-size span {
+  min-width: 30px;
+}
+.size-options button:disabled {
+  text-decoration: line-through;
+}
+.checkout-notice {
+  display: block !important;
+  color: #ddd !important;
+}
+.checkout-notice p {
+  margin: 8px 0;
+  font-size: 13px;
+}

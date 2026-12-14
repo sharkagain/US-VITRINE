@@ -55,48 +55,16 @@ test('галерея, два размера и копирование заказ
     .getByRole('button', { name: 'Открыть Кроссовки Court Low' })
     .click();
   const gallery = page.getByRole('region', { name: 'Фотографии товара' });
-  await page.getByRole('button', { name: 'Следующее фото' }).click();
   await expect(gallery.locator('img')).toHaveAttribute(
     'src',
-    '/images/shoe-2.jpg',
+    '/images/shoe-white1.png',
   );
-  if (test.info().project.name === 'mobile') {
-    await gallery.evaluate((element) => {
-      const start = new Touch({
-        identifier: 1,
-        target: element,
-        clientX: 240,
-        clientY: 100,
-      });
-      const end = new Touch({
-        identifier: 1,
-        target: element,
-        clientX: 330,
-        clientY: 105,
-      });
-      element.dispatchEvent(
-        new TouchEvent('touchstart', { bubbles: true, touches: [start] }),
-      );
-      element.dispatchEvent(
-        new TouchEvent('touchend', { bubbles: true, changedTouches: [end] }),
-      );
-    });
-    await expect(gallery.locator('img')).toHaveAttribute(
-      'src',
-      '/images/shoe-1.jpg',
-    );
-    await page.getByRole('button', { name: 'Следующее фото' }).click();
-  }
   await gallery.focus();
   await page.keyboard.press('ArrowLeft');
   await expect(gallery.locator('img')).toHaveAttribute(
     'src',
-    '/images/shoe-1.jpg',
+    '/images/shoe-white1.png',
   );
-  await page.getByRole('button', { name: 'Фото 2', exact: true }).click();
-  await expect(
-    page.getByRole('button', { name: 'Фото 2', exact: true }),
-  ).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: '42', exact: true }).click();
   await page
     .getByRole('button', { name: 'Добавить в корзину', exact: true })
@@ -116,8 +84,8 @@ test('галерея, два размера и копирование заказ
   await page.getByRole('button', { name: 'Скопировать текст заказа' }).click();
   await expect(page.locator('.toast')).toContainText('Текст заказа скопирован');
   const copied = await page.evaluate(() => navigator.clipboard.readText());
-  expect(copied).toContain('размер 42');
-  expect(copied).toContain('размер 43');
+  expect(copied).toContain('Размер: 42');
+  expect(copied).toContain('Размер: 43');
   await page.getByText('Посмотреть текст заказа', { exact: true }).click();
   await expect(page.getByLabel('Текст заказа')).toHaveValue(copied);
   await expect(page.locator('.cart-item')).toHaveCount(2);
@@ -130,13 +98,14 @@ test('повреждённое хранилище и недоступное из
     localStorage.setItem('vitrina:cart:v1', '{broken');
     localStorage.setItem('vitrina:favorites:v1', JSON.stringify(['missing']));
   });
-  await page.route('**/images/shoe-1.jpg', (route) => route.abort());
+  await page.route('**/images/shoe-white1.png', (route) => route.abort());
   await page.goto('/');
   await expect(page.locator('.product-card')).toHaveCount(8);
-  await expect(page.locator('.product-card img').first()).toHaveAttribute(
-    'src',
-    '/placeholder.svg',
-  );
+  await expect(
+    page
+      .getByRole('button', { name: 'Открыть Кроссовки Court Low', exact: true })
+      .locator('img'),
+  ).toHaveAttribute('src', '/placeholder.svg');
   await page
     .getByRole('navigation')
     .getByRole('button', { name: /Корзина/ })
@@ -181,5 +150,5 @@ test('запрет буфера обмена оставляет доступны
   await page.getByRole('button', { name: 'Скопировать текст заказа' }).click();
   await expect(page.locator('.toast')).toContainText('Копирование недоступно');
   await page.getByText('Посмотреть текст заказа', { exact: true }).click();
-  await expect(page.getByLabel('Текст заказа')).toHaveValue(/размер 42/);
+  await expect(page.getByLabel('Текст заказа')).toHaveValue(/Размер: 42/);
 });

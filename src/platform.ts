@@ -7,6 +7,11 @@ type Telegram = {
   openTelegramLink: (url: string) => void;
   HapticFeedback?: { impactOccurred: (style: 'light') => void };
   initData?: string;
+  requestFullscreen?: () => void;
+  isVersionAtLeast?: (version: string) => boolean;
+  setHeaderColor?: (color: string) => void;
+  setBackgroundColor?: (color: string) => void;
+  setBottomBarColor?: (color: string) => void;
   BackButton?: {
     show: () => void;
     hide: () => void;
@@ -71,6 +76,11 @@ export function useTelegram() {
       try {
         next.ready();
         next.expand();
+        next.setHeaderColor?.('#090909');
+        next.setBackgroundColor?.('#090909');
+        if (next.isVersionAtLeast?.('7.10'))
+          next.setBottomBarColor?.('#090909');
+        if (next.isVersionAtLeast?.('8.0')) next.requestFullscreen?.();
         next.onEvent?.('safeAreaChanged', syncInsets);
         next.onEvent?.('contentSafeAreaChanged', syncInsets);
         syncInsets();

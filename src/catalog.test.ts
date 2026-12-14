@@ -27,8 +27,8 @@ describe('Сохранённые данные', () => {
     for (const v of [
       null,
       {},
-      [{ id: 'missing', size: '42', quantity: 1 }],
-      [{ id: 'nk-01', size: 'XXL', quantity: 1 }],
+      [{ id: '', size: '42', quantity: 1 }],
+      [{ id: 'nk-01', size: '', quantity: 1 }],
       [{ id: 'nk-01', size: '42', quantity: -1 }],
       [{ id: 'nk-01', size: '42', quantity: 1.5 }],
     ])
@@ -36,7 +36,8 @@ describe('Сохранённые данные', () => {
   });
   it('проверяет избранное', () => {
     expect(validFavorites([demoProducts[0].id])).toBe(true);
-    expect(validFavorites(['missing'])).toBe(false);
+    expect(validFavorites(['new-server-id'])).toBe(true);
+    expect(validFavorites([''])).toBe(false);
   });
   it('работает без доступного хранилища', () =>
     expect(readSaved('x', [], validCart)).toEqual([]));

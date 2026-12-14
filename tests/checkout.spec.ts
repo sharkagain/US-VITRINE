@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { testInitData } from './telegram-fixture';
 
 test('поздний SDK, safe area, BackButton и заказ менеджеру', async ({
   page,
@@ -13,7 +14,7 @@ test('поздний SDK, safe area, BackButton и заказ менеджеру
       await released;
       await route.fulfill({
         contentType: 'application/javascript',
-        body: `window.calls={ready:0,expanded:0,haptic:0,links:[],back:null};window.Telegram={WebApp:{initData:'test',ready(){window.calls.ready++},expand(){window.calls.expanded++},safeAreaInset:{top:10,bottom:12,left:0,right:0},contentSafeAreaInset:{top:15,bottom:0,left:0,right:0},BackButton:{show(){},hide(){},onClick(fn){window.calls.back=fn},offClick(){window.calls.back=null}},HapticFeedback:{impactOccurred(){window.calls.haptic++}},openTelegramLink(url){window.calls.links.push(url)}}};`,
+        body: `window.calls={ready:0,expanded:0,haptic:0,links:[],back:null};window.Telegram={WebApp:{initData:${JSON.stringify(testInitData())},ready(){window.calls.ready++},expand(){window.calls.expanded++},safeAreaInset:{top:10,bottom:12,left:0,right:0},contentSafeAreaInset:{top:15,bottom:0,left:0,right:0},BackButton:{show(){},hide(){},onClick(fn){window.calls.back=fn},offClick(){window.calls.back=null}},HapticFeedback:{impactOccurred(){window.calls.haptic++}},openTelegramLink(url){window.calls.links.push(url)}}};`,
       });
     },
   );
@@ -47,16 +48,19 @@ test('поздний SDK, safe area, BackButton и заказ менеджеру
     .getByRole('navigation')
     .getByRole('button', { name: /Корзина/ })
     .click();
-  const checkout = page.getByRole('link', {
+  const checkout = page.getByRole('button', {
     name: 'Оформить заказ с менеджером',
   });
-  const href = await checkout.getAttribute('href');
-  const url = new URL(href!);
+  await checkout.click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).calls.links.length))
+    .toBe(1);
+  const calls = await page.evaluate(() => (window as any).calls);
+  const href = calls.links[0];
+  const url = new URL(href);
   expect(url.hostname).toBe('t.me');
   expect(url.pathname).toBe('/vitrina_test_manager');
-  expect(url.searchParams.get('text')).toContain('размер 42');
-  await checkout.click();
-  const calls = await page.evaluate(() => (window as any).calls);
+  expect(url.searchParams.get('text')).toContain('Размер: 42');
   expect(calls.ready).toBeGreaterThan(0);
   expect(calls.expanded).toBeGreaterThan(0);
   expect(calls.haptic).toBeGreaterThan(0);

@@ -1,4 +1,4 @@
-import { demoProducts, type CartItem } from './catalog';
+import type { CartItem } from './catalog';
 
 export function readSaved<T>(
   key: string,
@@ -15,9 +15,7 @@ export function readSaved<T>(
 export const validFavorites = (v: unknown): v is string[] =>
   Array.isArray(v) &&
   new Set(v).size === v.length &&
-  v.every(
-    (id) => typeof id === 'string' && demoProducts.some((p) => p.id === id),
-  );
+  v.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 80);
 export const validCart = (v: unknown): v is CartItem[] => {
   if (!Array.isArray(v)) return false;
   const keys = new Set<string>();
@@ -39,8 +37,20 @@ export const validCart = (v: unknown): v is CartItem[] => {
       item.quantity > 99
     )
       return false;
-    const product = demoProducts.find((p) => p.id === item.id);
-    if (!product?.sizes.includes(item.size)) return false;
+    if (
+      !item.id.length ||
+      item.id.length > 80 ||
+      !item.size.length ||
+      item.size.length > 24
+    )
+      return false;
+    if (
+      'unitPrice' in item &&
+      (typeof item.unitPrice !== 'number' ||
+        !Number.isInteger(item.unitPrice) ||
+        item.unitPrice < 0)
+    )
+      return false;
     const key = JSON.stringify([item.id, item.size]);
     if (keys.has(key)) return false;
     keys.add(key);

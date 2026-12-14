@@ -1,0 +1,64 @@
+import { DatabaseSync, backup } from 'node:sqlite';
+import {
+  mkdir,
+  cp,
+  rename,
+  writeFile,
+  rm,
+  readFile,
+  readdir,
+} from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import path from 'node:path';
+
+// SQLite online backup includes committed WAL data. Uploaded media are immutable
+// and retained after product deletion, so the subsequent copy contains every reference.
+export async function makeBackup(dataDir: string, targetDir: string) {
+  await mkdir(targetDir, { recursive: true });
+  const name =
+    new Date().toISOString().replaceAll(':', '-') + '-' + process.pid;
+  const staging = path.join(targetDir, `.partial-${name}`),
+    destination = path.join(targetDir, name);
+  await mkdir(staging, { recursive: true });
+  const db = new DatabaseSync(path.join(dataDir, 'store.sqlite'));
+  try {
+    await backup(db, path.join(staging, 'store.sqlite'));
+    // Session cookies and CSRF tokens must not survive a restoration.
+    const snapshot = new DatabaseSync(path.join(staging, 'store.sqlite'));
+    snapshot.exec('DELETE FROM sessions; PRAGMA journal_mode=DELETE;');
+    snapshot.close();
+    await cp(path.join(dataDir, 'uploads'), path.join(staging, 'uploads'), {
+      recursive: true,
+    });
+    const files = [
+      'store.sqlite',
+      ...(await readdir(path.join(staging, 'uploads'))).map(
+        (f) => `uploads/${f}`,
+      ),
+    ];
+    const hashes: Record<string, string> = {};
+    for (const file of files)
+      hashes[file] = createHash('sha256')
+        .update(await readFile(path.join(staging, file)))
+        .digest('hex');
+    await writeFile(
+      path.join(staging, 'manifest.json'),
+      JSON.stringify({ createdAt: new Date().toISOString(), hashes }, null, 2),
+    );
+    await rename(staging, destination);
+    return destination;
+  } catch (e) {
+    await rm(staging, { recursive: true, force: true });
+    throw e;
+  } finally {
+    db.close();
+  }
+}
+if (import.meta.url === `file://${process.argv[1]}`) {
+  console.log(
+    await makeBackup(
+      process.env.DATA_DIR ?? 'data',
+      process.env.BACKUP_DIR ?? 'backups',
+    ),
+  );
+}

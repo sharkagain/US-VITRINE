@@ -7,3 +7,6 @@ test-results/
 playwright-report/
 
 *.tsbuildinfo
+data/
+backups/
+.env.test.local

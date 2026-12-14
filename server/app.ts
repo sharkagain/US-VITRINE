@@ -1,0 +1,551 @@
+import express, {
+  type Request,
+  type Response,
+  type NextFunction,
+} from 'express';
+import helmet from 'helmet';
+import { rateLimit } from 'express-rate-limit';
+import cookieParser from 'cookie-parser';
+import multer from 'multer';
+import sharp from 'sharp';
+import {
+  randomBytes,
+  randomUUID,
+  createHash,
+  timingSafeEqual,
+} from 'node:crypto';
+import { writeFile, unlink } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { z, ZodError } from 'zod';
+import { Store } from './database';
+import { verifyInitData } from './auth';
+import { productInput, managerSchema, quoteInput } from './schema';
+import type { Product, User } from '../shared/types';
+
+export type Config = {
+  dataDir: string;
+  botToken: string;
+  adminIds: number[];
+  publicUrl: string;
+  manager: string;
+  allowDemo: boolean;
+  production: boolean;
+  seed?: Product[];
+};
+type AuthRequest = Request & { identity?: { user: User; csrf: string } };
+export function createApp(config: Config) {
+  const store = new Store(config.dataDir),
+    app = express();
+  const base = config.publicUrl.replace(/\/$/, '');
+  if (config.production && !base.startsWith('https://'))
+    throw new Error('Production PUBLIC_URL должен использовать HTTPS');
+  if (!managerSchema.safeParse(config.manager).success)
+    throw new Error('Некорректный TELEGRAM_MANAGER');
+  if (config.seed && store.setting('demoSeeded') !== '1') {
+    for (const p of [...config.seed].reverse()) {
+      if (!store.get(p.id)) store.write({ ...p }, p.id);
+    }
+    store.setSetting('demoSeeded', '1');
+  }
+  app.disable('x-powered-by');
+  app.set('trust proxy', config.production ? 1 : false);
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'", 'https://telegram.org'],
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          imgSrc: ["'self'", 'data:', 'blob:'],
+          connectSrc: ["'self'"],
+          frameAncestors: [
+            'https://web.telegram.org',
+            'https://*.telegram.org',
+          ],
+          objectSrc: ["'none'"],
+          upgradeInsecureRequests: config.production ? [] : null,
+        },
+      },
+      crossOriginEmbedderPolicy: false,
+      frameguard: false,
+    }),
+  );
+  app.use(express.json({ limit: '256kb' }));
+  app.use(cookieParser());
+  app.use(
+    '/api',
+    rateLimit({
+      windowMs: 60000,
+      limit: 300,
+      standardHeaders: 'draft-7',
+      legacyHeaders: false,
+    }),
+  );
+  app.use('/api', (_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
+  const hashToken = (value: string) =>
+    createHash('sha256').update(value).digest('hex');
+  function identity(req: AuthRequest, _res: Response, next: NextFunction) {
+    const bearer = req.get('authorization');
+    const token = bearer?.startsWith('Bearer ')
+      ? bearer.slice(7)
+      : req.cookies?.vitrina_session;
+    if (typeof token === 'string' && token.length === 64) {
+      const row = store.db
+        .prepare('SELECT user,csrf FROM sessions WHERE token=? AND expires>?')
+        .get(hashToken(token), Date.now()) as
+        { user: string; csrf: string } | undefined;
+      if (row) req.identity = { user: JSON.parse(row.user), csrf: row.csrf };
+    }
+    next();
+  }
+  app.use('/api', identity);
+  const staff = (req: AuthRequest, res: Response, next: NextFunction) => {
+    if (!req.identity)
+      return res.status(401).json({
+        error:
+          'Откройте приложение из Telegram и войдите в аккаунт сотрудника.',
+      });
+    if (!config.adminIds.includes(req.identity.user.id))
+      return res.status(403).json({ error: 'У вас нет прав сотрудника.' });
+    if (!['GET', 'HEAD'].includes(req.method)) {
+      const origin = req.get('origin');
+      if (origin && origin !== new URL(base).origin)
+        return res.status(403).json({ error: 'Недопустимый источник запроса' });
+      const csrf = req.get('x-csrf-token') ?? '';
+      if (
+        !/^[a-f0-9]{64}$/.test(csrf) ||
+        !timingSafeEqual(Buffer.from(csrf), Buffer.from(req.identity.csrf))
+      )
+        return res.status(403).json({ error: 'Недействительный CSRF-токен' });
+    }
+    next();
+  };
+  app.get('/api/health', (_req, res) => {
+    store.db.prepare('SELECT 1').get();
+    res.json({ ok: true });
+  });
+  app.post(
+    '/api/auth/telegram',
+    rateLimit({ windowMs: 60000, limit: 20, legacyHeaders: false }),
+    (req: AuthRequest, res) => {
+      try {
+        const { initData } = z
+          .object({ initData: z.string().max(16384) })
+          .parse(req.body);
+        const origin = req.get('origin');
+        if (origin && origin !== new URL(base).origin)
+          return res
+            .status(403)
+            .json({ error: 'Недопустимый источник запроса' });
+        const user = verifyInitData(initData, config.botToken),
+          token = randomBytes(32).toString('hex'),
+          csrf = randomBytes(32).toString('hex');
+        store.db
+          .prepare('DELETE FROM sessions WHERE expires<?')
+          .run(Date.now());
+        if (req.cookies?.vitrina_session)
+          store.db
+            .prepare('DELETE FROM sessions WHERE token=?')
+            .run(hashToken(req.cookies.vitrina_session));
+        store.db
+          .prepare(
+            'INSERT INTO sessions(token,user,csrf,expires) VALUES(?,?,?,?)',
+          )
+          .run(
+            hashToken(token),
+            JSON.stringify(user),
+            csrf,
+            Date.now() + 8 * 3600000,
+          );
+        res.cookie('vitrina_session', token, {
+          httpOnly: true,
+          secure: config.production,
+          sameSite: config.production ? 'none' : 'lax',
+          maxAge: 8 * 3600000,
+          path: '/api',
+        });
+        res.json({
+          user,
+          isAdmin: config.adminIds.includes(user.id),
+          csrfToken: csrf,
+          sessionToken: token,
+        });
+      } catch {
+        res.status(401).json({
+          error: 'Не удалось подтвердить Telegram. Откройте Mini App заново.',
+        });
+      }
+    },
+  );
+  app.get('/api/session', (req: AuthRequest, res) =>
+    res.json({
+      user: req.identity?.user ?? null,
+      isAdmin: !!req.identity && config.adminIds.includes(req.identity.user.id),
+      csrfToken: req.identity?.csrf,
+    }),
+  );
+  app.post('/api/logout', (req: AuthRequest, res) => {
+    if (req.identity && req.get('x-csrf-token') !== req.identity.csrf)
+      return res.sendStatus(403);
+    const origin = req.get('origin');
+    if (origin && origin !== new URL(base).origin) return res.sendStatus(403);
+    const bearer = req.get('authorization');
+    const token = bearer?.startsWith('Bearer ')
+      ? bearer.slice(7)
+      : req.cookies?.vitrina_session;
+    if (typeof token === 'string')
+      store.db
+        .prepare('DELETE FROM sessions WHERE token=?')
+        .run(hashToken(token));
+    res.clearCookie('vitrina_session', { path: '/api' }).json({ ok: true });
+  });
+  app.get('/api/catalog', (req, res) => {
+    const demo = req.query.mode === 'demo';
+    if (demo && !config.allowDemo)
+      return res
+        .status(404)
+        .json({ error: 'Демонстрационный каталог выключен' });
+    const products = store
+      .list()
+      .filter((p) => p.published && p.isDemo === demo);
+    res.json({
+      products,
+      brands: [...new Set(products.map((p) => p.brand))],
+      categories: store.tags('categories'),
+      settings: {
+        manager: store.setting('manager', config.manager),
+        allowDemo: config.allowDemo,
+      },
+    });
+  });
+  app.post('/api/cart/quote', (req, res) => {
+    const { items } = quoteInput.parse(req.body);
+    const issues: {
+        id: string;
+        message: string;
+        price?: number;
+        availableQuantity?: number;
+      }[] = [],
+      lines: string[] = [];
+    let total = 0;
+    for (const item of items) {
+      const p = store.get(item.id);
+      if (!p || !p.published || (p.isDemo && !config.allowDemo)) {
+        issues.push({
+          id: item.id,
+          message: 'Товар больше недоступен',
+          availableQuantity: 0,
+        });
+        continue;
+      }
+      const stock = Object.hasOwn(p.stock, item.size) ? p.stock[item.size] : 0;
+      if (stock < item.quantity)
+        issues.push({
+          id: p.id,
+          message: `${p.name}, ${item.size}: доступно ${stock} шт.`,
+          availableQuantity: stock,
+        });
+      if (item.expectedPrice !== undefined && item.expectedPrice !== p.price)
+        issues.push({
+          id: p.id,
+          message: `Цена ${p.name} изменилась: ${p.price.toLocaleString('ru-RU')} ₽`,
+          price: p.price,
+        });
+      const cost = p.price * item.quantity;
+      total += cost;
+      lines.push(
+        `${p.name} (${p.brand})\nАртикул: ${p.sku}\nРазмер: ${item.size} · ${item.quantity} шт. × ${p.price.toLocaleString('ru-RU')} ₽ = ${cost.toLocaleString('ru-RU')} ₽\n${base}/?product=${encodeURIComponent(p.id)}${p.isDemo ? '&mode=demo' : ''}`,
+      );
+    }
+    if (new Set(items.map((i) => store.get(i.id)?.isDemo)).size > 1)
+      issues.push({
+        id: 'cart',
+        message: 'Демонстрационные и коммерческие товары оформляются отдельно',
+      });
+    const manager = store.setting('manager', config.manager);
+    const isDemo = items.some((i) => store.get(i.id)?.isDemo);
+    const message = `Здравствуйте! Хочу оформить заказ ВИТРИНА US${isDemo ? ' (демонстрационный каталог)' : ''}:\n\n${lines.join('\n\n')}\n\nИтого: ${total.toLocaleString('ru-RU')} ₽\nПодскажите, пожалуйста, наличие, оплату и доставку.`;
+    res.json({
+      ok: issues.length === 0,
+      issues,
+      total,
+      message,
+      url:
+        issues.length === 0 && manager
+          ? `https://t.me/${manager}?text=${encodeURIComponent(message)}`
+          : null,
+    });
+  });
+  app.use('/api/admin', staff);
+  app.get('/api/admin/products', (_req, res) =>
+    res.json({
+      products: store.list(),
+      brands: store.tags('brands'),
+      categories: store.tags('categories'),
+      manager: store.setting('manager', config.manager),
+    }),
+  );
+  function validateImages(input: z.infer<typeof productInput>) {
+    for (const image of input.images) {
+      if (image.startsWith('/images/')) {
+        if (
+          !input.isDemo ||
+          !existsSync(path.resolve('public', image.slice(1)))
+        )
+          throw Object.assign(
+            new Error('Для реального товара загрузите собственные фотографии'),
+            { status: 400 },
+          );
+      } else if (
+        !store.db.prepare('SELECT path FROM media WHERE path=?').get(image) ||
+        !existsSync(path.join(config.dataDir, image.slice(1)))
+      )
+        throw Object.assign(new Error('Фотография не найдена'), {
+          status: 400,
+        });
+    }
+  }
+  app.post('/api/admin/products', (req: AuthRequest, res) => {
+    const input = productInput.parse(req.body);
+    validateImages(input);
+    const p = store.write(input);
+    store.audit(req.identity!.user, 'create', p.id);
+    res.status(201).json(p);
+  });
+  app.put('/api/admin/products/:id', (req: AuthRequest, res) => {
+    const { version, ...raw } = z
+      .object({ version: z.number().int().positive() })
+      .passthrough()
+      .parse(req.body);
+    const input = productInput.parse(raw);
+    validateImages(input);
+    const p = store.write(input, String(req.params.id), version);
+    store.audit(req.identity!.user, 'update', p.id);
+    res.json(p);
+  });
+  app.patch('/api/admin/products/:id/stock', (req: AuthRequest, res) => {
+    const { version, stock } = z
+      .object({
+        version: z.number().int().positive(),
+        stock: z.record(
+          z.string().min(1).max(24),
+          z.number().int().min(0).max(99999),
+        ),
+      })
+      .strict()
+      .parse(req.body);
+    const p = store.get(String(req.params.id));
+    if (!p) return res.sendStatus(404);
+    const {
+      id,
+      sizes,
+      availability,
+      createdAt,
+      updatedAt,
+      version: oldVersion,
+      ...input
+    } = p;
+    const value = store.write(
+      productInput.parse({ ...input, stock }),
+      p.id,
+      version,
+    );
+    store.audit(req.identity!.user, 'stock', p.id);
+    res.json(value);
+  });
+  app.delete('/api/admin/products/:id', (req: AuthRequest, res) => {
+    const { version } = z
+      .object({ version: z.number().int().positive() })
+      .parse(req.body);
+    const p = store.get(String(req.params.id));
+    if (!p) return res.sendStatus(404);
+    if (p.version !== version)
+      return res.status(409).json({ error: 'Товар изменён. Обновите список.' });
+    store.db.prepare('DELETE FROM products WHERE id=?').run(p.id);
+    store.audit(req.identity!.user, 'delete', p.id);
+    res.json({ ok: true });
+  });
+  const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 8 * 1024 * 1024, files: 1, fields: 0 },
+  });
+  let imageJobs = 0;
+  app.post(
+    '/api/admin/images',
+    rateLimit({ windowMs: 60000, limit: 20, legacyHeaders: false }),
+    (_req, res, next) => {
+      if (imageJobs >= 2)
+        return res
+          .status(429)
+          .json({
+            error:
+              'Обрабатываем другие фотографии. Повторите через несколько секунд.',
+          });
+      imageJobs++;
+      res.once('finish', () => imageJobs--);
+      next();
+    },
+    upload.single('image'),
+    async (req: AuthRequest, res) => {
+      if (!req.file)
+        return res.status(400).json({ error: 'Выберите фотографию' });
+      try {
+        const image = sharp(req.file.buffer, {
+            limitInputPixels: 25000000,
+            animated: false,
+          }),
+          meta = await image.metadata();
+        if (!['jpeg', 'png', 'webp', 'avif'].includes(meta.format ?? ''))
+          return res
+            .status(400)
+            .json({ error: 'Поддерживаются JPEG, PNG, WebP и AVIF' });
+        const name = `${randomUUID()}.webp`,
+          url = `/uploads/${name}`,
+          target = path.join(config.dataDir, 'uploads', name);
+        await image
+          .rotate()
+          .resize({
+            width: 1600,
+            height: 1600,
+            fit: 'inside',
+            withoutEnlargement: true,
+          })
+          .flatten({ background: '#fff' })
+          .webp({ quality: 82 })
+          .toFile(target);
+        try {
+          store.db
+            .prepare('INSERT INTO media(path,createdAt) VALUES(?,?)')
+            .run(url, new Date().toISOString());
+        } catch (e) {
+          await unlink(target);
+          throw e;
+        }
+        store.audit(req.identity!.user, 'upload', url);
+        res.status(201).json({ url });
+      } catch {
+        res.status(400).json({
+          error:
+            'Не удалось обработать фото. Выберите JPEG, PNG, WebP или AVIF до 8 МБ и 25 мегапикселей.',
+        });
+      }
+    },
+  );
+  app.put('/api/admin/settings', (req: AuthRequest, res) => {
+    const { manager } = z
+      .object({ manager: managerSchema })
+      .strict()
+      .parse(req.body);
+    store.setSetting('manager', manager);
+    store.audit(req.identity!.user, 'settings', 'manager');
+    res.json({ manager });
+  });
+  app.post('/api/admin/tags/:kind', (req: AuthRequest, res) => {
+    const kind = z.enum(['brands', 'categories']).parse(req.params.kind);
+    const { name } = z
+      .object({ name: z.string().trim().min(1).max(80) })
+      .parse(req.body);
+    store.addTag(kind, name);
+    store.audit(req.identity!.user, 'tag-create', `${kind}:${name}`);
+    res.status(201).json({ ok: true });
+  });
+  app.put('/api/admin/tags/:kind', (req: AuthRequest, res) => {
+    const kind = z.enum(['brands', 'categories']).parse(req.params.kind),
+      { name, newName } = z
+        .object({
+          name: z.string().min(1).max(80),
+          newName: z.string().trim().min(1).max(80),
+        })
+        .parse(req.body);
+    store.db.exec('BEGIN IMMEDIATE');
+    try {
+      store.addTag(kind, newName);
+      for (const p of store.list()) {
+        const key = kind === 'brands' ? 'brand' : 'category';
+        if (p[key] === name) {
+          const updated = {
+            ...p,
+            [key]: newName,
+            version: p.version + 1,
+            updatedAt: new Date().toISOString(),
+          };
+          store.db
+            .prepare('UPDATE products SET data=? WHERE id=?')
+            .run(JSON.stringify(updated), p.id);
+        }
+      }
+      store.db
+        .prepare('DELETE FROM tags WHERE kind=? AND name=?')
+        .run(kind, name);
+      store.db.exec('COMMIT');
+    } catch (e) {
+      store.db.exec('ROLLBACK');
+      throw e;
+    }
+    store.audit(req.identity!.user, 'tag-rename', `${kind}:${name}`);
+    res.json({ ok: true });
+  });
+  app.delete('/api/admin/tags/:kind', (req: AuthRequest, res) => {
+    const kind = z.enum(['brands', 'categories']).parse(req.params.kind),
+      { name } = z.object({ name: z.string().min(1).max(80) }).parse(req.body);
+    const key = kind === 'brands' ? 'brand' : 'category';
+    if (store.list().some((p) => p[key] === name))
+      return res.status(409).json({ error: 'Значение используется товарами' });
+    store.db
+      .prepare('DELETE FROM tags WHERE kind=? AND name=?')
+      .run(kind, name);
+    store.audit(req.identity!.user, 'tag-delete', `${kind}:${name}`);
+    res.json({ ok: true });
+  });
+  app.use(
+    '/uploads',
+    express.static(path.join(config.dataDir, 'uploads'), {
+      immutable: true,
+      maxAge: '1y',
+      dotfiles: 'deny',
+      setHeaders: (res) => res.setHeader('X-Content-Type-Options', 'nosniff'),
+    }),
+  );
+  app.use('/api', (_req, res) =>
+    res.status(404).json({ error: 'Ресурс не найден' }),
+  );
+  app.use(express.static(path.resolve('dist'), { index: false }));
+  app.get('/', (_req, res) => res.sendFile(path.resolve('dist/index.html')));
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof ZodError)
+      return res.status(400).json({
+        error: err.issues
+          .map((i) => `${i.path.join('.')}: ${i.message}`)
+          .join('; '),
+      });
+    if (err instanceof multer.MulterError)
+      return res
+        .status(400)
+        .json({ error: 'Файл слишком большой или неверное количество файлов' });
+    const status =
+      typeof err === 'object' &&
+      err &&
+      'status' in err &&
+      typeof err.status === 'number'
+        ? err.status
+        : 500;
+    if (status >= 500)
+      console.error(
+        'API error:',
+        err instanceof Error ? err.message : 'unknown',
+      );
+    res.status(status).json({
+      error:
+        status >= 500
+          ? 'Ошибка сервера. Попробуйте позже.'
+          : err instanceof Error
+            ? err.message
+            : 'Некорректный запрос',
+    });
+  });
+  return { app, store };
+}

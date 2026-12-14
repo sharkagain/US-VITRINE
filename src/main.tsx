@@ -15,7 +15,6 @@ import {
   Check,
 } from 'lucide-react';
 import {
-  demoProducts,
   money,
   total,
   managerUrl,
@@ -23,13 +22,7 @@ import {
   type Product,
   type CartItem,
 } from './catalog';
-import {
-  telegram,
-  haptic,
-  manager,
-  managerConfigured,
-  useTelegram,
-} from './platform';
+import { telegram, haptic, isManagerConfigured, useTelegram } from './platform';
 import { readSaved, validCart, validFavorites, save } from './storage';
 import { ProductImage } from './components/ProductImage';
 import { ProductGallery } from './components/ProductGallery';
@@ -39,10 +32,25 @@ import {
   type Filters,
 } from './components/FilterDialog';
 import { useCatalog } from './hooks/useCatalog';
+import { useSession } from './hooks/useSession';
+import { AdminPanel } from './components/AdminPanel';
+import { api } from './api';
+import type { Quote } from '../shared/types';
 import './style.css';
-type View = 'Каталог' | 'Избранное' | 'Корзина' | 'Профиль';
+type View = 'Каталог' | 'Избранное' | 'Корзина' | 'Профиль' | 'Управление';
+const routes: Record<View, string> = {
+  Каталог: 'catalog',
+  Избранное: 'favorites',
+  Корзина: 'cart',
+  Профиль: 'profile',
+  Управление: 'admin',
+};
+const routeView = (): View =>
+  (Object.entries(routes).find(
+    ([, route]) => route === location.hash.slice(1),
+  )?.[0] as View) ?? 'Каталог';
 function App() {
-  const [view, setView] = useState<View>('Каталог'),
+  const [view, setView] = useState<View>(routeView),
     [query, setQuery] = useState(''),
     [category, setCategory] = useState('Всё'),
     [filters, setFilters] = useState(false),
@@ -50,8 +58,34 @@ function App() {
     [active, setActive] = useState<Product | null>(null),
     [size, setSize] = useState(''),
     [toast, setToast] = useState('');
-  const { products, status, retry } = useCatalog();
+  const [mode, setMode] = useState<'demo' | 'commercial'>(() =>
+    new URLSearchParams(location.search).get('mode') === 'demo' ||
+    import.meta.env.VITE_CATALOG_MODE === 'demo'
+      ? 'demo'
+      : 'commercial',
+  );
+  const { products, status, retry, settings, categories } = useCatalog(mode);
+  const managerConfigured = isManagerConfigured(settings.manager);
+  const [quote, setQuote] = useState<Quote | null>(null),
+    [checking, setChecking] = useState(false);
+  const deepLink = useRef(false);
   const app = useTelegram();
+  const { session, error: authError, logout } = useSession(app?.initData);
+  useEffect(() => {
+    const back = () => setView(routeView());
+    window.addEventListener('popstate', back);
+    return () => window.removeEventListener('popstate', back);
+  }, []);
+  useEffect(() => {
+    if (!deepLink.current && status === 'ready') {
+      const id = new URLSearchParams(location.search).get('product');
+      const p = products.find((p) => p.id === id);
+      if (p) {
+        setActive(p);
+        deepLink.current = true;
+      }
+    }
+  }, [products, status]);
   const [appliedFilters, setAppliedFilters] = useState<Filters>(defaultFilters);
   const { brand, size: sizeFilter, price } = appliedFilters;
   const [favorites, setFavorites] = useState(() =>
@@ -61,6 +95,7 @@ function App() {
       readSaved('vitrina:cart:v1', [], validCart),
     );
   const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => setQuote(null), [cart]);
   useEffect(() => {
     if (!save('vitrina:favorites:v1', favorites))
       setToast('Не удалось сохранить избранное на устройстве');
@@ -90,10 +125,14 @@ function App() {
     }
   }, [active, filters]);
   useEffect(() => {
-    if (!active && !filters) return;
+    if (!active && !filters && view === 'Каталог') return;
     const back = () => {
       setActive(null);
       setFilters(false);
+      if (!active && !filters) {
+        setView('Каталог');
+        history.replaceState(null, '', '#catalog');
+      }
     };
     const b = app?.BackButton;
     b?.show();
@@ -102,13 +141,14 @@ function App() {
       b?.offClick(back);
       b?.hide();
     };
-  }, [active, filters, app]);
+  }, [active, filters, app, view]);
   const navigate = (v: View) => {
     haptic();
     if (v !== view) {
       reset();
     }
     setView(v);
+    history.pushState(null, '', `#${routes[v]}`);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
   const favorite = (id: string) => {
@@ -123,7 +163,12 @@ function App() {
     setSize('');
   };
   const add = () => {
-    if (!active || !size) return;
+    if (!active || !size || !active.stock[size]) return;
+    const existing = cart.find((i) => i.id === active.id && i.size === size);
+    if (existing && existing.quantity >= Math.min(99, active.stock[size])) {
+      setToast('Больше нет в наличии');
+      return;
+    }
     haptic();
     setCart((c) => {
       const exists = c.find((i) => i.id === active.id && i.size === size);
@@ -131,7 +176,7 @@ function App() {
         ? c.map((i) =>
             i === exists ? { ...i, quantity: Math.min(99, i.quantity + 1) } : i,
           )
-        : [...c, { id: active.id, size, quantity: 1 }];
+        : [...c, { id: active.id, size, quantity: 1, unitPrice: active.price }];
     });
     setToast('Товар добавлен в корзину');
     setActive(null);
@@ -164,16 +209,84 @@ function App() {
     );
   const count = cart.reduce((s, i) => s + i.quantity, 0),
     filterCount =
-      Number(!!brand) + Number(!!sizeFilter) + Number(price < 30000);
+      Number(!!brand) + Number(!!sizeFilter) + Number(price < 100000000);
+  const checkQuote = async () =>
+    api<Quote>('/api/cart/quote', {
+      method: 'POST',
+      body: JSON.stringify({
+        items: cart.map((i) => ({
+          ...i,
+          expectedPrice:
+            i.unitPrice ?? products.find((p) => p.id === i.id)?.price,
+          unitPrice: undefined,
+        })),
+      }),
+    });
   const copyOrder = async () => {
     try {
-      await navigator.clipboard.writeText(orderText(cart));
-      haptic();
-      setToast('Текст заказа скопирован');
-    } catch {
-      setToast('Копирование недоступно. Выделите текст заказа ниже.');
+      const result = await checkQuote();
+      setQuote(result);
+      if (!result.ok) {
+        setToast('Заказ требует проверки. Посмотрите уведомления в корзине.');
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(result.message);
+        haptic();
+        setToast('Текст заказа скопирован');
+      } catch {
+        setToast('Копирование недоступно. Выделите текст заказа ниже.');
+      }
+    } catch (e) {
+      setToast(
+        e instanceof Error
+          ? e.message
+          : 'Копирование недоступно. Выделите текст заказа ниже.',
+      );
     }
   };
+  const checkout = async () => {
+    if (checking) return;
+    setChecking(true);
+    try {
+      const result = await checkQuote();
+      setQuote(result);
+      if (!result.ok) {
+        setToast('Проверьте изменения цены и наличия');
+        return;
+      }
+      if (!result.url) {
+        setToast('Менеджер ещё не подключён');
+        return;
+      }
+      haptic();
+      if (telegram()?.initData) telegram()?.openTelegramLink(result.url);
+      else window.location.assign(result.url);
+    } catch (e) {
+      setToast((e as Error).message);
+    } finally {
+      setChecking(false);
+    }
+  };
+  const missing = (id: string): Product => ({
+    id,
+    sku: id,
+    name: 'Товар недоступен',
+    brand: '',
+    category: '',
+    price: 0,
+    sizes: [],
+    stock: {},
+    condition: '',
+    description: '',
+    images: ['/placeholder.svg'],
+    published: false,
+    isDemo: false,
+    availability: 'sold_out',
+    createdAt: '',
+    updatedAt: '',
+    version: 0,
+  });
   return (
     <>
       <header>
@@ -229,7 +342,11 @@ function App() {
               </button>
             </div>
             <div className="category-row">
-              {['Всё', 'Обувь', 'Одежда', 'Аксессуары', 'SALE'].map((c) => (
+              {[
+                'Всё',
+                ...new Set(['Обувь', 'Одежда', 'Аксессуары', ...categories]),
+                'SALE',
+              ].map((c) => (
                 <button
                   key={c}
                   aria-pressed={category === c}
@@ -271,7 +388,7 @@ function App() {
                       />
                     </button>
                     <span className="product-tag">
-                      {p.oldPrice ? 'SALE' : 'ДЕМО'}
+                      {p.isDemo ? 'ДЕМО' : p.oldPrice ? 'SALE' : 'В НАЛИЧИИ'}
                     </span>
                     <button
                       className={`favorite ${favorites.includes(p.id) ? 'is-favorite' : ''}`}
@@ -289,7 +406,10 @@ function App() {
                   <button className="product-info" onClick={() => open(p)}>
                     <span className="brand">{p.brand}</span>
                     <h3>{p.name}</h3>
-                    <span className="sizes">{p.sizes.join(' · ')}</span>
+                    <span className="sizes">
+                      {p.sizes.filter((s) => p.stock[s] > 0).join(' · ') ||
+                        'Нет в наличии'}
+                    </span>
                     <div className="prices">
                       <strong>{money(p.price)}</strong>
                       {p.oldPrice && <del>{money(p.oldPrice)}</del>}
@@ -297,6 +417,7 @@ function App() {
                   </button>
                   <button
                     className="choose-size"
+                    disabled={p.availability === 'sold_out'}
                     onClick={() => open(p)}
                     aria-label={`Выбрать размер: ${p.name}`}
                   >
@@ -350,7 +471,8 @@ function App() {
               <div className="cart-layout">
                 <div>
                   {cart.map((i) => {
-                    const p = demoProducts.find((p) => p.id === i.id)!;
+                    const p =
+                      products.find((p) => p.id === i.id) ?? missing(i.id);
                     return (
                       <article className="cart-item" key={i.id + i.size}>
                         <button onClick={() => open(p)}>
@@ -380,7 +502,9 @@ function App() {
                             <span>{i.quantity}</span>
                             <button
                               aria-label={`Увеличить количество ${p.name}`}
-                              disabled={i.quantity === 99}
+                              disabled={
+                                i.quantity >= Math.min(99, p.stock[i.size] ?? 0)
+                              }
                               onClick={() =>
                                 setCart((c) =>
                                   c.map((x) =>
@@ -410,52 +534,79 @@ function App() {
                 <aside className="summary">
                   <div>
                     <span>Товары ({count})</span>
-                    <span>{money(total(cart))}</span>
+                    <span>{money(total(cart, products))}</span>
                   </div>
                   <div className="summary-total">
                     <strong>Итого</strong>
-                    <strong>{money(total(cart))}</strong>
+                    <strong>{money(total(cart, products))}</strong>
                   </div>
                   <p>
                     Оплата и доставка согласовываются лично с менеджером.
                     Наличие требует подтверждения.
                   </p>
-                  {managerConfigured ? (
-                    <a
-                      className="primary"
-                      href={managerUrl(manager, cart)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={(e) => {
-                        haptic();
-                        if (telegram()?.initData) {
-                          try {
-                            telegram()?.openTelegramLink(
-                              managerUrl(manager, cart),
+                  {quote && !quote.ok && (
+                    <div className="checkout-notice" role="alert">
+                      {quote.issues.map((issue, index) => (
+                        <p key={index}>{issue.message}</p>
+                      ))}
+                      {quote.issues.some((i) => i.price !== undefined) && (
+                        <button
+                          className="copy-order"
+                          onClick={() => {
+                            setCart((items) =>
+                              items.map((i) => ({
+                                ...i,
+                                unitPrice:
+                                  quote.issues.find(
+                                    (x) =>
+                                      x.id === i.id && x.price !== undefined,
+                                  )?.price ?? i.unitPrice,
+                              })),
                             );
-                            e.preventDefault();
-                          } catch {
-                            setToast('Открываем диалог через браузер');
-                          }
-                        }
-                      }}
-                    >
-                      Оформить заказ с менеджером <ArrowUpRight size={18} />
-                    </a>
-                  ) : (
-                    <button className="primary" disabled>
-                      Оформить заказ с менеджером <ArrowUpRight size={18} />
-                    </button>
+                            setQuote(null);
+                            retry();
+                          }}
+                        >
+                          Принять актуальные цены
+                        </button>
+                      )}
+                    </div>
                   )}
+                  <button
+                    className="primary"
+                    disabled={!managerConfigured || checking}
+                    onClick={checkout}
+                  >
+                    {checking
+                      ? 'Проверяем наличие…'
+                      : 'Оформить заказ с менеджером'}
+                    <ArrowUpRight size={18} />
+                  </button>
                   <button className="copy-order" onClick={copyOrder}>
                     Скопировать текст заказа
                   </button>
-                  <details className="order-preview">
+                  <details
+                    className="order-preview"
+                    onToggle={(e) => {
+                      if (e.currentTarget.open)
+                        void checkQuote()
+                          .then(setQuote)
+                          .catch((e) => setToast(e.message));
+                    }}
+                  >
                     <summary>Посмотреть текст заказа</summary>
                     <textarea
                       aria-label="Текст заказа"
                       readOnly
-                      value={orderText(cart)}
+                      value={
+                        quote?.message ??
+                        cart
+                          .map((i) => {
+                            const p = products.find((p) => p.id === i.id);
+                            return `${p?.name ?? 'Товар недоступен'} · ${p?.sku ?? i.id} · размер ${i.size} · ${i.quantity} шт.`;
+                          })
+                          .join('\n')
+                      }
                     />
                   </details>
                   {!managerConfigured && (
@@ -483,13 +634,61 @@ function App() {
             <h2>Ваш профиль</h2>
             <div className="profile-intro">
               <User size={36} />
-              <h3>Добро пожаловать в VITRINA US</h3>
+              <h3>
+                {session.user
+                  ? `${session.user.first_name} ${session.user.last_name ?? ''}`
+                  : 'Гостевой профиль'}
+              </h3>
               <p>
                 Собирайте свой гардероб. Избранное и корзина сохраняются в этом
                 браузере.
               </p>
-              <span className="badge">Гостевой режим</span>
+              <span className="badge">
+                {session.user
+                  ? 'Telegram подтверждён сервером'
+                  : 'Гостевой режим'}
+              </span>
+              {authError && <p role="status">{authError}</p>}
             </div>
+            {session.isAdmin && (
+              <button
+                className="staff-link"
+                onClick={() => navigate('Управление')}
+              >
+                Управление магазином <ArrowRight size={16} />
+              </button>
+            )}
+            {settings.allowDemo && (
+              <div className="demo-switch">
+                Каталог:
+                <button
+                  aria-pressed={mode === 'commercial'}
+                  onClick={() => {
+                    setMode('commercial');
+                    setQuote(null);
+                  }}
+                >
+                  Ассортимент
+                </button>
+                <button
+                  aria-pressed={mode === 'demo'}
+                  onClick={() => {
+                    setMode('demo');
+                    setQuote(null);
+                  }}
+                >
+                  Демо
+                </button>
+              </div>
+            )}
+            {session.user && (
+              <button
+                className="copy-order"
+                onClick={() => void logout().catch((e) => setToast(e.message))}
+              >
+                Выйти из аккаунта
+              </button>
+            )}
             <div className="profile-links">
               <button onClick={() => navigate('Избранное')}>
                 Избранное{' '}
@@ -523,6 +722,9 @@ function App() {
               </p>
             </details>
           </section>
+        )}
+        {view === 'Управление' && (
+          <AdminPanel session={session} onClose={() => navigate('Каталог')} />
         )}
       </main>
       <nav className="bottom-nav" aria-label="Основная навигация">
@@ -567,7 +769,7 @@ function App() {
             </button>
             <ProductGallery key={active.id} product={active} />
             <div className="detail-info">
-              <span className="detail-demo">Демо</span>
+              {active.isDemo && <span className="detail-demo">Демо</span>}
               <span className="brand">{active.brand}</span>
               <h2 id="product-title">{active.name}</h2>
               <div className="prices">
@@ -579,11 +781,13 @@ function App() {
                 {active.condition}
               </p>
               <p>{active.description}</p>
+              <p>Артикул: {active.sku}</p>
               <label>Выберите размер</label>
               <div className="size-options">
                 {active.sizes.map((s) => (
                   <button
                     key={s}
+                    disabled={!active.stock[s]}
                     aria-pressed={size === s}
                     className={size === s ? 'selected' : ''}
                     onClick={() => {

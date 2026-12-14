@@ -1,0 +1,75 @@
+import { z } from 'zod';
+const text = (max: number) => z.string().trim().min(1).max(max);
+export const managerSchema = z
+  .string()
+  .trim()
+  .regex(
+    /^$|^[a-zA-Z][a-zA-Z0-9_]{4,31}$/,
+    'Username менеджера: 5–32 латинских символа, цифры и _',
+  );
+export const productInput = z
+  .object({
+    sku: text(80),
+    name: text(180),
+    brand: text(80),
+    category: text(80),
+    description: z.string().trim().max(4000),
+    price: z.number().int().min(1).max(100000000),
+    oldPrice: z.number().int().min(1).max(100000000).optional(),
+    condition: text(180),
+    images: z
+      .array(
+        z
+          .string()
+          .regex(/^\/(uploads\/[a-f0-9-]+\.webp|images\/[a-zA-Z0-9._-]+)$/),
+      )
+      .min(1)
+      .max(8),
+    stock: z
+      .record(
+        z
+          .string()
+          .trim()
+          .min(1)
+          .max(24)
+          .refine(
+            (v) => !['__proto__', 'constructor', 'prototype'].includes(v),
+          ),
+        z.number().int().min(0).max(99999),
+      )
+      .refine(
+        (v) => Object.keys(v).length > 0 && Object.keys(v).length <= 30,
+        'Укажите от 1 до 30 размеров',
+      ),
+    published: z.boolean(),
+    isDemo: z.boolean(),
+  })
+  .strict()
+  .refine(
+    (v) => v.oldPrice === undefined || v.oldPrice > v.price,
+    'Старая цена должна быть выше текущей',
+  );
+export const quoteInput = z
+  .object({
+    items: z
+      .array(
+        z
+          .object({
+            id: text(80),
+            size: text(24),
+            quantity: z.number().int().min(1).max(99),
+            expectedPrice: z.number().int().min(0).optional(),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(100),
+  })
+  .strict()
+  .refine(
+    (v) =>
+      new Set(v.items.map((i) => JSON.stringify([i.id, i.size]))).size ===
+      v.items.length,
+    'Дубли позиций недопустимы',
+  );
+export type ProductInput = z.infer<typeof productInput>;

@@ -1,0 +1,393 @@
+import { describe, it, expect, afterEach } from 'vitest';
+import request from 'supertest';
+import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createHmac } from 'node:crypto';
+import sharp from 'sharp';
+import { createApp, type Config } from './app';
+import { demoProducts } from '../src/catalog';
+import { makeBackup } from '../scripts/backup';
+import { restoreBackup } from '../scripts/restore';
+import { verifyInitData } from './auth';
+
+const token = 'test-only-bot-token-not-a-real-credential';
+export function signInitData(
+  id = 1001,
+  date = Math.floor(Date.now() / 1000),
+  bot = token,
+) {
+  const p = new URLSearchParams({
+    auth_date: String(date),
+    query_id: 'test-query',
+    user: JSON.stringify({ id, first_name: 'Тестовый сотрудник' }),
+  });
+  const check = [...p.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([k, v]) => `${k}=${v}`)
+    .join('\n');
+  const secret = createHmac('sha256', 'WebAppData').update(bot).digest();
+  p.set('hash', createHmac('sha256', secret).update(check).digest('hex'));
+  return p.toString();
+}
+const cleanups: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+async function setup() {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'vitrina-api-'));
+  cleanups.push(() => rm(directory, { recursive: true, force: true }));
+  const config: Config = {
+    dataDir: path.join(directory, 'data'),
+    botToken: token,
+    adminIds: [1001],
+    publicUrl: 'http://localhost:3000',
+    manager: 'test_manager',
+    allowDemo: true,
+    production: false,
+    seed: demoProducts,
+  };
+  const value = createApp(config);
+  cleanups.push(() => value.store.close());
+  const agent = request.agent(value.app);
+  const auth = await agent
+    .post('/api/auth/telegram')
+    .send({ initData: signInitData() })
+    .expect(200);
+  const csrf = auth.body.csrfToken as string;
+  return { ...value, agent, csrf, config, directory };
+}
+async function upload(
+  agent: ReturnType<typeof request.agent>,
+  csrf: string,
+  color = 'white',
+) {
+  const buffer = await sharp({
+    create: { width: 64, height: 64, channels: 3, background: color },
+  })
+    .jpeg()
+    .toBuffer();
+  return agent
+    .post('/api/admin/images')
+    .set('X-CSRF-Token', csrf)
+    .attach('image', buffer, 'photo.jpg')
+    .expect(201);
+}
+const input = (image: string) => ({
+  sku: 'REAL-001',
+  name: 'Тестовая куртка',
+  brand: 'Без бренда',
+  category: 'Одежда',
+  description: 'Описание товара',
+  price: 9900,
+  oldPrice: 12900,
+  condition: 'Новый',
+  images: [image],
+  stock: { M: 2, L: 0 },
+  published: true,
+  isDemo: false,
+});
+
+describe('Telegram и права доступа', () => {
+  it('отклоняет подмену подписи, устаревшие и будущие данные, повторяющиеся поля', () => {
+    const now = Math.floor(Date.now() / 1000);
+    expect(verifyInitData(signInitData(), token).id).toBe(1001);
+    for (const raw of [
+      signInitData().replace('1001', '1002'),
+      signInitData(1001, now - 301),
+      signInitData(1001, now + 31),
+      signInitData() + '&auth_date=' + now,
+    ])
+      expect(() => verifyInitData(raw, token)).toThrow();
+  });
+  it('защищает все операции от гостя, постороннего Telegram ID, CSRF и чужого Origin', async () => {
+    const { app, agent, csrf } = await setup();
+    for (const url of [
+      '/api/admin/products',
+      '/api/admin/images',
+      '/api/admin/settings',
+      '/api/admin/tags/brands',
+    ])
+      await request(app).post(url).send({}).expect(401);
+    await request(app).get('/api/admin/products').expect(401);
+    const outsider = request.agent(app);
+    const auth = await outsider
+      .post('/api/auth/telegram')
+      .send({ initData: signInitData(2002) })
+      .expect(200);
+    await outsider.get('/api/admin/products').expect(403);
+    await outsider
+      .post('/api/admin/products')
+      .set('X-CSRF-Token', auth.body.csrfToken)
+      .send({})
+      .expect(403);
+    await agent.post('/api/admin/products').send({}).expect(403);
+    await agent
+      .post('/api/admin/products')
+      .set('X-CSRF-Token', 'z'.repeat(64))
+      .send({})
+      .expect(403);
+    await agent
+      .put('/api/admin/settings')
+      .set('X-CSRF-Token', csrf)
+      .set('Origin', 'https://evil.example')
+      .send({ manager: 'evil_manager' })
+      .expect(403);
+    await request(app)
+      .post('/api/auth/telegram')
+      .send({ initData: 'user=1001' })
+      .expect(401);
+  });
+  it('поддерживает ограниченную сессию для WebView без cookie и logout', async () => {
+    const { app } = await setup();
+    const auth = await request(app)
+      .post('/api/auth/telegram')
+      .send({ initData: signInitData() })
+      .expect(200);
+    const bearer = auth.body.sessionToken;
+    await request(app)
+      .get('/api/admin/products')
+      .set('Authorization', `Bearer ${bearer}`)
+      .expect(200);
+    await request(app)
+      .post('/api/logout')
+      .set('Authorization', `Bearer ${bearer}`)
+      .set('X-CSRF-Token', auth.body.csrfToken)
+      .expect(200);
+    await request(app)
+      .get('/api/admin/products')
+      .set('Authorization', `Bearer ${bearer}`)
+      .expect(401);
+  });
+});
+describe('Ассортимент, фотографии и оформление', () => {
+  it('создаёт, редактирует, скрывает, публикует и удаляет реальный товар', async () => {
+    const { agent, csrf, app } = await setup();
+    const photo = await upload(agent, csrf);
+    const p = (
+      await agent
+        .post('/api/admin/products')
+        .set('X-CSRF-Token', csrf)
+        .send(input(photo.body.url))
+        .expect(201)
+    ).body;
+    expect(p.sku).toBe('REAL-001');
+    expect(p.sizes).toEqual(['M', 'L']);
+    expect(p.availability).toBe('available');
+    const catalog = await request(app).get('/api/catalog').expect(200);
+    expect(catalog.body.products).toHaveLength(1);
+    expect(catalog.body.products[0].isDemo).toBe(false);
+    const changed = await agent
+      .put(`/api/admin/products/${p.id}`)
+      .set('X-CSRF-Token', csrf)
+      .send({
+        ...input(photo.body.url),
+        price: 8900,
+        published: false,
+        version: p.version,
+      })
+      .expect(200);
+    expect((await request(app).get('/api/catalog')).body.products).toHaveLength(
+      0,
+    );
+    await agent
+      .put(`/api/admin/products/${p.id}`)
+      .set('X-CSRF-Token', csrf)
+      .send({ ...input(photo.body.url), version: p.version })
+      .expect(409);
+    const published = await agent
+      .put(`/api/admin/products/${p.id}`)
+      .set('X-CSRF-Token', csrf)
+      .send({ ...input(photo.body.url), version: changed.body.version })
+      .expect(200);
+    await agent
+      .delete(`/api/admin/products/${p.id}`)
+      .set('X-CSRF-Token', csrf)
+      .send({ version: published.body.version })
+      .expect(200);
+    expect((await request(app).get('/api/catalog')).body.products).toHaveLength(
+      0,
+    );
+  });
+  it('оптимизирует фотографии и отвергает поддельные файлы и неподтверждённые ссылки', async () => {
+    const { agent, csrf, config } = await setup();
+    await agent
+      .post('/api/admin/images')
+      .set('X-CSRF-Token', csrf)
+      .attach('image', Buffer.from('<svg onload="alert(1)"></svg>'), 'bad.jpg')
+      .expect(400);
+    const image = await upload(agent, csrf);
+    expect(image.body.url).toMatch(/^\/uploads\/[a-f0-9-]+\.webp$/);
+    const meta = await sharp(
+      await readFile(path.join(config.dataDir, image.body.url.slice(1))),
+    ).metadata();
+    expect(meta.format).toBe('webp');
+    expect(meta.width).toBe(64);
+    expect(meta.exif).toBeUndefined();
+    await agent
+      .post('/api/admin/products')
+      .set('X-CSRF-Token', csrf)
+      .send(input('/uploads/not-present.webp'))
+      .expect(400);
+    await agent
+      .post('/api/admin/products')
+      .set('X-CSRF-Token', csrf)
+      .send(input('/images/coat.jpg'))
+      .expect(400);
+    await agent
+      .post('/api/admin/products')
+      .set('X-CSRF-Token', csrf)
+      .send({ ...input(image.body.url), price: -1 })
+      .expect(400);
+    await agent
+      .post('/api/admin/products')
+      .set('X-CSRF-Token', csrf)
+      .send({ ...input(image.body.url), stock: { M: -1 } })
+      .expect(400);
+  });
+  it('проверяет цены и остатки, не резервирует товар и формирует полный текст', async () => {
+    const { agent, csrf, app, store } = await setup();
+    const photo = await upload(agent, csrf);
+    const p = (
+      await agent
+        .post('/api/admin/products')
+        .set('X-CSRF-Token', csrf)
+        .send(input(photo.body.url))
+    ).body;
+    const quote = await request(app)
+      .post('/api/cart/quote')
+      .send({
+        items: [{ id: p.id, size: 'M', quantity: 2, expectedPrice: 9900 }],
+      })
+      .expect(200);
+    expect(quote.body.ok).toBe(true);
+    expect(quote.body.total).toBe(19800);
+    expect(quote.body.message).toContain('REAL-001');
+    expect(quote.body.message).toContain('Размер: M');
+    expect(quote.body.message).toContain(`?product=${p.id}`);
+    expect(new URL(quote.body.url).searchParams.get('text')).toBe(
+      quote.body.message,
+    );
+    expect(store.get(p.id)!.stock.M).toBe(2);
+    await agent
+      .patch(`/api/admin/products/${p.id}/stock`)
+      .set('X-CSRF-Token', csrf)
+      .send({ version: p.version, stock: { M: 0, L: 0 } })
+      .expect(200);
+    const unavailable = await request(app)
+      .post('/api/cart/quote')
+      .send({
+        items: [{ id: p.id, size: 'M', quantity: 1, expectedPrice: 8900 }],
+      })
+      .expect(200);
+    expect(unavailable.body.ok).toBe(false);
+    expect(unavailable.body.url).toBeNull();
+    expect(unavailable.body.issues).toHaveLength(2);
+    expect(store.get(p.id)!.availability).toBe('sold_out');
+    await request(app)
+      .post('/api/cart/quote')
+      .send({ items: [{ id: p.id, size: '__proto__', quantity: 1 }] })
+      .expect(200)
+      .expect((r) => expect(r.body.ok).toBe(false));
+    await request(app)
+      .post('/api/cart/quote')
+      .send({
+        items: [
+          { id: p.id, size: 'M', quantity: 1 },
+          { id: p.id, size: 'M', quantity: 1 },
+        ],
+      })
+      .expect(400);
+  });
+  it('отделяет демо, проверяет скрытые и удалённые товары и смешанные корзины', async () => {
+    const { app, store } = await setup();
+    expect((await request(app).get('/api/catalog')).body.products).toHaveLength(
+      0,
+    );
+    expect(
+      (await request(app).get('/api/catalog?mode=demo')).body.products,
+    ).toHaveLength(8);
+    const p = store.get('nk-01')!;
+    store.write({ ...p, published: false }, p.id, p.version);
+    const hidden = await request(app)
+      .post('/api/cart/quote')
+      .send({ items: [{ id: p.id, size: '42', quantity: 1 }] })
+      .expect(200);
+    expect(hidden.body.ok).toBe(false);
+    const removed = await request(app)
+      .post('/api/cart/quote')
+      .send({ items: [{ id: 'missing', size: 'M', quantity: 1 }] })
+      .expect(200);
+    expect(removed.body.ok).toBe(false);
+  });
+  it('управляет справочниками и username менеджера с сервера', async () => {
+    const { agent, csrf, app, store } = await setup();
+    await agent
+      .post('/api/admin/tags/brands')
+      .set('X-CSRF-Token', csrf)
+      .send({ name: 'Новый бренд' })
+      .expect(201);
+    await agent
+      .put('/api/admin/tags/brands')
+      .set('X-CSRF-Token', csrf)
+      .send({ name: 'Новый бренд', newName: 'Переименованный' })
+      .expect(200);
+    expect(store.tags('brands')).toContain('Переименованный');
+    await agent
+      .delete('/api/admin/tags/brands')
+      .set('X-CSRF-Token', csrf)
+      .send({ name: 'Переименованный' })
+      .expect(200);
+    await agent
+      .delete('/api/admin/tags/brands')
+      .set('X-CSRF-Token', csrf)
+      .send({ name: 'НЕ УКАЗАН' })
+      .expect(409);
+    await agent
+      .put('/api/admin/settings')
+      .set('X-CSRF-Token', csrf)
+      .send({ manager: 'new_manager' })
+      .expect(200);
+    expect((await request(app).get('/api/catalog')).body.settings.manager).toBe(
+      'new_manager',
+    );
+    await agent
+      .put('/api/admin/settings')
+      .set('X-CSRF-Token', csrf)
+      .send({ manager: 'https://evil.example' })
+      .expect(400);
+  });
+  it('сохраняет товары и фото после перезапуска, делает и восстанавливает проверяемую копию', async () => {
+    const { agent, csrf, config, directory, store } = await setup();
+    const photo = await upload(agent, csrf);
+    const p = (
+      await agent
+        .post('/api/admin/products')
+        .set('X-CSRF-Token', csrf)
+        .send(input(photo.body.url))
+    ).body;
+    const snapshot = await makeBackup(
+      config.dataDir,
+      path.join(directory, 'backups'),
+    );
+    store.close();
+    const restarted = createApp(config);
+    cleanups.push(() => restarted.store.close());
+    expect(restarted.store.get(p.id)?.sku).toBe('REAL-001');
+    const target = path.join(directory, 'restored');
+    await restoreBackup(snapshot, target);
+    const restored = createApp({ ...config, dataDir: target, seed: undefined });
+    cleanups.push(() => restored.store.close());
+    expect(restored.store.get(p.id)?.price).toBe(9900);
+    expect(await readFile(path.join(target, photo.body.url.slice(1)))).toEqual(
+      await readFile(path.join(config.dataDir, photo.body.url.slice(1))),
+    );
+    expect(
+      restored.store.db.prepare('SELECT COUNT(*) AS n FROM sessions').get(),
+    ).toEqual({ n: 0 });
+    await expect(restoreBackup(snapshot, target)).rejects.toThrow(
+      'пустой каталог',
+    );
+    expect(restarted.store.get(p.id)).toBeDefined();
+  });
+});

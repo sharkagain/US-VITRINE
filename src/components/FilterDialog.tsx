@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { X, ArrowRight } from 'lucide-react';
 import { money, type Product } from '../catalog';
 export type Filters = { brand: string; size: string; price: number };
-export const defaultFilters: Filters = { brand: '', size: '', price: 30000 };
+export const defaultFilters: Filters = {
+  brand: '',
+  size: '',
+  price: 100000000,
+};
 
 export function FilterDialog({
   open,
@@ -84,12 +88,12 @@ export function FilterDialog({
         </select>
       </label>
       <label>
-        Цена до {money(draft.price)}
+        Цена: {draft.price === 100000000 ? 'любая' : `до ${money(draft.price)}`}
         <input
           aria-label="Максимальная цена"
           type="range"
           min="5000"
-          max="30000"
+          max={Math.max(30000, ...products.map((p) => p.price))}
           step="100"
           value={draft.price}
           onChange={(e) =>

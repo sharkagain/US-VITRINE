@@ -50,7 +50,7 @@ export function ProductGallery({ product }: { product: Product }) {
         src={product.images[index]}
         alt={`${product.name}, фото ${index + 1}`}
       />
-      <span className="gallery-disclaimer">Демо</span>
+      {product.isDemo && <span className="gallery-disclaimer">Демо</span>}
       {product.images.length > 1 && (
         <div className="gallery-controls">
           <button
