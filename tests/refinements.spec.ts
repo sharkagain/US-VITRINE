@@ -152,3 +152,61 @@ test('запрет буфера обмена оставляет доступны
   await page.getByText('Посмотреть текст заказа', { exact: true }).click();
   await expect(page.getByLabel('Текст заказа')).toHaveValue(/Размер: 42/);
 });
+
+test('аксессуар без размера: фильтр, избранное, корзина и сохранение', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    if (localStorage.getItem('vitrina:cart:v1') === null)
+      localStorage.setItem(
+        'vitrina:cart:v1',
+        JSON.stringify([
+          { id: 'ac-06', size: 'Единый', quantity: 1, unitPrice: 13900 },
+        ]),
+      );
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Аксессуары', exact: true }).click();
+  await expect(page.locator('.product-card')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Фильтры', exact: true }).click();
+  await page.getByLabel('Размер', { exact: true }).selectOption('Без размера');
+  await page
+    .getByRole('button', { name: 'Показать товары', exact: true })
+    .click();
+  await expect(page.locator('.product-card')).toHaveCount(2);
+  await page
+    .getByRole('button', {
+      name: 'Добавить в избранное: Плетёный браслет',
+      exact: true,
+    })
+    .click();
+  await page
+    .getByRole('button', {
+      name: 'Открыть товар: Плетёный браслет',
+      exact: true,
+    })
+    .click();
+  await expect(page.locator('.size-options')).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Добавить в корзину', exact: true }),
+  ).toBeEnabled();
+  await page
+    .getByRole('button', { name: 'Добавить в корзину', exact: true })
+    .click();
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: /Корзина/ })
+    .click();
+  await expect(page.locator('.cart-item')).toHaveCount(1);
+  await expect(page.locator('.cart-item')).toContainText('Без размера');
+  await page
+    .getByRole('button', { name: 'Увеличить количество Плетёный браслет' })
+    .click();
+  await page.getByRole('button', { name: 'Скопировать текст заказа' }).click();
+  await page.getByText('Посмотреть текст заказа', { exact: true }).click();
+  await expect(page.getByLabel('Текст заказа')).toHaveValue(
+    /Размер: не требуется/,
+  );
+  await page.reload();
+  await expect(page.locator('.quantity span')).toHaveText('3');
+});

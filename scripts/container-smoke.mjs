@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import sharp from 'sharp';
+import { readFile, writeFile } from 'node:fs/promises';
 const base = 'http://127.0.0.1:3000';
 const json = async (url, options = {}) => {
   const r = await fetch(base + url, options);
@@ -11,7 +12,11 @@ const json = async (url, options = {}) => {
 assert.equal((await json('/api/health')).ok, true);
 if (process.argv[2] === 'verify') {
   const catalog = await json('/api/catalog');
-  const product = catalog.products.find((p) => p.sku === 'CONTAINER-SMOKE');
+  const saved = JSON.parse(
+    await readFile('/backups/smoke-product.json', 'utf8'),
+  );
+  const product = catalog.products.find((p) => p.id === saved.id);
+  assert.equal(product?.sku, saved.sku);
   assert.ok(product);
   assert.equal(product.stock.M, 2);
   const media = await fetch(base + product.images[0]);
@@ -52,42 +57,52 @@ const headers = {
   'X-CSRF-Token': auth.csrfToken,
 };
 const form = new FormData();
+const file = process.env.HEIC_FIXTURE
+  ? await readFile(process.env.HEIC_FIXTURE)
+  : await sharp({
+      create: { width: 64, height: 64, channels: 3, background: 'white' },
+    })
+      .png()
+      .toBuffer();
 form.append(
   'image',
-  new Blob(
-    [
-      await sharp({
-        create: { width: 64, height: 64, channels: 3, background: 'white' },
-      })
-        .png()
-        .toBuffer(),
-    ],
-    { type: 'image/png' },
-  ),
-  'smoke.png',
+  new Blob([file], {
+    type: process.env.HEIC_FIXTURE ? 'image/heic' : 'image/png',
+  }),
+  process.env.HEIC_FIXTURE ? 'iphone.heic' : 'smoke.png',
 );
 const image = await json('/api/admin/images', {
   method: 'POST',
   headers,
   body: form,
 });
+if (process.env.HEIC_FIXTURE) {
+  const converted = await fetch(base + image.url);
+  const meta = await sharp(
+    Buffer.from(await converted.arrayBuffer()),
+  ).metadata();
+  assert.equal(meta.width, 1280);
+  assert.equal(meta.height, 854);
+  assert.equal(meta.format, 'webp');
+  console.log('Production HEIC worker: original dimensions preserved');
+}
 const product = await json('/api/admin/products', {
   method: 'POST',
   headers: { ...headers, 'Content-Type': 'application/json' },
   body: JSON.stringify({
-    sku: 'CONTAINER-SMOKE',
     name: 'Container smoke fixture',
     brand: 'Test fixture',
     category: 'Одежда',
-    description: 'Temporary isolated test',
     price: 1000,
-    condition: 'Test',
+    hasSizes: true,
     images: [image.url],
     stock: { M: 2 },
     published: true,
     isDemo: false,
   }),
 });
+assert.match(product.sku, /^US-\d{6,}$/);
+await writeFile('/backups/smoke-product.json', JSON.stringify(product));
 const quote = await json('/api/cart/quote', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },

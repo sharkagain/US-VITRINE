@@ -1,3 +1,4 @@
+export const NO_SIZE = 'Без размера';
 export type Product = {
   id: string;
   sku: string;
@@ -8,8 +9,7 @@ export type Product = {
   oldPrice?: number;
   sizes: string[];
   stock: Record<string, number>;
-  condition: string;
-  description: string;
+  hasSizes: boolean;
   images: string[];
   published: boolean;
   isDemo: boolean;

@@ -5,7 +5,7 @@
 {$APP_DOMAIN} {
 	encode zstd gzip
 	request_body {
-		max_size 9MB
+		max_size 17MB
 	}
 	reverse_proxy app:3000
 	header {

@@ -35,7 +35,7 @@ import { useCatalog } from './hooks/useCatalog';
 import { useSession } from './hooks/useSession';
 import { AdminPanel } from './components/AdminPanel';
 import { api } from './api';
-import type { Quote } from '../shared/types';
+import { NO_SIZE, type Quote } from '../shared/types';
 import './style.css';
 type View = 'Каталог' | 'Избранное' | 'Корзина' | 'Профиль' | 'Управление';
 const routes: Record<View, string> = {
@@ -94,6 +94,20 @@ function App() {
     [cart, setCart] = useState<CartItem[]>(() =>
       readSaved('vitrina:cart:v1', [], validCart),
     );
+  useEffect(() => {
+    if (!active || status !== 'ready') return;
+    const next = products.find((p) => p.id === active.id);
+    if (!next) {
+      setActive(null);
+      setToast('Товар больше недоступен');
+      return;
+    }
+    if (next.version !== active.version) {
+      setActive(next);
+      if (!next.hasSizes) setSize(NO_SIZE);
+      else if (!next.stock[size]) setSize('');
+    }
+  }, [products, status, active, size]);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => setQuote(null), [cart]);
   useEffect(() => {
@@ -160,18 +174,30 @@ function App() {
   const open = (p: Product) => {
     haptic();
     setActive(p);
-    setSize('');
+    setSize(p.hasSizes ? '' : NO_SIZE);
   };
   const add = () => {
     if (!active || !size || !active.stock[size]) return;
-    const existing = cart.find((i) => i.id === active.id && i.size === size);
+    const existing = cart.find(
+      (i) =>
+        i.id === active.id &&
+        (active.hasSizes
+          ? i.size === size
+          : ['Единый', NO_SIZE].includes(i.size)),
+    );
     if (existing && existing.quantity >= Math.min(99, active.stock[size])) {
       setToast('Больше нет в наличии');
       return;
     }
     haptic();
     setCart((c) => {
-      const exists = c.find((i) => i.id === active.id && i.size === size);
+      const exists = c.find(
+        (i) =>
+          i.id === active.id &&
+          (active.hasSizes
+            ? i.size === size
+            : ['Единый', NO_SIZE].includes(i.size)),
+      );
       return exists
         ? c.map((i) =>
             i === exists ? { ...i, quantity: Math.min(99, i.quantity + 1) } : i,
@@ -197,7 +223,9 @@ function App() {
           .toLowerCase()
           .includes(query.trim().toLowerCase()) &&
         (!brand || p.brand === brand) &&
-        (!sizeFilter || p.sizes.includes(sizeFilter)) &&
+        (!sizeFilter ||
+          p.sizes.includes(sizeFilter) ||
+          (!p.hasSizes && sizeFilter === NO_SIZE)) &&
         p.price <= price,
     )
     .sort((a, b) =>
@@ -268,6 +296,32 @@ function App() {
       setChecking(false);
     }
   };
+  const askDetails = async () => {
+    if (!active || checking) return;
+    setChecking(true);
+    try {
+      const result = await api<{ url: string | null }>(
+        `/api/products/${active.id}/inquiry`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            ...(active.hasSizes && size ? { size } : {}),
+          }),
+        },
+      );
+      if (!result.url) {
+        setToast('Менеджер ещё не подключён');
+        return;
+      }
+      haptic();
+      if (telegram()?.initData) telegram()?.openTelegramLink(result.url);
+      else window.location.assign(result.url);
+    } catch (e) {
+      setToast((e as Error).message);
+    } finally {
+      setChecking(false);
+    }
+  };
   const missing = (id: string): Product => ({
     id,
     sku: id,
@@ -277,8 +331,7 @@ function App() {
     price: 0,
     sizes: [],
     stock: {},
-    condition: '',
-    description: '',
+    hasSizes: true,
     images: ['/placeholder.svg'],
     published: false,
     isDemo: false,
@@ -407,8 +460,11 @@ function App() {
                     <span className="brand">{p.brand}</span>
                     <h3>{p.name}</h3>
                     <span className="sizes">
-                      {p.sizes.filter((s) => p.stock[s] > 0).join(' · ') ||
-                        'Нет в наличии'}
+                      {p.availability === 'sold_out'
+                        ? 'Нет в наличии'
+                        : p.hasSizes
+                          ? p.sizes.filter((s) => p.stock[s] > 0).join(' · ')
+                          : 'Без размера'}
                     </span>
                     <div className="prices">
                       <strong>{money(p.price)}</strong>
@@ -419,9 +475,10 @@ function App() {
                     className="choose-size"
                     disabled={p.availability === 'sold_out'}
                     onClick={() => open(p)}
-                    aria-label={`Выбрать размер: ${p.name}`}
+                    aria-label={`${p.hasSizes ? 'Выбрать размер' : 'Открыть товар'}: ${p.name}`}
                   >
-                    Выбрать размер <Plus size={16} />
+                    {p.hasSizes ? 'Выбрать размер' : 'Смотреть товар'}{' '}
+                    <Plus size={16} />
                   </button>
                 </article>
               ))}
@@ -481,7 +538,9 @@ function App() {
                         <div>
                           <span className="brand">{p.brand}</span>
                           <h3>{p.name}</h3>
-                          <p>Размер: {i.size}</p>
+                          <p>
+                            {p.hasSizes ? `Размер: ${i.size}` : 'Без размера'}
+                          </p>
                           <strong>{money(p.price * i.quantity)}</strong>
                           <div className="quantity">
                             <button
@@ -503,7 +562,11 @@ function App() {
                             <button
                               aria-label={`Увеличить количество ${p.name}`}
                               disabled={
-                                i.quantity >= Math.min(99, p.stock[i.size] ?? 0)
+                                i.quantity >=
+                                Math.min(
+                                  99,
+                                  p.stock[p.hasSizes ? i.size : NO_SIZE] ?? 0,
+                                )
                               }
                               onClick={() =>
                                 setCart((c) =>
@@ -772,32 +835,43 @@ function App() {
                 <strong>{money(active.price)}</strong>
                 {active.oldPrice && <del>{money(active.oldPrice)}</del>}
               </div>
-              <p className="condition">
-                <Check size={15} />
-                {active.condition}
-              </p>
-              <p>{active.description}</p>
               <p>Артикул: {active.sku}</p>
-              <label>Выберите размер</label>
-              <div className="size-options">
-                {active.sizes.map((s) => (
-                  <button
-                    key={s}
-                    disabled={!active.stock[s]}
-                    aria-pressed={size === s}
-                    className={size === s ? 'selected' : ''}
-                    onClick={() => {
-                      setSize(s);
-                      haptic();
-                    }}
-                  >
-                    {s}
-                  </button>
-                ))}
-              </div>
-              <button className="primary" disabled={!size} onClick={add}>
+              {active.hasSizes && (
+                <>
+                  <label>Выберите размер</label>
+                  <div className="size-options">
+                    {active.sizes.map((s) => (
+                      <button
+                        key={s}
+                        disabled={!active.stock[s]}
+                        aria-pressed={size === s}
+                        className={size === s ? 'selected' : ''}
+                        onClick={() => {
+                          setSize(s);
+                          haptic();
+                        }}
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+              <button
+                className="primary"
+                disabled={!size || !active.stock[size]}
+                onClick={add}
+              >
                 {size ? 'Добавить в корзину' : 'Выберите размер'}
                 <ShoppingBag size={18} />
+              </button>
+              <button
+                className="details-manager"
+                disabled={!managerConfigured || checking}
+                onClick={() => void askDetails()}
+              >
+                Узнать детали у менеджера
+                <ArrowUpRight size={17} />
               </button>
               <button
                 className="detail-favorite"

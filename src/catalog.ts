@@ -1,7 +1,9 @@
+import { NO_SIZE } from '../shared/types';
 import type { Product, CartItem } from '../shared/types';
 export type { Product, CartItem } from '../shared/types';
 const fixtures: Omit<
   Product,
+  | 'hasSizes'
   | 'sku'
   | 'stock'
   | 'published'
@@ -18,9 +20,6 @@ const fixtures: Omit<
     category: 'Обувь',
     price: 24900,
     sizes: ['40', '41', '42', '43', '44'],
-    condition: 'Новый · с коробкой',
-    description:
-      'Низкий силуэт и спокойная палитра для повседневных образов. Демонстрационная карточка: наличие и характеристики условные.',
     images: ['/images/shoe-white1.png'],
   },
   {
@@ -30,9 +29,6 @@ const fixtures: Omit<
     category: 'Обувь',
     price: 22900,
     sizes: ['40', '41', '42', '43'],
-    condition: 'Новый · с коробкой',
-    description:
-      'Низкие кроссовки с замшевыми вставками и светлой подошвой. Комфорт на каждый день. Демонстрационный товар.',
     images: ['/images/shoe-white2.png'],
   },
   {
@@ -42,9 +38,6 @@ const fixtures: Omit<
     category: 'Одежда',
     price: 15900,
     sizes: ['S', 'M', 'L', 'XL'],
-    condition: 'Новый · с бирками',
-    description:
-      'Прямой силуэт, отложной воротник и лаконичные детали. Верхний слой для города. Демонстрационный товар.',
     images: ['/images/coat.jpg'],
   },
   {
@@ -54,9 +47,6 @@ const fixtures: Omit<
     category: 'Одежда',
     price: 27900,
     sizes: ['M', 'L', 'XL'],
-    condition: 'Новый · с бирками',
-    description:
-      'Рабочая классика в современном гардеробе. Плотная ткань, прямой крой и функциональные карманы. Демонстрационный товар.',
     images: ['/images/jacket.jpg'],
   },
   {
@@ -67,9 +57,6 @@ const fixtures: Omit<
     price: 11900,
     oldPrice: 15900,
     sizes: ['38', '39', '40', '41', '42'],
-    condition: 'Новый · с коробкой',
-    description:
-      'Чистые линии и универсальный низкий силуэт. Классика, которая работает с любым образом. Демонстрационный товар.',
     images: ['/images/shoe-white3.png'],
   },
   {
@@ -80,9 +67,6 @@ const fixtures: Omit<
     price: 13900,
     oldPrice: 18900,
     sizes: ['Единый'],
-    condition: 'Новый',
-    description:
-      'Плетёный браслет с декоративной застёжкой. Демонстрационный товар.',
     images: ['/images/bracelet.jpg'],
   },
   {
@@ -92,9 +76,6 @@ const fixtures: Omit<
     category: 'Одежда',
     price: 6900,
     sizes: ['S', 'M', 'L'],
-    condition: 'Новый · с бирками',
-    description:
-      'Лонгслив с длинным рукавом и V-образным вырезом. Универсальный базовый слой. Демонстрационный товар.',
     images: ['/images/shirt.jpg'],
   },
   {
@@ -104,16 +85,17 @@ const fixtures: Omit<
     category: 'Аксессуары',
     price: 7900,
     sizes: ['Единый'],
-    condition: 'Новый · с бирками',
-    description:
-      'Компактный рюкзак для вещей, которые всегда с собой. Регулируемые лямки. Демонстрационный товар.',
     images: ['/images/bag.jpg'],
   },
 ];
 export const demoProducts: Product[] = fixtures.map((p) => ({
   ...p,
+  hasSizes: !p.sizes.includes('Единый'),
+  sizes: p.sizes.includes('Единый') ? [] : p.sizes,
   sku: `DEMO-${p.id.toUpperCase()}`,
-  stock: Object.fromEntries(p.sizes.map((s) => [s, 10])),
+  stock: Object.fromEntries(
+    p.sizes.map((s) => [s === 'Единый' ? NO_SIZE : s, 10]),
+  ),
   published: true,
   isDemo: true,
   availability: 'available',

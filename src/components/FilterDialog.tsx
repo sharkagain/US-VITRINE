@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { X, ArrowRight } from 'lucide-react';
+import { NO_SIZE } from '../../shared/types';
 import { money, type Product } from '../catalog';
 export type Filters = { brand: string; size: string; price: number };
 export const defaultFilters: Filters = {
@@ -82,7 +83,11 @@ export function FilterDialog({
           onChange={(e) => setDraft({ ...draft, size: e.target.value })}
         >
           <option value="">Все размеры</option>
-          {[...new Set(products.flatMap((p) => p.sizes))].map((s) => (
+          {[
+            ...new Set(
+              products.flatMap((p) => (p.hasSizes ? p.sizes : [NO_SIZE])),
+            ),
+          ].map((s) => (
             <option key={s}>{s}</option>
           ))}
         </select>

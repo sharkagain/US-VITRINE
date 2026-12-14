@@ -42,6 +42,19 @@ test('поздний SDK, safe area, BackButton и заказ менеджеру
     .click();
   await page.getByRole('button', { name: '42', exact: true }).click();
   await page
+    .getByRole('button', { name: 'Узнать детали у менеджера', exact: true })
+    .click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).calls.links.length))
+    .toBe(1);
+  const inquiry = await page.evaluate(() => (window as any).calls.links[0]);
+  expect(new URL(inquiry).searchParams.get('text')).toContain('DEMO-NK-01');
+  expect(new URL(inquiry).searchParams.get('text')).toContain('Размер: 42');
+  await page.evaluate(() => {
+    (window as any).calls.links = [];
+  });
+
+  await page
     .getByRole('button', { name: 'Добавить в корзину', exact: true })
     .click();
   await page

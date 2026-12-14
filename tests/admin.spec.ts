@@ -61,16 +61,33 @@ test('сотрудник добавляет, редактирует товар, 
     .setInputFiles(['public/images/coat.jpg', 'public/images/shirt.jpg']);
   await expect(page.locator('.photo-list img')).toHaveCount(2);
   await page.getByLabel('Название', { exact: true }).fill('Комплект одежды');
-  await page.getByLabel('Артикул', { exact: true }).fill('E2E-COMBO-001');
   await page
     .locator('.admin')
     .getByLabel('Бренд', { exact: true })
     .fill('НЕ УКАЗАН');
   await page.getByLabel('Цена, ₽', { exact: true }).fill('9900');
   await page.getByLabel('Старая цена, ₽', { exact: true }).fill('12900');
+  await expect(page.getByLabel('Описание', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('Состояние', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('Артикул', { exact: true })).toHaveCount(0);
+  const uploaded = await page
+    .locator('.photo-list img')
+    .evaluateAll((imgs) => imgs.map((img) => img.getAttribute('src')));
   await page
-    .getByLabel('Описание', { exact: true })
-    .fill('Плащ и лонгслив. Проверка загрузки двух фотографий.');
+    .getByRole('button', { name: 'Переместить фото 2 влево', exact: true })
+    .click();
+  await expect(page.locator('.photo-list img').first()).toHaveAttribute(
+    'src',
+    uploaded[1]!,
+  );
+  await page.getByRole('button', { name: 'Обложка', exact: true }).click();
+  await expect(page.locator('.photo-list img').first()).toHaveAttribute(
+    'src',
+    uploaded[0]!,
+  );
+  await page
+    .getByRole('button', { name: 'Переместить фото 1 вправо', exact: true })
+    .click();
   await page.getByLabel('Количество', { exact: true }).fill('3');
   await page.getByLabel('Опубликовать в каталоге').check();
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -79,18 +96,22 @@ test('сотрудник добавляет, редактирует товар, 
     .getByRole('button', { name: 'Сохранить товар', exact: true })
     .click();
   await expect(page.getByText('Товар сохранён', { exact: true })).toBeVisible();
-  await page.getByLabel('Поиск в админ-панели').fill('E2E-COMBO-001');
+  const created = (
+    await (await page.request.get('/api/admin/products')).json()
+  ).products.find((p: any) => p.name === 'Комплект одежды');
+  const sku = created.sku;
+  expect(sku).toMatch(/^US-\d{6,}$/);
+  expect(created.images).toEqual([uploaded[1], uploaded[0]]);
+  await page.getByLabel('Поиск в админ-панели').fill(sku);
   await expect(page.locator('.admin-card')).toHaveCount(1);
+  await page.getByText('Цена и скидка', { exact: true }).click();
+  await page.getByLabel(`Цена ${sku}`, { exact: true }).fill('10900');
   await page
-    .getByRole('button', { name: 'Редактировать', exact: true })
+    .getByRole('button', { name: 'Сохранить цену', exact: true })
     .click();
-  await page.getByLabel('Цена, ₽', { exact: true }).fill('10900');
-  await page
-    .getByRole('button', { name: 'Сохранить товар', exact: true })
-    .click();
-  await expect(page.getByText('Товар сохранён', { exact: true })).toBeVisible();
+  await expect(page.getByText('Цена обновлена', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Наличие', exact: true }).click();
-  await page.getByLabel('Остаток E2E-COMBO-001 M', { exact: true }).fill('2');
+  await page.getByLabel(`Остаток ${sku} M`, { exact: true }).fill('2');
   await page
     .getByRole('button', { name: 'Сохранить остатки', exact: true })
     .click();
@@ -126,18 +147,16 @@ test('сотрудник добавляет, редактирует товар, 
     .click();
   const live = (
     await (await page.request.get('/api/admin/products')).json()
-  ).products.find((p: any) => p.sku === 'E2E-COMBO-001');
+  ).products.find((p: any) => p.sku === sku);
   await page.request.put(`/api/admin/products/${live.id}`, {
     headers: { 'X-CSRF-Token': session.csrfToken },
     data: {
-      sku: live.sku,
       name: live.name,
       brand: live.brand,
       category: live.category,
-      description: live.description,
       price: 11900,
       oldPrice: 12900,
-      condition: live.condition,
+      hasSizes: live.hasSizes,
       images: live.images,
       stock: live.stock,
       published: true,
@@ -161,12 +180,18 @@ test('сотрудник добавляет, редактирует товар, 
     .getByRole('button', { name: 'Оформить заказ с менеджером', exact: true })
     .click();
   await expect(page.getByRole('alert')).toContainText('доступно 0');
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: 'Профиль', exact: true })
+    .click();
+  await page.getByRole('button', { name: 'Управление магазином' }).click();
+  await page.getByLabel('Поиск в админ-панели').fill(sku);
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await page.getByRole('button', { name: 'Удалить', exact: true }).click();
+  await expect(page.locator('.admin-card')).toHaveCount(1);
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Удалить', exact: true }).click();
+  await expect(page.getByText('Товар удалён', { exact: true })).toBeVisible();
+  await expect(page.locator('.admin-card')).toHaveCount(0);
   // Leave isolated API clean for the Telegram checkout scenario.
-  const last = (
-    await (await page.request.get('/api/admin/products')).json()
-  ).products.find((p: any) => p.id === live.id);
-  await page.request.delete(`/api/admin/products/${live.id}`, {
-    headers: { 'X-CSRF-Token': session.csrfToken },
-    data: { version: last.version },
-  });
 });

@@ -10,6 +10,10 @@ import { demoProducts } from '../src/catalog';
 import { makeBackup } from '../scripts/backup';
 import { restoreBackup } from '../scripts/restore';
 import { verifyInitData } from './auth';
+import { Store } from './database';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdir } from 'node:fs/promises';
+import { NO_SIZE } from '../shared/types';
 
 const token = 'test-only-bot-token-not-a-real-credential';
 export function signInitData(
@@ -74,14 +78,12 @@ async function upload(
     .expect(201);
 }
 const input = (image: string) => ({
-  sku: 'REAL-001',
   name: 'Тестовая куртка',
   brand: 'Без бренда',
   category: 'Одежда',
-  description: 'Описание товара',
   price: 9900,
   oldPrice: 12900,
-  condition: 'Новый',
+  hasSizes: true,
   images: [image],
   stock: { M: 2, L: 0 },
   published: true,
@@ -171,7 +173,7 @@ describe('Ассортимент, фотографии и оформление',
         .send(input(photo.body.url))
         .expect(201)
     ).body;
-    expect(p.sku).toBe('REAL-001');
+    expect(p.sku).toMatch(/^US-\d{6,}$/);
     expect(p.sizes).toEqual(['M', 'L']);
     expect(p.availability).toBe('available');
     const catalog = await request(app).get('/api/catalog').expect(200);
@@ -216,6 +218,16 @@ describe('Ассортимент, фотографии и оформление',
       .set('X-CSRF-Token', csrf)
       .attach('image', Buffer.from('<svg onload="alert(1)"></svg>'), 'bad.jpg')
       .expect(400);
+    const avif = await sharp({
+      create: { width: 20, height: 30, channels: 3, background: 'white' },
+    })
+      .avif()
+      .toBuffer();
+    await agent
+      .post('/api/admin/images')
+      .set('X-CSRF-Token', csrf)
+      .attach('image', avif, 'photo.avif')
+      .expect(201);
     const image = await upload(agent, csrf);
     expect(image.body.url).toMatch(/^\/uploads\/[a-f0-9-]+\.webp$/);
     const meta = await sharp(
@@ -262,7 +274,7 @@ describe('Ассортимент, фотографии и оформление',
       .expect(200);
     expect(quote.body.ok).toBe(true);
     expect(quote.body.total).toBe(19800);
-    expect(quote.body.message).toContain('REAL-001');
+    expect(quote.body.message).toContain(p.sku);
     expect(quote.body.message).toContain('Размер: M');
     expect(quote.body.message).toContain(`?product=${p.id}`);
     expect(new URL(quote.body.url).searchParams.get('text')).toBe(
@@ -373,7 +385,7 @@ describe('Ассортимент, фотографии и оформление',
     store.close();
     const restarted = createApp(config);
     cleanups.push(() => restarted.store.close());
-    expect(restarted.store.get(p.id)?.sku).toBe('REAL-001');
+    expect(restarted.store.get(p.id)?.sku).toBe(p.sku);
     const target = path.join(directory, 'restored');
     await restoreBackup(snapshot, target);
     const restored = createApp({ ...config, dataDir: target, seed: undefined });
@@ -393,5 +405,227 @@ describe('Ассортимент, фотографии и оформление',
       restoreBackup(snapshot, path.join(directory, 'invalid-restore')),
     ).rejects.toThrow('Повреждён');
     expect(restarted.store.get(p.id)).toBeDefined();
+  });
+});
+
+describe('Упрощённый товар и фото iPhone', () => {
+  it('генерирует уникальные неизменяемые артикулы, включая параллельное создание и перезапуск', async () => {
+    const { agent, csrf, config, store } = await setup();
+    const photo = await upload(agent, csrf);
+    const products = await Promise.all(
+      Array.from({ length: 8 }, () =>
+        agent
+          .post('/api/admin/products')
+          .set('X-CSRF-Token', csrf)
+          .send(input(photo.body.url))
+          .expect(201),
+      ),
+    );
+    const skus = products.map((r) => r.body.sku);
+    expect(new Set(skus).size).toBe(8);
+    for (const sku of skus) expect(sku).toMatch(/^US-\d{6,}$/);
+    const p = products[0].body;
+    await agent
+      .post('/api/admin/products')
+      .set('X-CSRF-Token', csrf)
+      .send({ ...input(photo.body.url), sku: 'FORGED' })
+      .expect(400);
+    await agent
+      .put(`/api/admin/products/${p.id}`)
+      .set('X-CSRF-Token', csrf)
+      .send({ ...input(photo.body.url), version: p.version, sku: 'FORGED' })
+      .expect(400);
+    const changed = await agent
+      .put(`/api/admin/products/${p.id}`)
+      .set('X-CSRF-Token', csrf)
+      .send({
+        ...input(photo.body.url),
+        version: p.version,
+        name: 'Другое название',
+      })
+      .expect(200);
+    expect(changed.body.sku).toBe(p.sku);
+    store.close();
+    const restarted = createApp(config);
+    cleanups.push(() => restarted.store.close());
+    const after = restarted.store.write(input(photo.body.url));
+    expect(skus).not.toContain(after.sku);
+  });
+  it('удаляет старые поля миграцией v1 → v2, сохраняя артикул, остаток и данные после повторного запуска', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'vitrina-v1-'));
+    cleanups.push(() => rm(directory, { recursive: true, force: true }));
+    const db = new DatabaseSync(path.join(directory, 'store.sqlite'));
+    db.exec(
+      'CREATE TABLE products(id TEXT PRIMARY KEY,sku TEXT UNIQUE NOT NULL,data TEXT NOT NULL); PRAGMA user_version=1;',
+    );
+    const { hasSizes, ...legacy } = demoProducts[7];
+    const p = {
+      ...legacy,
+      sku: 'US-000099',
+      description: 'Старое описание',
+      condition: 'Старое состояние',
+      sizes: ['Единый'],
+      stock: { Единый: 7 },
+    };
+    db.prepare('INSERT INTO products(id,sku,data) VALUES(?,?,?)').run(
+      p.id,
+      p.sku,
+      JSON.stringify(p),
+    );
+    db.close();
+    const migrated = new Store(directory);
+    expect(migrated.get(p.id)).toMatchObject({
+      sku: p.sku,
+      hasSizes: false,
+      sizes: [],
+      stock: { [NO_SIZE]: 7 },
+    });
+    expect(migrated.get(p.id)).not.toHaveProperty('description');
+    expect(migrated.get(p.id)).not.toHaveProperty('condition');
+    expect(
+      migrated.write({ ...input('/images/bag.jpg'), isDemo: true }).sku,
+    ).toBe('US-000100');
+    migrated.close();
+    const reopened = new Store(directory);
+    expect(reopened.get(p.id)?.sku).toBe(p.sku);
+    reopened.close();
+  });
+  it('проверяет товары без размеров, остатки и обращение к менеджеру по актуальным данным', async () => {
+    const { agent, csrf, app } = await setup();
+    const photo = await upload(agent, csrf);
+    const p = (
+      await agent
+        .post('/api/admin/products')
+        .set('X-CSRF-Token', csrf)
+        .send({
+          ...input(photo.body.url),
+          hasSizes: false,
+          stock: { [NO_SIZE]: 3 },
+        })
+        .expect(201)
+    ).body;
+    expect(p.sizes).toEqual([]);
+    const aliases = await request(app)
+      .post('/api/cart/quote')
+      .send({
+        items: [
+          { id: p.id, size: NO_SIZE, quantity: 1 },
+          { id: p.id, size: 'Единый', quantity: 1 },
+        ],
+      })
+      .expect(200);
+    expect(aliases.body.ok).toBe(false);
+    expect(aliases.body.url).toBeNull();
+
+    const q = await request(app)
+      .post('/api/cart/quote')
+      .send({
+        items: [{ id: p.id, size: NO_SIZE, quantity: 2, expectedPrice: 9900 }],
+      })
+      .expect(200);
+    expect(q.body.ok).toBe(true);
+    expect(q.body.total).toBe(19800);
+    expect(q.body.message).toContain('Размер: не требуется');
+    expect(q.body.message).toContain(p.sku);
+    const invalid = await request(app)
+      .post('/api/cart/quote')
+      .send({ items: [{ id: p.id, size: 'M', quantity: 1 }] })
+      .expect(200);
+    expect(invalid.body.ok).toBe(false);
+    const inquiry = await request(app)
+      .post(`/api/products/${p.id}/inquiry`)
+      .send({})
+      .expect(200);
+    expect(inquiry.body.message).toContain(p.sku);
+    expect(inquiry.body.message).toContain('Без размера');
+    expect(new URL(inquiry.body.url).searchParams.get('text')).toBe(
+      inquiry.body.message,
+    );
+    await agent
+      .patch(`/api/admin/products/${p.id}/stock`)
+      .set('X-CSRF-Token', csrf)
+      .send({ version: p.version, stock: { [NO_SIZE]: 0 } })
+      .expect(200);
+    expect(
+      (
+        await request(app)
+          .post('/api/cart/quote')
+          .send({ items: [{ id: p.id, size: NO_SIZE, quantity: 1 }] })
+      ).body.ok,
+    ).toBe(false);
+    await agent
+      .patch(`/api/admin/products/${p.id}/stock`)
+      .set('X-CSRF-Token', csrf)
+      .send({ version: 2, stock: { M: 2 } })
+      .expect(400);
+  });
+  it('быстро меняет цену и скидку, не меняет фото/артикул и защищает endpoint', async () => {
+    const { agent, csrf, app } = await setup();
+    const photo = await upload(agent, csrf);
+    const p = (
+      await agent
+        .post('/api/admin/products')
+        .set('X-CSRF-Token', csrf)
+        .send(input(photo.body.url))
+    ).body;
+    await request(app)
+      .patch(`/api/admin/products/${p.id}/price`)
+      .send({ price: 1, version: 1 })
+      .expect(401);
+    await agent
+      .patch(`/api/admin/products/${p.id}/price`)
+      .send({ price: 1, version: 1 })
+      .expect(403);
+    const updated = await agent
+      .patch(`/api/admin/products/${p.id}/price`)
+      .set('X-CSRF-Token', csrf)
+      .send({ price: 10900, oldPrice: 13900, version: p.version })
+      .expect(200);
+    expect(updated.body.sku).toBe(p.sku);
+    expect(updated.body.images).toEqual(p.images);
+    await agent
+      .patch(`/api/admin/products/${p.id}/price`)
+      .set('X-CSRF-Token', csrf)
+      .send({ price: 10000, version: p.version })
+      .expect(409);
+    await agent
+      .patch(`/api/admin/products/${p.id}/price`)
+      .set('X-CSRF-Token', csrf)
+      .send({ price: 10000, oldPrice: 5000, version: updated.body.version })
+      .expect(400);
+    const cleared = await agent
+      .patch(`/api/admin/products/${p.id}/price`)
+      .set('X-CSRF-Token', csrf)
+      .send({ price: 10000, oldPrice: null, version: updated.body.version })
+      .expect(200);
+    expect(cleared.body.oldPrice).toBeUndefined();
+  });
+  it('декодирует настоящий HEIC/HEIF и сохраняет детализацию, а не заглушку', async () => {
+    const { agent, csrf, config } = await setup();
+    const source = await readFile('tests/fixtures/example.heic');
+    expect(source.toString('ascii', 4, 8)).toBe('ftyp');
+    for (const extension of ['heic', 'heif']) {
+      const photo = await agent
+        .post('/api/admin/images')
+        .set('X-CSRF-Token', csrf)
+        .attach('image', source, `iphone.${extension}`)
+        .expect(201);
+      const output = await readFile(
+        path.join(config.dataDir, photo.body.url.slice(1)),
+      );
+      const meta = await sharp(output).metadata();
+      expect(meta.format).toBe('webp');
+      expect(meta.width).toBe(1280);
+      expect(meta.height).toBe(854);
+      expect(meta.exif).toBeUndefined();
+      expect((await sharp(output).stats()).channels[0].stdev).toBeGreaterThan(
+        10,
+      );
+    }
+    await agent
+      .post('/api/admin/images')
+      .set('X-CSRF-Token', csrf)
+      .attach('image', source.subarray(0, 40), 'broken.heic')
+      .expect(400);
   });
 });

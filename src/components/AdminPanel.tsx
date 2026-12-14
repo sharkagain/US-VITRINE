@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import type { Product, Session } from '../../shared/types';
+import { NO_SIZE, type Product, type Session } from '../../shared/types';
 import { api } from '../api';
 import { money } from '../catalog';
 import { ProductImage } from './ProductImage';
@@ -11,12 +11,11 @@ type AdminData = {
   manager: string;
 };
 type Draft = {
-  sku: string;
   name: string;
   brand: string;
   category: string;
-  description: string;
-  condition: string;
+  hasSizes: boolean;
+  quantity: string;
   price: string;
   oldPrice: string;
   images: string[];
@@ -25,12 +24,11 @@ type Draft = {
   isDemo: boolean;
 };
 const initial: Draft = {
-  sku: '',
   name: '',
   brand: 'Не указан',
   category: 'Одежда',
-  description: '',
-  condition: 'Новый · с бирками',
+  hasSizes: true,
+  quantity: '1',
   price: '',
   oldPrice: '',
   images: [],
@@ -116,16 +114,18 @@ export function AdminPanel({
     setDraft(
       p
         ? {
-            sku: p.sku,
             name: p.name,
             brand: p.brand,
             category: p.category,
-            description: p.description,
-            condition: p.condition,
+            hasSizes: p.hasSizes,
+            quantity: String(p.stock[NO_SIZE] ?? 1),
             price: String(p.price),
             oldPrice: p.oldPrice ? String(p.oldPrice) : '',
             images: p.images,
-            sizes: Object.entries(p.stock).map(([size, n]) => ({
+            sizes: (p.hasSizes
+              ? Object.entries(p.stock)
+              : [['M', 1] as [string, number]]
+            ).map(([size, n]) => ({
               size,
               quantity: String(n),
             })),
@@ -139,19 +139,22 @@ export function AdminPanel({
     e.preventDefault();
     if (uploading || loading) return;
     if (
+      draft.hasSizes &&
       new Set(draft.sizes.map((s) => s.size.trim())).size !== draft.sizes.length
     ) {
       setError('Размеры не должны повторяться');
       return;
     }
-    const { price, oldPrice, sizes, ...rest } = draft;
+    const { price, oldPrice, sizes, quantity, ...rest } = draft;
     const input = {
       ...rest,
       price: Number(price),
       ...(oldPrice ? { oldPrice: Number(oldPrice) } : {}),
-      stock: Object.fromEntries(
-        sizes.map((s) => [s.size.trim(), Number(s.quantity)]),
-      ),
+      stock: draft.hasSizes
+        ? Object.fromEntries(
+            sizes.map((s) => [s.size.trim(), Number(s.quantity)]),
+          )
+        : { [NO_SIZE]: Number(quantity) },
       ...(editing ? { version: editing.version } : {}),
     };
     if (
@@ -170,11 +173,12 @@ export function AdminPanel({
     if (!files) return;
     setUploading(true);
     setError('');
+    const selected = Array.from(files);
     const added: string[] = [];
     try {
-      if (draft.images.length + files.length > 8)
+      if (draft.images.length + selected.length > 8)
         throw new Error('Не более 8 фотографий');
-      for (const file of files) {
+      for (const file of selected) {
         const form = new FormData();
         form.append('image', file);
         const result = await api<{ url: string }>('/api/admin/images', {
@@ -190,6 +194,29 @@ export function AdminPanel({
       setUploading(false);
     }
   };
+  const movePhoto = (from: number, to: number) =>
+    setDraft((d) => {
+      const images = [...d.images];
+      [images[from], images[to]] = [images[to], images[from]];
+      return { ...d, images };
+    });
+  const priceControl = (p: Product) => (
+    <QuickPrice
+      key={p.version}
+      product={p}
+      disabled={loading}
+      onSave={(price, oldPrice) =>
+        run(
+          () =>
+            api(`/api/admin/products/${p.id}/price`, {
+              method: 'PATCH',
+              body: JSON.stringify({ price, oldPrice, version: p.version }),
+            }),
+          'Цена обновлена',
+        )
+      }
+    />
+  );
   const list = data.products.filter(
     (p) =>
       `${p.name} ${p.sku} ${p.brand}`
@@ -216,6 +243,7 @@ export function AdminPanel({
             : 'Управление'}
         </h2>
         <button
+          disabled={uploading || loading}
           onClick={() =>
             editing !== undefined ? setEditing(undefined) : onClose()
           }
@@ -241,10 +269,13 @@ export function AdminPanel({
               <input
                 aria-label="Фотографии товара"
                 type="file"
-                accept="image/jpeg,image/png,image/webp,image/avif"
+                accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif,.heic,.heif"
                 multiple
                 disabled={uploading}
-                onChange={(e) => void upload(e.target.files)}
+                onChange={(e) => {
+                  void upload(e.target.files);
+                  e.target.value = '';
+                }}
               />
             </label>
             <label className="upload-label">
@@ -255,7 +286,10 @@ export function AdminPanel({
                 accept="image/*"
                 capture="environment"
                 disabled={uploading}
-                onChange={(e) => void upload(e.target.files)}
+                onChange={(e) => {
+                  void upload(e.target.files);
+                  e.target.value = '';
+                }}
               />
             </label>
           </div>
@@ -276,6 +310,24 @@ export function AdminPanel({
                 >
                   Удалить
                 </button>
+                <div className="photo-order">
+                  <button
+                    type="button"
+                    aria-label={`Переместить фото ${index + 1} влево`}
+                    disabled={index === 0}
+                    onClick={() => movePhoto(index, index - 1)}
+                  >
+                    ←
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Переместить фото ${index + 1} вправо`}
+                    disabled={index === draft.images.length - 1}
+                    onClick={() => movePhoto(index, index + 1)}
+                  >
+                    →
+                  </button>
+                </div>
                 {index > 0 && (
                   <button
                     type="button"
@@ -305,15 +357,6 @@ export function AdminPanel({
             />
           </label>
           <div className="row">
-            <label>
-              Артикул
-              <input
-                required
-                maxLength={80}
-                value={draft.sku}
-                onChange={(e) => setDraft({ ...draft, sku: e.target.value })}
-              />
-            </label>
             <label>
               Бренд
               <input
@@ -370,91 +413,102 @@ export function AdminPanel({
               />
             </label>
           </div>
-          <label>
-            Состояние
+          {editing && <p className="notice">Артикул: {editing.sku}</p>}
+          <label className="check">
             <input
-              required
-              maxLength={180}
-              value={draft.condition}
+              type="checkbox"
+              checked={draft.hasSizes}
               onChange={(e) =>
-                setDraft({ ...draft, condition: e.target.value })
+                setDraft({ ...draft, hasSizes: e.target.checked })
               }
             />
+            У товара есть размеры
           </label>
-          <label>
-            Описание
-            <textarea
-              maxLength={4000}
-              value={draft.description}
-              onChange={(e) =>
-                setDraft({ ...draft, description: e.target.value })
-              }
-            />
-          </label>
-          <h3>Размеры и остатки</h3>
-          {draft.sizes.map((s, index) => (
-            <div className="row" key={index}>
-              <label>
-                Размер
-                <input
-                  required
-                  maxLength={24}
-                  value={s.size}
-                  onChange={(e) =>
-                    setDraft((d) => ({
-                      ...d,
-                      sizes: d.sizes.map((x, i) =>
-                        i === index ? { ...x, size: e.target.value } : x,
-                      ),
-                    }))
-                  }
-                />
-              </label>
-              <label>
-                Количество
-                <input
-                  required
-                  type="number"
-                  min="0"
-                  max="99999"
-                  value={s.quantity}
-                  onChange={(e) =>
-                    setDraft((d) => ({
-                      ...d,
-                      sizes: d.sizes.map((x, i) =>
-                        i === index ? { ...x, quantity: e.target.value } : x,
-                      ),
-                    }))
-                  }
-                />
-              </label>
+          {!draft.hasSizes && (
+            <label>
+              Количество
+              <input
+                required
+                type="number"
+                min="0"
+                max="99999"
+                value={draft.quantity}
+                onChange={(e) =>
+                  setDraft({ ...draft, quantity: e.target.value })
+                }
+              />
+            </label>
+          )}
+          {draft.hasSizes && (
+            <>
+              <h3>Размеры и остатки</h3>
+              {draft.sizes.map((s, index) => (
+                <div className="row" key={index}>
+                  <label>
+                    Размер
+                    <input
+                      required
+                      maxLength={24}
+                      value={s.size}
+                      onChange={(e) =>
+                        setDraft((d) => ({
+                          ...d,
+                          sizes: d.sizes.map((x, i) =>
+                            i === index ? { ...x, size: e.target.value } : x,
+                          ),
+                        }))
+                      }
+                    />
+                  </label>
+                  <label>
+                    Количество
+                    <input
+                      required
+                      type="number"
+                      min="0"
+                      max="99999"
+                      value={s.quantity}
+                      onChange={(e) =>
+                        setDraft((d) => ({
+                          ...d,
+                          sizes: d.sizes.map((x, i) =>
+                            i === index
+                              ? { ...x, quantity: e.target.value }
+                              : x,
+                          ),
+                        }))
+                      }
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    aria-label={`Удалить размер ${index + 1}`}
+                    disabled={draft.sizes.length === 1}
+                    onClick={() =>
+                      setDraft((d) => ({
+                        ...d,
+                        sizes: d.sizes.filter((_, i) => i !== index),
+                      }))
+                    }
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
               <button
                 type="button"
-                aria-label={`Удалить размер ${index + 1}`}
-                disabled={draft.sizes.length === 1}
+                disabled={draft.sizes.length >= 30}
                 onClick={() =>
                   setDraft((d) => ({
                     ...d,
-                    sizes: d.sizes.filter((_, i) => i !== index),
+                    sizes: [...d.sizes, { size: '', quantity: '1' }],
                   }))
                 }
               >
-                ×
+                Добавить размер
               </button>
-            </div>
-          ))}
-          <button
-            type="button"
-            disabled={draft.sizes.length >= 30}
-            onClick={() =>
-              setDraft((d) => ({
-                ...d,
-                sizes: [...d.sizes, { size: '', quantity: '1' }],
-              }))
-            }
-          >
-            Добавить размер
-          </button>
+            </>
+          )}
           <label className="check">
             <input
               type="checkbox"
@@ -543,6 +597,7 @@ export function AdminPanel({
                   <StockCard
                     key={`${p.id}-${p.version}`}
                     product={p}
+                    priceControl={priceControl(p)}
                     disabled={loading}
                     onSave={(stock) =>
                       run(
@@ -586,6 +641,7 @@ export function AdminPanel({
                         onClick={() => {
                           const {
                             id,
+                            sku,
                             sizes,
                             availability,
                             createdAt,
@@ -622,6 +678,7 @@ export function AdminPanel({
                         Удалить
                       </button>
                     </div>
+                    {priceControl(p)}
                   </article>
                 ),
               )}
@@ -746,10 +803,12 @@ export function AdminPanel({
 function StockCard({
   product: p,
   disabled,
+  priceControl,
   onSave,
 }: {
   product: Product;
   disabled: boolean;
+  priceControl: React.ReactNode;
   onSave: (stock: Record<string, number>) => Promise<boolean>;
 }) {
   const [stock, setStock] = useState(p.stock);
@@ -761,7 +820,7 @@ function StockCard({
       </p>
       {Object.entries(stock).map(([size, n]) => (
         <label className="stock-size" key={size}>
-          <span>{size}</span>
+          <span>{p.hasSizes ? size : 'Всего'}</span>
           <input
             aria-label={`Остаток ${p.sku} ${size}`}
             type="number"
@@ -777,6 +836,58 @@ function StockCard({
       <button disabled={disabled} onClick={() => void onSave(stock)}>
         Сохранить остатки
       </button>
+      {priceControl}
     </article>
+  );
+}
+
+function QuickPrice({
+  product: p,
+  disabled,
+  onSave,
+}: {
+  product: Product;
+  disabled: boolean;
+  onSave: (price: number, oldPrice: number | null) => Promise<boolean>;
+}) {
+  const [price, setPrice] = useState(String(p.price)),
+    [oldPrice, setOldPrice] = useState(p.oldPrice ? String(p.oldPrice) : '');
+  return (
+    <details className="quick-price">
+      <summary>Цена и скидка</summary>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void onSave(Number(price), oldPrice ? Number(oldPrice) : null);
+        }}
+      >
+        <div className="row">
+          <label>
+            Цена, ₽
+            <input
+              aria-label={`Цена ${p.sku}`}
+              type="number"
+              required
+              min="1"
+              max="100000000"
+              value={price}
+              onChange={(e) => setPrice(e.target.value)}
+            />
+          </label>
+          <label>
+            Старая цена, ₽
+            <input
+              aria-label={`Старая цена ${p.sku}`}
+              type="number"
+              min="1"
+              max="100000000"
+              value={oldPrice}
+              onChange={(e) => setOldPrice(e.target.value)}
+            />
+          </label>
+        </div>
+        <button disabled={disabled}>Сохранить цену</button>
+      </form>
+    </details>
   );
 }

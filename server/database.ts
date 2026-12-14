@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { Product, User } from '../shared/types';
+import { NO_SIZE, type Product, type User } from '../shared/types';
 import type { ProductInput } from './schema';
 
 export class Store {
@@ -19,7 +19,53 @@ export class Store {
   CREATE TABLE IF NOT EXISTS media(path TEXT PRIMARY KEY,createdAt TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user TEXT NOT NULL,csrf TEXT NOT NULL,expires INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,actor INTEGER NOT NULL,action TEXT NOT NULL,target TEXT NOT NULL,createdAt TEXT NOT NULL);
-  PRAGMA user_version=1;`);
+  CREATE TABLE IF NOT EXISTS sequences(name TEXT PRIMARY KEY,value INTEGER NOT NULL);`);
+    const version = (
+      this.db.prepare('PRAGMA user_version').get() as { user_version: number }
+    ).user_version;
+    if (version > 2)
+      throw new Error('База создана более новой версией приложения');
+    if (version < 2) {
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const row of this.db
+          .prepare('SELECT id,data FROM products')
+          .all() as { id: string; data: string }[]) {
+          const p = JSON.parse(row.data);
+          delete p.description;
+          delete p.condition;
+          p.hasSizes =
+            p.hasSizes ??
+            !(
+              Object.keys(p.stock).length === 1 &&
+              ('Единый' in p.stock || NO_SIZE in p.stock)
+            );
+          if (!p.hasSizes) {
+            p.stock = { [NO_SIZE]: p.stock[NO_SIZE] ?? p.stock['Единый'] ?? 0 };
+            p.sizes = [];
+          }
+          this.db
+            .prepare('UPDATE products SET data=? WHERE id=?')
+            .run(JSON.stringify(p), row.id);
+        }
+        this.db.exec('PRAGMA user_version=2; COMMIT');
+      } catch (e) {
+        this.db.exec('ROLLBACK');
+        throw e;
+      }
+    }
+    const max = (
+      this.db
+        .prepare("SELECT sku FROM products WHERE sku LIKE 'US-%'")
+        .all() as { sku: string }[]
+    ).reduce((max, p) => {
+      const n = /^US-(\d+)$/.exec(p.sku);
+      const value = n ? Number(n[1]) : 0;
+      return Number.isSafeInteger(value) ? Math.max(max, value) : max;
+    }, 0);
+    this.db
+      .prepare("INSERT OR IGNORE INTO sequences(name,value) VALUES('sku',?)")
+      .run(max);
   }
   list() {
     return (
@@ -63,6 +109,7 @@ export class Store {
     input: ProductInput,
     id: string = randomUUID(),
     expectedVersion?: number,
+    seedSku?: string,
   ): Product {
     const old = this.get(id);
     if (
@@ -77,7 +124,8 @@ export class Store {
     const value: Product = {
       ...input,
       id,
-      sizes: Object.keys(input.stock),
+      sku: old?.sku ?? seedSku ?? this.allocateSku(),
+      sizes: input.hasSizes ? Object.keys(input.stock) : [],
       availability: Object.values(input.stock).some((n) => n > 0)
         ? 'available'
         : 'sold_out',
@@ -101,6 +149,18 @@ export class Store {
     this.addTag('brands', value.brand);
     this.addTag('categories', value.category);
     return value;
+  }
+  private allocateSku() {
+    for (;;) {
+      const { value } = this.db
+        .prepare(
+          "UPDATE sequences SET value=value+1 WHERE name='sku' RETURNING value",
+        )
+        .get() as { value: number };
+      const sku = `US-${String(value).padStart(6, '0')}`;
+      if (!this.db.prepare('SELECT id FROM products WHERE sku=?').get(sku))
+        return sku;
+    }
   }
   audit(user: User, action: string, target: string) {
     this.db

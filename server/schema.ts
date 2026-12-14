@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { NO_SIZE } from '../shared/types';
 z.config(z.locales.ru());
 const text = (max: number) => z.string().trim().min(1).max(max);
 export const managerSchema = z
@@ -10,14 +11,12 @@ export const managerSchema = z
   );
 export const productInput = z
   .object({
-    sku: text(80),
     name: text(180),
     brand: text(80),
     category: text(80),
-    description: z.string().trim().max(4000),
     price: z.number().int().min(1).max(100000000),
     oldPrice: z.number().int().min(1).max(100000000).optional(),
-    condition: text(180),
+    hasSizes: z.boolean().default(true),
     images: z
       .array(
         z
@@ -46,6 +45,13 @@ export const productInput = z
     isDemo: z.boolean(),
   })
   .strict()
+  .refine(
+    (v) =>
+      v.hasSizes
+        ? !Object.hasOwn(v.stock, NO_SIZE)
+        : Object.keys(v.stock).length === 1 && Object.hasOwn(v.stock, NO_SIZE),
+    'Для товара без размеров нужен единый остаток',
+  )
   .refine(
     (v) => v.oldPrice === undefined || v.oldPrice > v.price,
     'Старая цена должна быть выше текущей',

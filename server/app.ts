@@ -7,7 +7,7 @@ import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import cookieParser from 'cookie-parser';
 import multer from 'multer';
-import sharp from 'sharp';
+import { optimizeImage } from './images';
 import {
   randomBytes,
   randomUUID,
@@ -21,7 +21,7 @@ import { z, ZodError } from 'zod';
 import { Store } from './database';
 import { verifyInitData } from './auth';
 import { productInput, managerSchema, quoteInput } from './schema';
-import type { Product, User } from '../shared/types';
+import { NO_SIZE, type Product, type User } from '../shared/types';
 
 export type Config = {
   dataDir: string;
@@ -33,7 +33,11 @@ export type Config = {
   production: boolean;
   seed?: Product[];
 };
-type AuthRequest = Request & { identity?: { user: User; csrf: string } };
+type AuthRequest = Request & {
+  imageRunning?: boolean;
+  imageRelease?: () => void;
+  identity?: { user: User; csrf: string };
+};
 export function createApp(config: Config) {
   const store = new Store(config.dataDir),
     app = express();
@@ -44,7 +48,7 @@ export function createApp(config: Config) {
     throw new Error('Некорректный TELEGRAM_MANAGER');
   if (config.seed && store.setting('demoSeeded') !== '1') {
     for (const p of [...config.seed].reverse()) {
-      if (!store.get(p.id)) store.write({ ...p }, p.id);
+      if (!store.get(p.id)) store.write({ ...p }, p.id, undefined, p.sku);
     }
     store.setSetting('demoSeeded', '1');
   }
@@ -232,6 +236,7 @@ export function createApp(config: Config) {
       }[] = [],
       lines: string[] = [];
     let total = 0;
+    const positions = new Set<string>();
     for (const item of items) {
       const p = store.get(item.id);
       if (!p || !p.published || (p.isDemo && !config.allowDemo)) {
@@ -242,11 +247,23 @@ export function createApp(config: Config) {
         });
         continue;
       }
-      const stock = Object.hasOwn(p.stock, item.size) ? p.stock[item.size] : 0;
+      const key =
+        !p.hasSizes && ['Единый', NO_SIZE].includes(item.size)
+          ? NO_SIZE
+          : item.size;
+      const position = JSON.stringify([p.id, key]);
+      if (positions.has(position))
+        issues.push({
+          id: p.id,
+          message:
+            'Товар повторяется в корзине. Объедините количество в одной позиции.',
+        });
+      positions.add(position);
+      const stock = Object.hasOwn(p.stock, key) ? p.stock[key] : 0;
       if (stock < item.quantity)
         issues.push({
           id: p.id,
-          message: `${p.name}, ${item.size}: доступно ${stock} шт.`,
+          message: `${p.name}${p.hasSizes ? `, ${item.size}` : ''}: доступно ${stock} шт.`,
           availableQuantity: stock,
         });
       if (item.expectedPrice !== undefined && item.expectedPrice !== p.price)
@@ -258,7 +275,7 @@ export function createApp(config: Config) {
       const cost = p.price * item.quantity;
       total += cost;
       lines.push(
-        `${p.name} (${p.brand})\nАртикул: ${p.sku}\nРазмер: ${item.size} · ${item.quantity} шт. × ${p.price.toLocaleString('ru-RU')} ₽ = ${cost.toLocaleString('ru-RU')} ₽\n${base}/?product=${encodeURIComponent(p.id)}${p.isDemo ? '&mode=demo' : ''}`,
+        `${p.name} (${p.brand})\nАртикул: ${p.sku}\nРазмер: ${p.hasSizes ? item.size : 'не требуется'} · ${item.quantity} шт. × ${p.price.toLocaleString('ru-RU')} ₽ = ${cost.toLocaleString('ru-RU')} ₽\n${base}/?product=${encodeURIComponent(p.id)}${p.isDemo ? '&mode=demo' : ''}`,
       );
     }
     if (new Set(items.map((i) => store.get(i.id)?.isDemo)).size > 1)
@@ -278,6 +295,25 @@ export function createApp(config: Config) {
         issues.length === 0 && manager
           ? `https://t.me/${manager}?text=${encodeURIComponent(message)}`
           : null,
+    });
+  });
+  app.post('/api/products/:id/inquiry', (req, res) => {
+    const { size } = z
+      .object({ size: z.string().min(1).max(24).optional() })
+      .strict()
+      .parse(req.body);
+    const p = store.get(String(req.params.id));
+    if (!p || !p.published || (p.isDemo && !config.allowDemo))
+      return res.status(404).json({ error: 'Товар недоступен' });
+    if (size && p.hasSizes && !Object.hasOwn(p.stock, size))
+      return res.status(400).json({ error: 'Размер не найден' });
+    const manager = store.setting('manager', config.manager);
+    const message = `Здравствуйте! Хочу узнать детали о товаре ВИТРИНА US${p.isDemo ? ' (демо)' : ''}:\n${p.name} (${p.brand})\nАртикул: ${p.sku}\n${p.hasSizes ? (size ? `Размер: ${size}\n` : '') : 'Без размера\n'}Цена: ${p.price.toLocaleString('ru-RU')} ₽\n${base}/?product=${encodeURIComponent(p.id)}${p.isDemo ? '&mode=demo' : ''}`;
+    res.json({
+      message,
+      url: manager
+        ? `https://t.me/${manager}?text=${encodeURIComponent(message)}`
+        : null,
     });
   });
   app.use('/api/admin', staff);
@@ -342,6 +378,7 @@ export function createApp(config: Config) {
     if (!p) return res.sendStatus(404);
     const {
       id,
+      sku,
       sizes,
       availability,
       createdAt,
@@ -355,6 +392,42 @@ export function createApp(config: Config) {
       version,
     );
     store.audit(req.identity!.user, 'stock', p.id);
+    res.json(value);
+  });
+  app.patch('/api/admin/products/:id/price', (req: AuthRequest, res) => {
+    const change = z
+      .object({
+        version: z.number().int().positive(),
+        price: z.number().int().min(1).max(100000000),
+        oldPrice: z.number().int().min(1).max(100000000).nullable().optional(),
+      })
+      .strict()
+      .parse(req.body);
+    const p = store.get(String(req.params.id));
+    if (!p) return res.status(404).json({ error: 'Товар не найден' });
+    const {
+      id,
+      sku,
+      sizes,
+      availability,
+      createdAt,
+      updatedAt,
+      version,
+      ...input
+    } = p;
+    const value = store.write(
+      productInput.parse({
+        ...input,
+        price: change.price,
+        oldPrice:
+          change.oldPrice === null
+            ? undefined
+            : (change.oldPrice ?? p.oldPrice),
+      }),
+      p.id,
+      change.version,
+    );
+    store.audit(req.identity!.user, 'price', p.id);
     res.json(value);
   });
   app.delete('/api/admin/products/:id', (req: AuthRequest, res) => {
@@ -371,14 +444,14 @@ export function createApp(config: Config) {
   });
   const upload = multer({
     storage: multer.memoryStorage(),
-    limits: { fileSize: 8 * 1024 * 1024, files: 1, fields: 0 },
+    limits: { fileSize: 16 * 1024 * 1024, files: 1, fields: 0 },
   });
   let imageJobs = 0;
   app.post(
     '/api/admin/images',
     rateLimit({ windowMs: 60000, limit: 20, legacyHeaders: false }),
-    (_req, res, next) => {
-      if (imageJobs >= 2)
+    (req: AuthRequest, res, next) => {
+      if (imageJobs >= 1)
         return res.status(429).json({
           error:
             'Обрабатываем другие фотографии. Повторите через несколько секунд.',
@@ -391,38 +464,27 @@ export function createApp(config: Config) {
           released = true;
         }
       };
-      res.once('finish', release);
-      res.once('close', release);
+      req.imageRelease = release;
+      const releaseIdle = () => {
+        if (!req.imageRunning) release();
+      };
+      res.once('finish', releaseIdle);
+      res.once('close', releaseIdle);
       next();
     },
     upload.single('image'),
     async (req: AuthRequest, res) => {
-      if (!req.file)
+      req.imageRunning = true;
+      if (!req.file) {
+        req.imageRelease?.();
         return res.status(400).json({ error: 'Выберите фотографию' });
+      }
       try {
-        const image = sharp(req.file.buffer, {
-            limitInputPixels: 25000000,
-            animated: false,
-          }),
-          meta = await image.metadata();
-        if (!['jpeg', 'png', 'webp', 'avif'].includes(meta.format ?? ''))
-          return res
-            .status(400)
-            .json({ error: 'Поддерживаются JPEG, PNG, WebP и AVIF' });
+        const output = await optimizeImage(req.file.buffer);
         const name = `${randomUUID()}.webp`,
           url = `/uploads/${name}`,
           target = path.join(config.dataDir, 'uploads', name);
-        await image
-          .rotate()
-          .resize({
-            width: 1600,
-            height: 1600,
-            fit: 'inside',
-            withoutEnlargement: true,
-          })
-          .flatten({ background: '#fff' })
-          .webp({ quality: 82 })
-          .toFile(target);
+        await writeFile(target, output, { flag: 'wx', mode: 0o600 });
         try {
           store.db
             .prepare('INSERT INTO media(path,createdAt) VALUES(?,?)')
@@ -436,8 +498,10 @@ export function createApp(config: Config) {
       } catch {
         res.status(400).json({
           error:
-            'Не удалось обработать фото. Выберите JPEG, PNG, WebP или AVIF до 8 МБ и 25 мегапикселей.',
+            'Не удалось обработать фото. Выберите JPEG, PNG, WebP, AVIF или HEIC/HEIF до 16 МБ и 50 мегапикселей.',
         });
+      } finally {
+        req.imageRelease?.();
       }
     },
   );
