@@ -10,7 +10,11 @@ export function FilterDialog({
   products,
   onClose,
   onApply,
+  sort,
+  onSortChange,
 }: {
+  sort: string;
+  onSortChange: (sort: string) => void;
   open: boolean;
   value: Filters;
   products: Product[];
@@ -41,6 +45,18 @@ export function FilterDialog({
           <X />
         </button>
       </div>
+      <label>
+        Сортировка
+        <select
+          aria-label="Сортировка"
+          value={sort}
+          onChange={(e) => onSortChange(e.target.value)}
+        >
+          <option value="edit">По умолчанию</option>
+          <option value="asc">Сначала дешевле</option>
+          <option value="desc">Сначала дороже</option>
+        </select>
+      </label>
       <label>
         Бренд
         <select

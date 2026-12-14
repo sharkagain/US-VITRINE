@@ -16,18 +16,20 @@ test('отмена фильтров, сортировка, пустой поис
     })
     .click();
   await page.getByRole('button', { name: 'Фильтры', exact: true }).click();
-  await page.getByLabel('Бренд', { exact: true }).selectOption('STÜSSY');
+  await page.getByLabel('Бренд', { exact: true }).selectOption('НЕ УКАЗАН');
   await page.getByLabel('Размер', { exact: true }).selectOption('M');
   await page.getByRole('button', { name: 'Закрыть фильтры' }).click();
   await expect(page.locator('.product-card')).toHaveCount(8);
   await page.getByRole('button', { name: 'Фильтры', exact: true }).click();
   await expect(page.getByLabel('Бренд', { exact: true })).toHaveValue('');
-  await page.getByLabel('Бренд', { exact: true }).selectOption('STÜSSY');
+  await page.getByLabel('Бренд', { exact: true }).selectOption('НЕ УКАЗАН');
   await page.getByRole('button', { name: 'Показать товары' }).click();
-  await expect(page.locator('.product-card')).toHaveCount(2);
+  await expect(page.locator('.product-card')).toHaveCount(6);
+  await page.getByRole('button', { name: 'Фильтры (1)', exact: true }).click();
   await page.getByLabel('Сортировка').selectOption('asc');
+  await page.getByRole('button', { name: 'Показать товары' }).click();
   await expect(page.locator('.product-info h3').first()).toHaveText(
-    'Хлопковый лонгслив',
+    'Лонгслив с V-вырезом',
   );
   await page.getByLabel('Поиск товаров').fill('ничего не существует');
   await expect(
@@ -140,7 +142,7 @@ test('повреждённое хранилище и недоступное из
     .getByRole('button', { name: /Корзина/ })
     .click();
   await expect(
-    page.getByRole('heading', { name: 'Здесь начинается ваш новый образ' }),
+    page.getByRole('heading', { name: 'Корзина пуста' }),
   ).toBeVisible();
   await page
     .getByRole('navigation')

@@ -176,15 +176,11 @@ function App() {
   };
   return (
     <>
-      <div className="announcement">
-        ОТБОРНЫЕ БРЕНДЫ. ЛИЧНЫЙ ПОДХОД. <span>ДЕМОНСТРАЦИОННЫЙ КАТАЛОГ</span>
-      </div>
       <header>
         <button className="wordmark" onClick={() => navigate('Каталог')}>
-          VITRINA<span>US</span>
-          <i>®</i>
+          ВИТРИНА<span>US</span>
         </button>
-        <span className="header-caption">ОДЕЖДА / ОБУВЬ / КУЛЬТУРА</span>
+
         <div className="header-actions">
           <button aria-label="Избранное" onClick={() => navigate('Избранное')}>
             <Heart size={20} />
@@ -196,80 +192,16 @@ function App() {
         </div>
       </header>
       <main>
-        {view === 'Каталог' && (
-          <section className="hero">
-            <div className="hero-copy">
-              <span className="eyebrow">НЕ ПРОСТО ВЕЩИ. ВАШ ХАРАКТЕР.</span>
-              <h1>
-                Вне времени.
-                <br />В вашем стиле.
-              </h1>
-              <p>
-                Знаковые силуэты и будущая классика.
-                <br />
-                Отобрано со смыслом — для тех, кто выбирает себя.
-              </p>
-              <button
-                className="primary"
-                onClick={() =>
-                  document
-                    .getElementById('collection')
-                    ?.scrollIntoView({ behavior: 'smooth' })
-                }
-              >
-                Смотреть коллекцию <ArrowUpRight size={19} />
-              </button>
-              <div className="hero-bottom">
-                <span>VITRINA US — ОСОЗНАННЫЙ ВЫБОР</span>
-                <span>ДЕМО / 01</span>
-              </div>
-            </div>
-            <div className="hero-photo">
-              <ProductImage
-                src="/images/shoe-2.jpg"
-                alt="Городская мода — вдохновение коллекции"
-              />
-              <span className="photo-label">СВОБОДА БЫТЬ СОБОЙ.</span>
-              <span className="vertical-label">ИКОНЫ ПОВСЕДНЕВНОСТИ</span>
-            </div>
-          </section>
-        )}
         {(view === 'Каталог' || view === 'Избранное') && (
           <section id="collection" className="collection">
-            <div className="section-heading">
-              <div>
-                <span className="eyebrow">
-                  {view === 'Каталог'
-                    ? 'ВАШ СЛЕДУЮЩИЙ ВЫБОР'
-                    : 'ЛИЧНАЯ КОЛЛЕКЦИЯ'}
-                </span>
-                <h2>
-                  {view === 'Каталог' ? 'Каталог' : 'Избранное'}
-                  <sup>
-                    {view === 'Каталог' ? products.length : favorites.length}
-                  </sup>
-                </h2>
-              </div>
-              <span className="demo-note">
-                <span /> Демо-товары · фото иллюстративные
-              </span>
-            </div>
-            <div className="category-row">
-              {['Всё', 'Обувь', 'Одежда', 'Аксессуары', 'SALE'].map((c) => (
-                <button
-                  key={c}
-                  aria-pressed={category === c}
-                  className={category === c ? 'selected' : ''}
-                  onClick={() => {
-                    haptic();
-                    setCategory(c);
-                  }}
-                >
-                  {c}
-                  {c === 'SALE' && <span className="sale-dot" />}
-                </button>
-              ))}
-            </div>
+            <h1 className="sr-only">
+              {view === 'Каталог' ? 'Каталог' : 'Избранное'}
+            </h1>
+            {view === 'Избранное' && (
+              <h2 className="screen-title">
+                Избранное <sup>{favorites.length}</sup>
+              </h2>
+            )}
             <div className="toolbar">
               <label className="search">
                 <Search size={18} />
@@ -289,24 +221,30 @@ function App() {
                 )}
               </label>
               <button
-                className="filter-button"
+                className={`filter-button ${filterCount ? 'has-filters' : ''}`}
                 onClick={() => setFilters(true)}
               >
                 <SlidersHorizontal size={17} />
                 Фильтры{filterCount > 0 && ` (${filterCount})`}
               </button>
-              <select
-                aria-label="Сортировка"
-                value={sort}
-                onChange={(e) => setSort(e.target.value)}
-              >
-                <option value="edit">Выбор редакции</option>
-                <option value="asc">Сначала дешевле</option>
-                <option value="desc">Сначала дороже</option>
-              </select>
+            </div>
+            <div className="category-row">
+              {['Всё', 'Обувь', 'Одежда', 'Аксессуары', 'SALE'].map((c) => (
+                <button
+                  key={c}
+                  aria-pressed={category === c}
+                  className={category === c ? 'selected' : ''}
+                  onClick={() => {
+                    haptic();
+                    setCategory(c);
+                  }}
+                >
+                  {c}
+                  {c === 'SALE' && <span className="sale-dot" />}
+                </button>
+              ))}
             </div>
             <div className="results-line">
-              <span>{filtered.length} товаров</span>
               {(filterCount > 0 || query || category !== 'Всё') && (
                 <button onClick={reset}>
                   Сбросить всё <X size={12} />
@@ -347,18 +285,22 @@ function App() {
                         }
                       />
                     </button>
-                    <button className="quick-view" onClick={() => open(p)}>
-                      Выбрать размер <Plus size={16} />
-                    </button>
                   </div>
                   <button className="product-info" onClick={() => open(p)}>
                     <span className="brand">{p.brand}</span>
                     <h3>{p.name}</h3>
+                    <span className="sizes">{p.sizes.join(' · ')}</span>
                     <div className="prices">
                       <strong>{money(p.price)}</strong>
                       {p.oldPrice && <del>{money(p.oldPrice)}</del>}
                     </div>
-                    <span className="sizes">{p.sizes.join(' / ')}</span>
+                  </button>
+                  <button
+                    className="choose-size"
+                    onClick={() => open(p)}
+                    aria-label={`Выбрать размер: ${p.name}`}
+                  >
+                    Выбрать размер <Plus size={16} />
                   </button>
                 </article>
               ))}
@@ -401,7 +343,6 @@ function App() {
         )}
         {view === 'Корзина' && (
           <section className="collection">
-            <span className="eyebrow">ВАШ ВЫБОР</span>
             <h2>
               Корзина <sup>{count}</sup>
             </h2>
@@ -418,7 +359,7 @@ function App() {
                         <div>
                           <span className="brand">{p.brand}</span>
                           <h3>{p.name}</h3>
-                          <p>Размер: {i.size} · Демо-товар</p>
+                          <p>Размер: {i.size}</p>
                           <strong>{money(p.price * i.quantity)}</strong>
                           <div className="quantity">
                             <button
@@ -467,7 +408,6 @@ function App() {
                   })}
                 </div>
                 <aside className="summary">
-                  <span className="eyebrow">ДЕТАЛИ ЗАКАЗА</span>
                   <div>
                     <span>Товары ({count})</span>
                     <span>{money(total(cart))}</span>
@@ -529,7 +469,7 @@ function App() {
             ) : (
               <div className="empty">
                 <ShoppingBag size={36} />
-                <h3>Здесь начинается ваш новый образ</h3>
+                <h3>Корзина пуста</h3>
                 <p>Добавьте понравившиеся вещи из каталога.</p>
                 <button className="primary" onClick={() => navigate('Каталог')}>
                   Смотреть каталог <ArrowRight size={18} />
@@ -540,7 +480,6 @@ function App() {
         )}
         {view === 'Профиль' && (
           <section className="collection profile">
-            <span className="eyebrow">ЛИЧНОЕ ПРОСТРАНСТВО</span>
             <h2>Ваш профиль</h2>
             <div className="profile-intro">
               <User size={36} />
@@ -585,22 +524,6 @@ function App() {
             </details>
           </section>
         )}
-        <section className="manifesto">
-          <span className="eyebrow">МЕНЬШЕ СЛУЧАЙНОГО. БОЛЬШЕ ВАШЕГО.</span>
-          <p>
-            Хорошие вещи говорят
-            <br />
-            сами за себя.
-          </p>
-          <span>
-            Мы просто помогаем их найти. <ArrowUpRight size={18} />
-          </span>
-        </section>
-        <footer>
-          <span className="footer-logo">VITRINA US®</span>
-          <span>Демонстрационная версия · 2026</span>
-          <span>Отбор со смыслом.</span>
-        </footer>
       </main>
       <nav className="bottom-nav" aria-label="Основная навигация">
         {(
@@ -644,9 +567,7 @@ function App() {
             </button>
             <ProductGallery key={active.id} product={active} />
             <div className="detail-info">
-              <span className="eyebrow">
-                ДЕМОНСТРАЦИОННЫЙ ТОВАР · {active.id}
-              </span>
+              <span className="detail-demo">Демо</span>
               <span className="brand">{active.brand}</span>
               <h2 id="product-title">{active.name}</h2>
               <div className="prices">
@@ -699,6 +620,8 @@ function App() {
         open={filters}
         value={appliedFilters}
         products={products}
+        sort={sort}
+        onSortChange={setSort}
         onClose={() => setFilters(false)}
         onApply={(value) => {
           setAppliedFilters(value);

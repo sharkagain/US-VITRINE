@@ -16,7 +16,7 @@ export default defineConfig({
       name: 'mobile',
       testIgnore: '**/checkout.spec.ts',
       use: {
-        viewport: { width: 390, height: 844 },
+        viewport: { width: 393, height: 852 },
         isMobile: true,
         hasTouch: true,
       },
@@ -31,7 +31,7 @@ export default defineConfig({
       testMatch: '**/checkout.spec.ts',
       use: {
         baseURL: 'http://127.0.0.1:5174',
-        viewport: { width: 390, height: 844 },
+        viewport: { width: 393, height: 852 },
         isMobile: true,
         hasTouch: true,
       },
