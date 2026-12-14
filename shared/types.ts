@@ -55,3 +55,23 @@ export type Quote = {
   message: string;
   url: string | null;
 };
+
+export type OrderSnapshot = {
+  isDemo: boolean;
+  id: string;
+  createdAt: string;
+  expiresAt: string;
+  total: number;
+  items: {
+    id: string;
+    sku: string;
+    name: string;
+    brand: string;
+    images: string[];
+    size: string;
+    quantity: number;
+    unitPrice: number;
+    lineTotal: number;
+    availability?: 'available' | 'insufficient' | 'unavailable';
+  }[];
+};

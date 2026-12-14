@@ -23,7 +23,7 @@ test('мобильные экраны 393 × 852: каталог, товар и 
     third = await cards.nth(2).boundingBox();
   expect(first!.y).toBe(second!.y);
   expect(third!.y).toBeGreaterThan(first!.y);
-  expect(first!.y).toBeLessThan(200);
+  expect(first!.y).toBeLessThan(280);
   const photo = await page.locator('.product-visual').first().boundingBox();
   expect(Math.abs(photo!.width - photo!.height)).toBeLessThan(1);
   for (const img of await page.locator('.product-card img').all()) {

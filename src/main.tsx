@@ -37,13 +37,17 @@ import { AdminPanel } from './components/AdminPanel';
 import { api } from './api';
 import { NO_SIZE, type Quote } from '../shared/types';
 import './style.css';
-type View = 'Каталог' | 'Избранное' | 'Корзина' | 'Профиль' | 'Управление';
+import { readDestination } from './deepLinks';
+import { OrderSnapshot } from './components/OrderSnapshot';
+type View =
+  'Каталог' | 'Избранное' | 'Корзина' | 'Профиль' | 'Управление' | 'Заявка';
 const routes: Record<View, string> = {
   Каталог: 'catalog',
   Избранное: 'favorites',
   Корзина: 'cart',
   Профиль: 'profile',
   Управление: 'admin',
+  Заявка: 'order',
 };
 const routeView = (): View =>
   (Object.entries(routes).find(
@@ -64,28 +68,45 @@ function App() {
       ? 'demo'
       : 'commercial',
   );
-  const { products, status, retry, settings, categories } = useCatalog(mode);
+  const { products, status, retry, settings, categories, loadedMode } =
+    useCatalog(mode);
   const managerConfigured = isManagerConfigured(settings.manager);
   const [quote, setQuote] = useState<Quote | null>(null),
     [checking, setChecking] = useState(false);
-  const deepLink = useRef(false);
+  const deepLink = useRef('');
+  const [orderId, setOrderId] = useState('');
   const app = useTelegram();
   const { session, error: authError, logout } = useSession(app?.initData);
   useEffect(() => {
-    const back = () => setView(routeView());
+    const back = () => {
+      const destination = readDestination(location.search, app?.initData);
+      if (!location.hash && destination?.kind === 'order') {
+        setOrderId(destination.id);
+        setView('Заявка');
+      } else setView(routeView());
+    };
     window.addEventListener('popstate', back);
     return () => window.removeEventListener('popstate', back);
-  }, []);
+  }, [app?.initData]);
   useEffect(() => {
-    if (!deepLink.current && status === 'ready') {
-      const id = new URLSearchParams(location.search).get('product');
-      const p = products.find((p) => p.id === id);
-      if (p) {
-        setActive(p);
-        deepLink.current = true;
-      }
+    const destination = readDestination(location.search, app?.initData);
+    if (!destination) return;
+    const key = `${destination.kind}:${destination.id}`;
+    if (deepLink.current === key) return;
+    deepLink.current = key;
+    if (destination.kind === 'order') {
+      setOrderId(destination.id);
+      setView('Заявка');
+    } else {
+      void api<Product>(`/api/products/${encodeURIComponent(destination.id)}`)
+        .then((p) => {
+          setMode(p.isDemo ? 'demo' : 'commercial');
+          setSize(p.hasSizes ? '' : NO_SIZE);
+          setActive(p);
+        })
+        .catch((e) => setToast(e.message));
     }
-  }, [products, status]);
+  }, [app?.initData]);
   const [appliedFilters, setAppliedFilters] = useState<Filters>(defaultFilters);
   const { brand, size: sizeFilter, price } = appliedFilters;
   const [favorites, setFavorites] = useState(() =>
@@ -95,19 +116,20 @@ function App() {
       readSaved('vitrina:cart:v1', [], validCart),
     );
   useEffect(() => {
-    if (!active || status !== 'ready') return;
+    if (!active || status !== 'ready' || loadedMode !== mode) return;
     const next = products.find((p) => p.id === active.id);
+    if (!next && active.isDemo !== (mode === 'demo')) return;
     if (!next) {
       setActive(null);
       setToast('Товар больше недоступен');
       return;
     }
-    if (next.version !== active.version) {
+    if (next.version > active.version) {
       setActive(next);
       if (!next.hasSizes) setSize(NO_SIZE);
       else if (!next.stock[size]) setSize('');
     }
-  }, [products, status, active, size]);
+  }, [products, status, active, size, mode, loadedMode]);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => setQuote(null), [cart]);
   useEffect(() => {
@@ -238,8 +260,8 @@ function App() {
   const count = cart.reduce((s, i) => s + i.quantity, 0),
     filterCount =
       Number(!!brand) + Number(!!sizeFilter) + Number(price < 100000000);
-  const checkQuote = async () =>
-    api<Quote>('/api/cart/quote', {
+  const checkQuote = async (snapshot = false) =>
+    api<Quote>(snapshot ? '/api/cart/checkout' : '/api/cart/quote', {
       method: 'POST',
       body: JSON.stringify({
         items: cart.map((i) => ({
@@ -277,7 +299,7 @@ function App() {
     if (checking) return;
     setChecking(true);
     try {
-      const result = await checkQuote();
+      const result = await checkQuote(true);
       setQuote(result);
       if (!result.ok) {
         setToast('Проверьте изменения цены и наличия');
@@ -288,7 +310,8 @@ function App() {
         return;
       }
       haptic();
-      if (telegram()?.initData) telegram()?.openTelegramLink(result.url);
+      if (telegram()?.openTelegramLink)
+        telegram()?.openTelegramLink(result.url);
       else window.location.assign(result.url);
     } catch (e) {
       setToast((e as Error).message);
@@ -314,7 +337,30 @@ function App() {
         return;
       }
       haptic();
-      if (telegram()?.initData) telegram()?.openTelegramLink(result.url);
+      if (telegram()?.openTelegramLink)
+        telegram()?.openTelegramLink(result.url);
+      else window.location.assign(result.url);
+    } catch (e) {
+      setToast((e as Error).message);
+    } finally {
+      setChecking(false);
+    }
+  };
+  const customOrder = async () => {
+    if (checking) return;
+    setChecking(true);
+    try {
+      const result = await api<{ url: string | null }>('/api/contact', {
+        method: 'POST',
+        body: JSON.stringify({ query: query.slice(0, 300) }),
+      });
+      if (!result.url) {
+        setToast('Менеджер ещё не подключён');
+        return;
+      }
+      haptic();
+      if (telegram()?.openTelegramLink)
+        telegram()?.openTelegramLink(result.url);
       else window.location.assign(result.url);
     } catch (e) {
       setToast((e as Error).message);
@@ -421,6 +467,20 @@ function App() {
                 </button>
               )}
             </div>
+            {view === 'Каталог' && (
+              <button
+                className="sourcing-tile"
+                onClick={() => void customOrder()}
+                disabled={checking}
+              >
+                <Search size={23} />
+                <span>
+                  <strong>Не нашли то, что искали?</strong>
+                  <small>Привезём нужный товар под заказ</small>
+                </span>
+                <ArrowUpRight size={22} />
+              </button>
+            )}
             <div className="product-grid">
               {filtered.map((p, index) => (
                 <article
@@ -503,21 +563,60 @@ function App() {
                 <h3>
                   {view === 'Избранное' && !favorites.length
                     ? 'Сохраните то, что нравится'
-                    : 'Ничего не найдено'}
+                    : view === 'Каталог'
+                      ? 'Не нашли нужный товар?'
+                      : 'Ничего не найдено'}
                 </h3>
-                <p>Попробуйте другие параметры или загляните в каталог.</p>
+                <p>
+                  {view === 'Каталог'
+                    ? 'Даже если товара нет в нашем каталоге, мы можем привезти его специально для вас'
+                    : 'Попробуйте другие параметры или загляните в каталог.'}
+                </p>
                 <button
                   className="primary"
                   onClick={() => {
+                    if (view === 'Каталог') {
+                      void customOrder();
+                      return;
+                    }
                     reset();
                     navigate('Каталог');
                   }}
                 >
-                  Перейти в каталог <ArrowRight size={18} />
+                  {view === 'Каталог'
+                    ? 'Заказать через менеджера'
+                    : 'Перейти в каталог'}{' '}
+                  <ArrowRight size={18} />
                 </button>
               </div>
             )}
+            {view === 'Каталог' &&
+              status === 'ready' &&
+              filtered.length > 0 && (
+                <div className="sourcing-end">
+                  <span className="brand">ВИТРИНА US / ПОД ЗАКАЗ</span>
+                  <h3>Любой бренд. Любая модель.</h3>
+                  <p>
+                    Не ограничивайтесь нашим ассортиментом. Найдём, выкупим и
+                    привезём нужную вам вещь под заказ
+                  </p>
+                  <button
+                    className="primary"
+                    disabled={checking}
+                    onClick={() => void customOrder()}
+                  >
+                    Связаться с менеджером <ArrowUpRight size={18} />
+                  </button>
+                </div>
+              )}
           </section>
+        )}
+        {view === 'Заявка' && (
+          <OrderSnapshot
+            id={
+              orderId || new URLSearchParams(location.search).get('order') || ''
+            }
+          />
         )}
         {view === 'Корзина' && (
           <section className="collection">

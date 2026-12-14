@@ -19,6 +19,8 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { z, ZodError } from 'zod';
 import { Store } from './database';
+import { managerLink, resourceLink, orderMessage } from './links';
+import type { OrderSnapshot } from '../shared/types';
 import { verifyInitData } from './auth';
 import { productInput, managerSchema, quoteInput } from './schema';
 import { NO_SIZE, type Product, type User } from '../shared/types';
@@ -29,6 +31,7 @@ export type Config = {
   adminIds: number[];
   publicUrl: string;
   manager: string;
+  botUsername?: string;
   allowDemo: boolean;
   production: boolean;
   seed?: Product[];
@@ -46,6 +49,11 @@ export function createApp(config: Config) {
     throw new Error('Production PUBLIC_URL должен использовать HTTPS');
   if (!managerSchema.safeParse(config.manager).success)
     throw new Error('Некорректный TELEGRAM_MANAGER');
+  if (
+    config.botUsername &&
+    !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(config.botUsername)
+  )
+    throw new Error('Некорректный TELEGRAM_BOT_USERNAME');
   if (config.seed && store.setting('demoSeeded') !== '1') {
     for (const p of [...config.seed].reverse()) {
       if (!store.get(p.id)) store.write({ ...p }, p.id, undefined, p.sku);
@@ -226,77 +234,173 @@ export function createApp(config: Config) {
       },
     });
   });
-  app.post('/api/cart/quote', (req, res) => {
-    const { items } = quoteInput.parse(req.body);
-    const issues: {
-        id: string;
-        message: string;
-        price?: number;
-        availableQuantity?: number;
-      }[] = [],
-      lines: string[] = [];
-    let total = 0;
-    const positions = new Set<string>();
-    for (const item of items) {
-      const p = store.get(item.id);
-      if (!p || !p.published || (p.isDemo && !config.allowDemo)) {
-        issues.push({
-          id: item.id,
-          message: 'Товар больше недоступен',
-          availableQuantity: 0,
-        });
-        continue;
-      }
-      const key =
-        !p.hasSizes && ['Единый', NO_SIZE].includes(item.size)
-          ? NO_SIZE
-          : item.size;
-      const position = JSON.stringify([p.id, key]);
-      if (positions.has(position))
-        issues.push({
-          id: p.id,
-          message:
-            'Товар повторяется в корзине. Объедините количество в одной позиции.',
-        });
-      positions.add(position);
-      const stock = Object.hasOwn(p.stock, key) ? p.stock[key] : 0;
-      if (stock < item.quantity)
-        issues.push({
-          id: p.id,
-          message: `${p.name}${p.hasSizes ? `, ${item.size}` : ''}: доступно ${stock} шт.`,
-          availableQuantity: stock,
-        });
-      if (item.expectedPrice !== undefined && item.expectedPrice !== p.price)
-        issues.push({
-          id: p.id,
-          message: `Цена ${p.name} изменилась: ${p.price.toLocaleString('ru-RU')} ₽`,
-          price: p.price,
-        });
-      const cost = p.price * item.quantity;
-      total += cost;
-      lines.push(
-        `${p.name} (${p.brand})\nАртикул: ${p.sku}\nРазмер: ${p.hasSizes ? item.size : 'не требуется'} · ${item.quantity} шт. × ${p.price.toLocaleString('ru-RU')} ₽ = ${cost.toLocaleString('ru-RU')} ₽\n${base}/?product=${encodeURIComponent(p.id)}${p.isDemo ? '&mode=demo' : ''}`,
-      );
-    }
-    if (new Set(items.map((i) => store.get(i.id)?.isDemo)).size > 1)
-      issues.push({
-        id: 'cart',
-        message: 'Демонстрационные и коммерческие товары оформляются отдельно',
-      });
-    const manager = store.setting('manager', config.manager);
-    const isDemo = items.some((i) => store.get(i.id)?.isDemo);
-    const message = `Здравствуйте! Хочу оформить заказ ВИТРИНА US${isDemo ? ' (демонстрационный каталог)' : ''}:\n\n${lines.join('\n\n')}\n\nИтого: ${total.toLocaleString('ru-RU')} ₽\nПодскажите, пожалуйста, наличие, оплату и доставку.`;
+  app.post('/api/contact', (req, res) => {
+    const { query } = z
+      .object({ query: z.string().max(300).optional() })
+      .strict()
+      .parse(req.body);
+    const message = `Здравствуйте! Хочу заказать товар через ВИТРИНА US${query?.trim() ? `\nПоисковый запрос: ${query.trim()}` : ''}`;
     res.json({
-      ok: issues.length === 0,
-      issues,
-      total,
       message,
-      url:
-        issues.length === 0 && manager
-          ? `https://t.me/${manager}?text=${encodeURIComponent(message)}`
-          : null,
+      url: managerLink(store.setting('manager', config.manager), message),
     });
   });
+  app.get('/api/products/:id', (req, res) => {
+    const p = store.get(String(req.params.id));
+    if (!p || !p.published || (p.isDemo && !config.allowDemo))
+      return res.status(404).json({ error: 'Товар недоступен' });
+    res.json(p);
+  });
+  const snapshotLimit = rateLimit({
+    windowMs: 60000,
+    limit: 30,
+    legacyHeaders: false,
+  });
+  app.get('/api/orders/:id', snapshotLimit, (req, res) => {
+    store.purgeSnapshots();
+    const id = String(req.params.id);
+    const row = /^[a-f0-9]{64}$/.test(id)
+      ? (store.db
+          .prepare('SELECT data FROM cart_snapshots WHERE id=? AND expires>?')
+          .get(id, Date.now()) as { data: string } | undefined)
+      : undefined;
+    if (!row)
+      return res
+        .status(404)
+        .json({ error: 'Заявка не найдена или срок её хранения истёк' });
+    const snapshot = JSON.parse(row.data) as OrderSnapshot;
+    for (const item of snapshot.items) {
+      const p = store.get(item.id);
+      const quantity =
+        p && p.published && (!p.isDemo || config.allowDemo)
+          ? Object.hasOwn(p.stock, item.size)
+            ? p.stock[item.size]
+            : 0
+          : 0;
+      item.availability =
+        quantity >= item.quantity
+          ? 'available'
+          : quantity > 0
+            ? 'insufficient'
+            : 'unavailable';
+    }
+    res.json(snapshot);
+  });
+  app.post('/api/cart/checkout', snapshotLimit, (req, res, next) =>
+    checkout(req, res, next),
+  );
+  app.post('/api/cart/quote', (req, res, next) => checkout(req, res, next));
+  function checkout(req: Request, res: Response, next: NextFunction) {
+    try {
+      const snapshotItems: OrderSnapshot['items'] = [];
+
+      const { items } = quoteInput.parse(req.body);
+      const issues: {
+          id: string;
+          message: string;
+          price?: number;
+          availableQuantity?: number;
+        }[] = [],
+        lines: string[] = [];
+      let total = 0;
+      const positions = new Set<string>();
+      for (const item of items) {
+        const p = store.get(item.id);
+        if (!p || !p.published || (p.isDemo && !config.allowDemo)) {
+          issues.push({
+            id: item.id,
+            message: 'Товар больше недоступен',
+            availableQuantity: 0,
+          });
+          continue;
+        }
+        const key =
+          !p.hasSizes && ['Единый', NO_SIZE].includes(item.size)
+            ? NO_SIZE
+            : item.size;
+        const position = JSON.stringify([p.id, key]);
+        if (positions.has(position))
+          issues.push({
+            id: p.id,
+            message:
+              'Товар повторяется в корзине. Объедините количество в одной позиции.',
+          });
+        positions.add(position);
+        const stock = Object.hasOwn(p.stock, key) ? p.stock[key] : 0;
+        if (stock < item.quantity)
+          issues.push({
+            id: p.id,
+            message: `${p.name}${p.hasSizes ? `, ${item.size}` : ''}: доступно ${stock} шт.`,
+            availableQuantity: stock,
+          });
+        if (item.expectedPrice !== undefined && item.expectedPrice !== p.price)
+          issues.push({
+            id: p.id,
+            message: `Цена ${p.name} изменилась: ${p.price.toLocaleString('ru-RU')} ₽`,
+            price: p.price,
+          });
+        const cost = p.price * item.quantity;
+        total += cost;
+        snapshotItems.push({
+          id: p.id,
+          sku: p.sku,
+          name: p.name,
+          brand: p.brand,
+          images: p.images,
+          size: key,
+          quantity: item.quantity,
+          unitPrice: p.price,
+          lineTotal: cost,
+        });
+        lines.push(
+          `${p.name} (${p.brand})\nАртикул: ${p.sku}\nРазмер: ${p.hasSizes ? item.size : 'не требуется'} · ${item.quantity} шт. × ${p.price.toLocaleString('ru-RU')} ₽ = ${cost.toLocaleString('ru-RU')} ₽\n${resourceLink(base, config.botUsername, 'product', p.id, p.isDemo)}`,
+        );
+      }
+      if (new Set(items.map((i) => store.get(i.id)?.isDemo)).size > 1)
+        issues.push({
+          id: 'cart',
+          message:
+            'Демонстрационные и коммерческие товары оформляются отдельно',
+        });
+      const manager = store.setting('manager', config.manager);
+      const isDemo = items.some((i) => store.get(i.id)?.isDemo);
+      let message = `Здравствуйте! Хочу оформить заказ ВИТРИНА US${isDemo ? ' (демонстрационный каталог)' : ''}:\n\n${lines.join('\n\n')}\n\nИтого: ${total.toLocaleString('ru-RU')} ₽\nПодскажите, пожалуйста, наличие, оплату и доставку.`;
+      if (req.path.endsWith('/checkout') && issues.length === 0 && manager) {
+        store.purgeSnapshots();
+        const id = randomBytes(32).toString('hex');
+        const createdAt = new Date().toISOString(),
+          expires = Date.now() + 30 * 86400000;
+        const snapshot: OrderSnapshot = {
+          isDemo: Boolean(isDemo),
+          id,
+          createdAt,
+          expiresAt: new Date(expires).toISOString(),
+          total,
+          items: snapshotItems,
+        };
+        store.db
+          .prepare('INSERT INTO cart_snapshots(id,expires,data) VALUES(?,?,?)')
+          .run(id, expires, JSON.stringify(snapshot));
+        const link = resourceLink(base, config.botUsername, 'order', id);
+        message = orderMessage(
+          manager,
+          `Здравствуйте! Хочу оформить заказ ВИТРИНА US${isDemo ? ' (демонстрационный каталог)' : ''}:`,
+          lines,
+          `Итого: ${total.toLocaleString('ru-RU')} ₽\nЗаявка: ${link}\nНаличие, оплату и доставку согласуем с менеджером. Заявка не резервирует товар.`,
+        );
+      }
+      res.json({
+        ok: issues.length === 0,
+        issues,
+        total,
+        message,
+        url:
+          issues.length === 0 && manager ? managerLink(manager, message) : null,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
   app.post('/api/products/:id/inquiry', (req, res) => {
     const { size } = z
       .object({ size: z.string().min(1).max(24).optional() })
@@ -308,12 +412,10 @@ export function createApp(config: Config) {
     if (size && p.hasSizes && !Object.hasOwn(p.stock, size))
       return res.status(400).json({ error: 'Размер не найден' });
     const manager = store.setting('manager', config.manager);
-    const message = `Здравствуйте! Хочу узнать детали о товаре ВИТРИНА US${p.isDemo ? ' (демо)' : ''}:\n${p.name} (${p.brand})\nАртикул: ${p.sku}\n${p.hasSizes ? (size ? `Размер: ${size}\n` : '') : 'Без размера\n'}Цена: ${p.price.toLocaleString('ru-RU')} ₽\n${base}/?product=${encodeURIComponent(p.id)}${p.isDemo ? '&mode=demo' : ''}`;
+    const message = `Здравствуйте! Хочу узнать детали о товаре ВИТРИНА US${p.isDemo ? ' (демо)' : ''}:\n${p.name} (${p.brand})\nАртикул: ${p.sku}\n${p.hasSizes ? (size ? `Размер: ${size}\n` : '') : 'Без размера\n'}Цена: ${p.price.toLocaleString('ru-RU')} ₽\n${resourceLink(base, config.botUsername, 'product', p.id, p.isDemo)}`;
     res.json({
       message,
-      url: manager
-        ? `https://t.me/${manager}?text=${encodeURIComponent(message)}`
-        : null,
+      url: manager ? managerLink(manager, message) : null,
     });
   });
   app.use('/api/admin', staff);
@@ -584,7 +686,14 @@ export function createApp(config: Config) {
     res.status(404).json({ error: 'Ресурс не найден' }),
   );
   app.use(express.static(path.resolve('dist'), { index: false }));
-  app.get('/', (_req, res) => res.sendFile(path.resolve('dist/index.html')));
+  app.get('/', (req, res) => {
+    if (
+      req.query.order ||
+      String(req.query.tgWebAppStartParam ?? '').startsWith('o_')
+    )
+      res.set('X-Robots-Tag', 'noindex, nofollow');
+    res.sendFile(path.resolve('dist/index.html'));
+  });
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof SyntaxError)
       return res

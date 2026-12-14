@@ -34,6 +34,23 @@ export async function makeBackup(dataDir: string, targetDir: string) {
         image.startsWith('/uploads/'),
       ),
     );
+    if (
+      snapshot
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type='table' AND name='cart_snapshots'",
+        )
+        .get()
+    ) {
+      for (const row of snapshot
+        .prepare('SELECT data FROM cart_snapshots')
+        .all() as { data: string }[]) {
+        references.push(
+          ...JSON.parse(row.data).items.flatMap((item: { images: string[] }) =>
+            item.images.filter((image) => image.startsWith('/uploads/')),
+          ),
+        );
+      }
+    }
     snapshot.close();
     await cp(path.join(dataDir, 'uploads'), path.join(staging, 'uploads'), {
       recursive: true,

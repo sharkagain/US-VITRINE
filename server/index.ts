@@ -9,7 +9,9 @@ const { app, store } = createApp({
     .map(Number)
     .filter(Number.isSafeInteger),
   publicUrl: process.env.PUBLIC_URL ?? 'http://localhost:3000',
-  manager: process.env.TELEGRAM_MANAGER ?? '',
+  manager:
+    process.env.TELEGRAM_MANAGER?.trim().replace(/^@/, '') || 'usmanagerus',
+  botUsername: process.env.TELEGRAM_BOT_USERNAME || undefined,
   allowDemo: process.env.ALLOW_DEMO === '1',
   production: process.env.NODE_ENV === 'production',
   seed: process.env.SEED_DEMO === '1' ? demoProducts : undefined,
@@ -17,9 +19,12 @@ const { app, store } = createApp({
 const server = app.listen(Number(process.env.PORT ?? 3000), '0.0.0.0', () =>
   console.log('ВИТРИНА US API ready'),
 );
+const cleanup = setInterval(() => store.purgeSnapshots(), 3600000);
+cleanup.unref();
 for (const signal of ['SIGINT', 'SIGTERM'])
   process.on(signal, () =>
     server.close(() => {
+      clearInterval(cleanup);
       store.close();
       process.exit(0);
     }),

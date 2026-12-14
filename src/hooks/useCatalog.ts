@@ -8,6 +8,7 @@ const empty: Catalog = {
   settings: { manager: '', allowDemo: false },
 };
 export function useCatalog(mode: 'demo' | 'commercial') {
+  const [loadedMode, setLoadedMode] = useState<string | null>(null);
   const [data, setData] = useState<Catalog>(empty),
     [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading'),
     [attempt, setAttempt] = useState(0);
@@ -21,6 +22,7 @@ export function useCatalog(mode: 'demo' | 'commercial') {
         const next = await api<Catalog>(`/api/catalog?mode=${mode}`);
         if (current) {
           setData(next);
+          setLoadedMode(mode);
           setStatus('ready');
         }
       } catch {
@@ -48,5 +50,5 @@ export function useCatalog(mode: 'demo' | 'commercial') {
       document.removeEventListener('visibilitychange', refresh);
     };
   }, [mode, attempt]);
-  return { ...data, status, retry: () => setAttempt((n) => n + 1) };
+  return { ...data, status, loadedMode, retry: () => setAttempt((n) => n + 1) };
 }

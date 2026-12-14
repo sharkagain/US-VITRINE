@@ -80,3 +80,154 @@ test('поздний SDK, safe area, BackButton и заказ менеджеру
   expect(calls.links).toEqual([href]);
   await expect(page.locator('.cart-item')).toHaveCount(1);
 });
+
+test('три входа под заказ, кодирование запроса и снимок на другом устройстве', async ({
+  page,
+  browser,
+}) => {
+  await page.route('https://telegram.org/js/telegram-web-app.js', (route) =>
+    route.fulfill({
+      contentType: 'application/javascript',
+      body: `window.links=[];window.Telegram={WebApp:{initData:${JSON.stringify(testInitData())},ready(){},expand(){},openTelegramLink(url){window.links.push(url)}}};`,
+    }),
+  );
+  await page.goto('/');
+  await expect(page.locator('.sourcing-tile')).toBeVisible();
+  await page.locator('.sourcing-tile').click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).links.length))
+    .toBe(1);
+  expect(
+    new URL(
+      await page.evaluate(() => (window as any).links[0]),
+    ).searchParams.get('text'),
+  ).toBe('Здравствуйте! Хочу заказать товар через ВИТРИНА US');
+  await page.getByLabel('Поиск товаров').fill('модель & + #42 🖤');
+  await expect(
+    page.getByRole('heading', { name: 'Не нашли нужный товар?' }),
+  ).toBeVisible();
+  await page
+    .getByRole('button', { name: 'Заказать через менеджера', exact: true })
+    .click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).links.length))
+    .toBe(2);
+  expect(
+    new URL(
+      await page.evaluate(() => (window as any).links[1]),
+    ).searchParams.get('text'),
+  ).toContain('Поисковый запрос: модель & + #42 🖤');
+  await page.screenshot({
+    path: 'docs/screenshots/search-empty.png',
+    fullPage: false,
+    animations: 'disabled',
+  });
+  await page.getByLabel('Поиск товаров').fill('');
+  await page
+    .getByRole('button', { name: 'Связаться с менеджером', exact: true })
+    .click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).links.length))
+    .toBe(3);
+  await page
+    .getByRole('button', { name: 'Открыть Кроссовки Court Low', exact: true })
+    .click();
+  await page.getByRole('button', { name: '42', exact: true }).click();
+  await page
+    .getByRole('button', { name: 'Добавить в корзину', exact: true })
+    .click();
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: /Корзина/ })
+    .click();
+  await page.locator('.toast').waitFor({ state: 'hidden' });
+  await page.screenshot({
+    path: 'docs/screenshots/cart.png',
+    fullPage: false,
+    animations: 'disabled',
+  });
+  await page
+    .getByRole('button', { name: 'Оформить заказ с менеджером', exact: true })
+    .click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).links.length))
+    .toBe(4);
+  const message = new URL(
+    await page.evaluate(() => (window as any).links[3]),
+  ).searchParams.get('text')!;
+  const link = message.match(
+    /http:\/\/127.0.0.1:5174\/\?order=([a-f0-9]{64})/,
+  )![0];
+  const other = await browser.newContext({
+    viewport: { width: 393, height: 852 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  const device = await other.newPage();
+  await device.route('https://telegram.org/js/telegram-web-app.js', (route) =>
+    route.abort(),
+  );
+  await device.goto(link);
+  await expect(
+    device.getByRole('heading', { name: 'Заявка на заказ', exact: true }),
+  ).toBeVisible();
+  await expect(device.locator('.snapshot-item')).toHaveCount(1);
+  await expect(
+    device.getByText('Демонстрационная заявка · товары из демокаталога'),
+  ).toBeVisible();
+  await expect(device.locator('.snapshot-item')).toContainText('DEMO-NK-01');
+  await expect(device.locator('.snapshot-item')).toContainText(
+    'Сейчас в наличии',
+  );
+  expect(
+    await device.evaluate(() => localStorage.getItem('vitrina:cart:v1')),
+  ).toBe('[]');
+  await expect(
+    device.locator('.snapshot-item').locator('button,input'),
+  ).toHaveCount(0);
+  await device.screenshot({
+    path: 'docs/screenshots/order.png',
+    fullPage: false,
+    animations: 'disabled',
+  });
+  await device
+    .getByRole('navigation')
+    .getByRole('button', { name: /Корзина/ })
+    .click();
+  await expect(
+    device.getByRole('heading', { name: 'Корзина пуста', exact: true }),
+  ).toBeVisible();
+  await device.goBack();
+  await expect(device.locator('.snapshot-item')).toHaveCount(1);
+  const otherAccount = await device.request.post('/api/auth/telegram', {
+    data: { initData: testInitData(2002) },
+  });
+  expect(otherAccount.ok()).toBe(true);
+  expect((await otherAccount.json()).user.id).toBe(2002);
+  await device.reload();
+  await expect(device.locator('.snapshot-item')).toHaveCount(1);
+  expect(
+    (await (await device.request.get('/api/session')).json()).isAdmin,
+  ).toBe(false);
+  const id = new URL(link).searchParams.get('order')!;
+  const payload = `o_${Buffer.from(id).toString('base64url')}`;
+  await device.goto(`http://127.0.0.1:5174/?tgWebAppStartParam=${payload}`);
+  await expect(device.locator('.snapshot-item')).toHaveCount(1);
+  // Use the real product id rather than inferring it from a display name.
+  const catalog = await (
+    await page.request.get('/api/catalog?mode=demo')
+  ).json();
+  const product = catalog.products.find(
+    (item: any) => item.sku === 'DEMO-NK-01',
+  );
+  await device.goto(
+    `http://127.0.0.1:5174/?tgWebAppStartParam=p_${Buffer.from(product.id).toString('base64url')}`,
+  );
+  await expect(device.getByRole('dialog')).toBeVisible();
+  await expect(device.getByRole('dialog')).toContainText('Кроссовки Court Low');
+  await device.goto(
+    `http://127.0.0.1:5174/?product=${encodeURIComponent(product.id)}`,
+  );
+  await expect(device.getByRole('dialog')).toBeVisible();
+  await other.close();
+});

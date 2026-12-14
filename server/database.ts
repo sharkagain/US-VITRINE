@@ -23,7 +23,7 @@ export class Store {
     const version = (
       this.db.prepare('PRAGMA user_version').get() as { user_version: number }
     ).user_version;
-    if (version > 2)
+    if (version > 3)
       throw new Error('База создана более новой версией приложения');
     if (version < 2) {
       this.db.exec('BEGIN IMMEDIATE');
@@ -54,6 +54,11 @@ export class Store {
         throw e;
       }
     }
+    this.db
+      .exec(`CREATE TABLE IF NOT EXISTS cart_snapshots(id TEXT PRIMARY KEY,expires INTEGER NOT NULL,data TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS snapshots_expiry ON cart_snapshots(expires);
+      PRAGMA user_version=3;`);
+    this.purgeSnapshots();
     const max = (
       this.db
         .prepare("SELECT sku FROM products WHERE sku LIKE 'US-%'")
@@ -66,6 +71,11 @@ export class Store {
     this.db
       .prepare("INSERT OR IGNORE INTO sequences(name,value) VALUES('sku',?)")
       .run(max);
+  }
+  purgeSnapshots() {
+    this.db
+      .prepare('DELETE FROM cart_snapshots WHERE expires<=?')
+      .run(Date.now());
   }
   list() {
     return (

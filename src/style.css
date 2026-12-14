@@ -1493,3 +1493,83 @@ textarea:focus-visible {
 .admin .photo-list {
   padding-bottom: 8px;
 }
+
+.sourcing-tile {
+  width: 100%;
+  min-height: 70px;
+  padding: 12px;
+  margin: 0 0 16px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  background: #161616;
+  border: 1px solid #353535;
+  border-radius: 12px;
+  text-align: left;
+  color: #fff;
+}
+.sourcing-tile span {
+  flex: 1;
+  min-width: 0;
+}
+.sourcing-tile strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.sourcing-tile small {
+  display: block;
+  color: #999;
+  font-size: 11px;
+  line-height: 1.5;
+  margin-top: 3px;
+}
+.sourcing-end {
+  border-top: 1px solid #292929;
+  margin-top: 28px;
+  padding-top: 24px;
+}
+.sourcing-end h3 {
+  font-size: 20px;
+  margin: 12px 0;
+}
+.sourcing-end p,
+.muted {
+  color: #999;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.sourcing-end .primary {
+  margin-top: 16px;
+  width: 100%;
+}
+.snapshot-item {
+  display: grid;
+  grid-template-columns: 100px 1fr;
+  gap: 16px;
+  padding: 20px 0;
+  border-bottom: 1px solid #292929;
+}
+.snapshot-item img {
+  width: 100px;
+  height: 100px;
+  object-fit: contain;
+  background: #fff;
+  border-radius: 8px;
+}
+.snapshot-item h3 {
+  font-size: 16px;
+  margin: 6px 0;
+}
+.snapshot-item p {
+  font-size: 13px;
+  line-height: 1.6;
+}
+.snapshot-total {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 24px 0;
+  font-size: 17px;
+}

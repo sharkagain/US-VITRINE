@@ -629,3 +629,190 @@ describe('Упрощённый товар и фото iPhone', () => {
       .expect(400);
   });
 });
+
+describe('публичные заявки и прямой диалог менеджера', () => {
+  it('кодирует запрос и берёт текущего менеджера из серверных настроек', async () => {
+    const { app, store } = await setup();
+    store.setSetting('manager', 'usmanagerus');
+    const query = 'куртка & кеды + #42 🖤';
+    const result = await request(app)
+      .post('/api/contact')
+      .send({ query })
+      .expect(200);
+    const url = new URL(result.body.url);
+    expect(url.pathname).toBe('/usmanagerus');
+    expect(url.searchParams.get('text')).toBe(
+      `Здравствуйте! Хочу заказать товар через ВИТРИНА US\nПоисковый запрос: ${query}`,
+    );
+    await request(app)
+      .post('/api/contact')
+      .send({ query: 'x'.repeat(301) })
+      .expect(400);
+    const splitEmoji = await request(app)
+      .post('/api/contact')
+      .send({ query: '\ud83d' })
+      .expect(200);
+    expect(new URL(splitEmoji.body.url).searchParams.get('text')).toContain(
+      '�',
+    );
+    store.setSetting('manager', 'changed_manager');
+    expect(
+      (await request(app).post('/api/contact').send({})).body.url,
+    ).toContain('/changed_manager?text=');
+  });
+  it('сохраняет неизменяемый снимок, переживает рестарт и восстановление без данных покупателя', async () => {
+    const { app, store, config, directory } = await setup();
+    const p = demoProducts[0],
+      size = p.sizes[0];
+    const result = await request(app)
+      .post('/api/cart/checkout')
+      .send({
+        items: [{ id: p.id, size, quantity: 1, expectedPrice: p.price }],
+      })
+      .expect(200);
+    expect(result.body.ok).toBe(true);
+    const text = new URL(result.body.url).searchParams.get('text')!;
+    const link = text.match(/http:\/\/localhost:3000\/\?order=([a-f0-9]{64})/)!;
+    expect(link).toBeTruthy();
+    const id = link[1];
+    const snapshot = (await request(app).get(`/api/orders/${id}`).expect(200))
+      .body;
+    expect(snapshot.items[0]).toMatchObject({
+      name: p.name,
+      sku: p.sku,
+      size,
+      quantity: 1,
+      unitPrice: p.price,
+      lineTotal: p.price,
+      availability: 'available',
+    });
+    expect(Object.keys(snapshot).sort()).toEqual([
+      'createdAt',
+      'expiresAt',
+      'id',
+      'isDemo',
+      'items',
+      'total',
+    ]);
+    expect(store.get(p.id)?.stock[size]).toBe(p.stock[size]);
+    for (const method of ['put', 'patch', 'delete'] as const)
+      await request(app)
+        [method](`/api/orders/${id}`)
+        .send({ total: 1 })
+        .expect(404);
+    const changed = {
+      ...store.get(p.id)!,
+      price: p.price + 1000,
+      stock: { ...p.stock, [size]: 0 },
+    };
+    store.db
+      .prepare('UPDATE products SET data=? WHERE id=?')
+      .run(JSON.stringify(changed), p.id);
+    const latest = (await request(app).get(`/api/orders/${id}`).expect(200))
+      .body;
+    expect(latest.total).toBe(p.price);
+    expect(latest.items[0].availability).toBe('unavailable');
+    const backup = await makeBackup(
+      config.dataDir,
+      path.join(directory, 'snapshots-backup'),
+    );
+    store.close();
+    const restarted = createApp(config);
+    cleanups.push(() => restarted.store.close());
+    expect(
+      (await request(restarted.app).get(`/api/orders/${id}`).expect(200)).body
+        .total,
+    ).toBe(p.price);
+    const restoredDir = path.join(directory, 'restored-snapshots');
+    await restoreBackup(backup, restoredDir);
+    const restored = createApp({ ...config, dataDir: restoredDir });
+    cleanups.push(() => restored.store.close());
+    await request(restored.app).get(`/api/orders/${id}`).expect(200);
+    restored.store.db
+      .prepare('UPDATE cart_snapshots SET expires=? WHERE id=?')
+      .run(Date.now() - 1, id);
+    await request(restored.app).get(`/api/orders/${id}`).expect(404);
+    expect(
+      restored.store.db
+        .prepare('SELECT id FROM cart_snapshots WHERE id=?')
+        .get(id),
+    ).toBeUndefined();
+    await request(restored.app).get('/api/orders/guess').expect(404);
+  });
+  it('не создаёт снимки при изменении цен, нехватке остатков или скрытом товаре', async () => {
+    const { app, store } = await setup();
+    const p = demoProducts[0],
+      size = p.sizes[0];
+    for (const item of [
+      { id: p.id, size, quantity: 1, expectedPrice: 1 },
+      { id: p.id, size, quantity: 99 },
+      { id: 'missing', size, quantity: 1 },
+    ]) {
+      const response = await request(app)
+        .post('/api/cart/checkout')
+        .send({ items: [item] })
+        .expect(200);
+      expect(response.body.ok).toBe(false);
+      expect(response.body.url).toBeNull();
+    }
+    expect(
+      store.db.prepare('SELECT count(*) AS n FROM cart_snapshots').get(),
+    ).toMatchObject({ n: 0 });
+  });
+  it('ограничивает длинные сообщения, сохраняя все позиции в снимке и поддерживая startapp', async () => {
+    const { config, store } = await setup();
+    const linked = createApp({ ...config, botUsername: 'configured_test_bot' });
+    cleanups.push(() => linked.store.close());
+    const items = [];
+    for (let i = 0; i < 60; i++) {
+      const p = store.write({
+        ...demoProducts[0],
+        name: `${i} Очень длинное название `.padEnd(170, 'я'),
+        stock: { M: 3 },
+        hasSizes: true,
+      });
+      items.push({ id: p.id, size: 'M', quantity: 1, expectedPrice: p.price });
+    }
+    const checkout = (
+      await request(linked.app)
+        .post('/api/cart/checkout')
+        .send({ items })
+        .expect(200)
+    ).body;
+    expect(checkout.url.length).toBeLessThanOrEqual(3500);
+    const message = new URL(checkout.url).searchParams.get('text')!;
+    expect(message).toContain('Ещё');
+    const deepLink = message.match(
+      /https:\/\/t.me\/configured_test_bot\?startapp=o_([A-Za-z0-9_-]+)/,
+    )!;
+    expect(deepLink).toBeTruthy();
+    const id = Buffer.from(deepLink[1], 'base64url').toString();
+    const snapshot = (
+      await request(linked.app).get(`/api/orders/${id}`).expect(200)
+    ).body;
+    expect(snapshot.items).toHaveLength(60);
+    const inquiry = (
+      await request(linked.app)
+        .post(`/api/products/${items[0].id}/inquiry`)
+        .send({ size: 'M' })
+        .expect(200)
+    ).body;
+    const productLink = new URL(inquiry.url).searchParams
+      .get('text')!
+      .match(/startapp=p_([A-Za-z0-9_-]+)/)!;
+    expect(Buffer.from(productLink[1], 'base64url').toString()).toBe(
+      items[0].id,
+    );
+    await request(linked.app).get(`/api/products/${items[0].id}`).expect(200);
+  });
+  it('ограничивает частоту чтения заявок и не раскрывает различия идентификаторов', async () => {
+    const { app } = await setup();
+    for (let i = 0; i < 30; i++)
+      await request(app)
+        .get(`/api/orders/${'a'.repeat(64)}`)
+        .expect(404);
+    await request(app)
+      .get(`/api/orders/${'b'.repeat(64)}`)
+      .expect(429);
+  });
+});

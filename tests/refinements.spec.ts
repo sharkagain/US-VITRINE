@@ -33,7 +33,7 @@ test('отмена фильтров, сортировка, пустой поис
   );
   await page.getByLabel('Поиск товаров').fill('ничего не существует');
   await expect(
-    page.getByRole('heading', { name: 'Ничего не найдено' }),
+    page.getByRole('heading', { name: 'Не нашли нужный товар?' }),
   ).toBeVisible();
   await page
     .getByRole('navigation')
