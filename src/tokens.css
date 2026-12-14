@@ -1,0 +1,38 @@
+:root {
+  --us-bg: #090909;
+  --us-surface: #191919;
+  --us-surface-secondary: #222222;
+  --us-line: #292929;
+  --us-line-strong: #383838;
+  --us-text: #ffffff;
+  --us-muted: #aaaaaa;
+  --us-photo: #ffffff;
+  --us-ink: #090909;
+  --us-radius-photo: 20px;
+  --us-radius-card: 24px;
+  --us-radius-pill: 999px;
+  --us-radius-size: 14px;
+  --us-radius-field: 16px;
+  --us-radius-panel: 28px;
+  --us-space-1: 4px;
+  --us-space-2: 8px;
+  --us-space-3: 12px;
+  --us-space-4: 16px;
+  --us-space-5: 24px;
+  --us-font:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial,
+    sans-serif;
+  --us-text-small: 12px;
+  --us-text-body: 15px;
+  --us-text-title: 26px;
+  --us-shadow: 0 12px 40px #00000055;
+  --us-duration-press: 150ms;
+  --us-duration-switch: 220ms;
+  --us-duration-panel: 300ms;
+  --us-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --bg: var(--us-bg);
+  --surface: var(--us-surface);
+  --input: var(--us-surface-secondary);
+  --muted: var(--us-muted);
+  --line: var(--us-line);
+}
