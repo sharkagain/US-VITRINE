@@ -31,7 +31,7 @@ test('сотрудник добавляет, редактирует товар, 
   });
   expect(auth.ok()).toBe(true);
   const session = await auth.json();
-  const directory = path.resolve('docs/screenshots');
+  const directory = path.resolve('docs/screenshots/v2');
   await mkdir(directory, { recursive: true });
   const capture = async (name: string) => {
     const png = await page.screenshot({

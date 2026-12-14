@@ -1,5 +1,21 @@
-import { describe, it, expect } from 'vitest';
-import { normalizeManager, isManagerConfigured } from './platform';
+import { it, expect, describe } from 'vitest';
+import { safeInsets, normalizeManager, isManagerConfigured } from './platform';
+it('считает Telegram device + content ровно один раз и отвергает некорректные значения', () => {
+  expect(safeInsets({ top: 47, bottom: 34 }, { top: 56, bottom: 0 })).toEqual({
+    top: 103,
+    bottom: 34,
+    left: 0,
+    right: 0,
+  });
+  expect(safeInsets({ top: NaN, bottom: -20 }, { top: Infinity })).toEqual({
+    top: 0,
+    bottom: 0,
+    left: 0,
+    right: 0,
+  });
+  expect(safeInsets()).toEqual({ top: 0, bottom: 0, left: 0, right: 0 });
+});
+
 describe('Конфигурация менеджера', () => {
   it('принимает username с пробелами и @ после нормализации', () => {
     expect(normalizeManager(' @shop_manager ')).toBe('shop_manager');

@@ -25,7 +25,7 @@ test('мобильные экраны 393 × 852: каталог, товар и 
   expect(third!.y).toBeGreaterThan(first!.y);
   expect(first!.y).toBeLessThan(280);
   const photo = await page.locator('.product-visual').first().boundingBox();
-  expect(Math.abs(photo!.width - photo!.height)).toBeLessThan(1);
+  expect(Math.abs(photo!.width / photo!.height - 3 / 4)).toBeLessThan(0.01);
   for (const img of await page.locator('.product-card img').all()) {
     await img.scrollIntoViewIfNeeded();
     await expect
@@ -33,7 +33,7 @@ test('мобильные экраны 393 × 852: каталог, товар и 
       .toBeGreaterThan(0);
   }
   await page.evaluate(() => window.scrollTo(0, 0));
-  const directory = path.resolve('docs/screenshots');
+  const directory = path.resolve('docs/screenshots/v2');
   await mkdir(directory, { recursive: true });
   const capture = async (name: string) => {
     await page.evaluate(() => document.fonts.ready);
@@ -46,6 +46,11 @@ test('мобильные экраны 393 × 852: каталог, товар и 
     expect(png.readUInt32BE(20)).toBe(852);
   };
   await capture('catalog');
+  await page.getByRole('button', { name: 'Фильтры', exact: true }).click();
+  await capture('filters');
+  await page
+    .getByRole('button', { name: 'Закрыть фильтры', exact: true })
+    .click();
   await page
     .getByRole('button', { name: 'Добавить в избранное: Кроссовки Court Low' })
     .click();

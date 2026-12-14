@@ -58,7 +58,9 @@ export function OrderSnapshot({ id }: { id: string }) {
             <article className="snapshot-item" key={`${item.id}:${item.size}`}>
               <ProductImage src={item.images[0]} alt={item.name} />
               <div>
-                <span className="brand">{item.brand}</span>
+                {item.brand && item.brand.toLowerCase() !== 'не указан' && (
+                  <span className="brand">{item.brand}</span>
+                )}
                 <h3>{item.name}</h3>
                 <p>
                   Артикул: {item.sku}

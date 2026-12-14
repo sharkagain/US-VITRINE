@@ -1,13 +1,22 @@
 import { useEffect, useState } from 'react';
 
-type Insets = { top: number; bottom: number; left: number; right: number };
-type Telegram = {
+export type Insets = {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+};
+export type Telegram = {
   ready: () => void;
   expand: () => void;
   openTelegramLink: (url: string) => void;
   HapticFeedback?: { impactOccurred: (style: 'light') => void };
   initData?: string;
   requestFullscreen?: () => void;
+  exitFullscreen?: () => void;
+  isFullscreen?: boolean;
+  viewportHeight?: number;
+  viewportStableHeight?: number;
   isVersionAtLeast?: (version: string) => boolean;
   setHeaderColor?: (color: string) => void;
   setBackgroundColor?: (color: string) => void;
@@ -51,23 +60,77 @@ export const manager = normalizeManager(
 );
 export const managerConfigured = isManagerConfigured(manager);
 
-// The official script loads asynchronously; subscribe before it is available too.
+// Content insets are additional to the device inset. CSS env is a fallback,
+// never another term added to the Telegram total.
+export function safeInsets(safe?: Partial<Insets>, content?: Partial<Insets>) {
+  const finite = (n: unknown) =>
+    typeof n === 'number' && Number.isFinite(n)
+      ? Math.max(0, Math.min(n, 500))
+      : 0;
+  return Object.fromEntries(
+    (['top', 'bottom', 'left', 'right'] as const).map((edge) => [
+      edge,
+      finite(safe?.[edge]) + finite(content?.[edge]),
+    ]),
+  ) as Insets;
+}
 export function useTelegram() {
   const [app, setApp] = useState<Telegram>();
   useEffect(() => {
     const script = document.getElementById('telegram-sdk');
+    const root = document.documentElement;
     let instance: Telegram | undefined;
-    const syncInsets = () => {
-      const safe = instance?.safeAreaInset,
-        content = instance?.contentSafeAreaInset;
-      for (const edge of ['top', 'bottom', 'left', 'right'] as const) {
-        const inset =
-          Math.max(0, safe?.[edge] ?? 0) + Math.max(0, content?.[edge] ?? 0);
-        document.documentElement.style.setProperty(
-          `--telegram-safe-${edge}`,
-          `${inset}px`,
-        );
+    const visibility = () => {
+      root.dataset.appHidden = String(document.hidden);
+    };
+    const deactivate = () => {
+      root.dataset.appHidden = 'true';
+    };
+    const sync = () => {
+      const insets = safeInsets(
+        instance?.safeAreaInset,
+        instance?.contentSafeAreaInset,
+      );
+      for (const edge of ['top', 'bottom', 'left', 'right'] as const)
+        root.style.setProperty(`--telegram-safe-${edge}`, `${insets[edge]}px`);
+      const viewport =
+        instance?.viewportHeight ||
+        window.visualViewport?.height ||
+        window.innerHeight;
+      const stable = instance?.viewportStableHeight || window.innerHeight;
+      if (viewport > 0)
+        root.style.setProperty('--telegram-viewport', `${viewport}px`);
+      if (stable > 0)
+        root.style.setProperty('--telegram-viewport-stable', `${stable}px`);
+      root.dataset.keyboardOpen = String(stable - viewport > 160);
+      if (
+        instance?.isFullscreen &&
+        !(
+          instance.contentSafeAreaInset && instance.contentSafeAreaInset.top > 0
+        )
+      ) {
+        try {
+          instance.exitFullscreen?.();
+          instance.expand();
+        } catch {
+          /* Older host keeps its own expanded viewport. */
+        }
       }
+    };
+    const failed = () => {
+      try {
+        instance?.expand();
+      } catch {}
+      sync();
+    };
+    const events = {
+      safeAreaChanged: sync,
+      contentSafeAreaChanged: sync,
+      viewportChanged: sync,
+      fullscreenChanged: sync,
+      fullscreenFailed: failed,
+      activated: visibility,
+      deactivated: deactivate,
     };
     const initialize = () => {
       const next = telegram();
@@ -80,21 +143,27 @@ export function useTelegram() {
         next.setBackgroundColor?.('#090909');
         if (next.isVersionAtLeast?.('7.10'))
           next.setBottomBarColor?.('#090909');
-        if (next.isVersionAtLeast?.('8.0')) next.requestFullscreen?.();
-        next.onEvent?.('safeAreaChanged', syncInsets);
-        next.onEvent?.('contentSafeAreaChanged', syncInsets);
-        syncInsets();
+        // Expanded mode is deliberate: do not auto-request fullscreen on a live shop.
+        for (const [event, handler] of Object.entries(events))
+          next.onEvent?.(event, handler);
+        sync();
       } catch {
-        /* Browser and older clients remain usable. */
+        sync();
       }
       setApp(next);
     };
     initialize();
+    sync();
+    visibility();
     script?.addEventListener('load', initialize);
+    document.addEventListener('visibilitychange', visibility);
+    window.visualViewport?.addEventListener('resize', sync);
     return () => {
       script?.removeEventListener('load', initialize);
-      instance?.offEvent?.('safeAreaChanged', syncInsets);
-      instance?.offEvent?.('contentSafeAreaChanged', syncInsets);
+      document.removeEventListener('visibilitychange', visibility);
+      window.visualViewport?.removeEventListener('resize', sync);
+      for (const [event, handler] of Object.entries(events))
+        instance?.offEvent?.(event, handler);
     };
   }, []);
   return app;

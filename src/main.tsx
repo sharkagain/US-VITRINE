@@ -37,6 +37,7 @@ import { AdminPanel } from './components/AdminPanel';
 import { api } from './api';
 import { NO_SIZE, type Quote } from '../shared/types';
 import './style.css';
+import { Wordmark } from './components/Wordmark';
 import { readDestination } from './deepLinks';
 import { OrderSnapshot } from './components/OrderSnapshot';
 type View =
@@ -390,7 +391,7 @@ function App() {
     <>
       <header>
         <button className="wordmark" onClick={() => navigate('Каталог')}>
-          ВИТРИНА<span>US</span>
+          <Wordmark />
         </button>
 
         <div className="header-actions">
@@ -399,11 +400,13 @@ function App() {
           </button>
           <button aria-label="Корзина" onClick={() => navigate('Корзина')}>
             <ShoppingBag size={20} />
-            <span className="counter">{count}</span>
+            <span className="counter" key={count}>
+              {count}
+            </span>
           </button>
         </div>
       </header>
-      <main>
+      <main key={view}>
         {(view === 'Каталог' || view === 'Избранное') && (
           <section id="collection" className="collection">
             <h1 className="sr-only">
@@ -481,7 +484,20 @@ function App() {
                 <ArrowUpRight size={22} />
               </button>
             )}
-            <div className="product-grid">
+            <div className="product-grid" aria-busy={status === 'loading'}>
+              {status === 'loading' &&
+                !products.length &&
+                Array.from({ length: 4 }, (_, i) => (
+                  <div
+                    className="product-card skeleton"
+                    key={`skeleton-${i}`}
+                    aria-hidden="true"
+                  >
+                    <div className="product-visual" />
+                    <div className="skeleton-line" />
+                    <div className="skeleton-line short" />
+                  </div>
+                ))}
               {filtered.map((p, index) => (
                 <article
                   key={p.id}
@@ -517,7 +533,9 @@ function App() {
                     </button>
                   </div>
                   <button className="product-info" onClick={() => open(p)}>
-                    <span className="brand">{p.brand}</span>
+                    {p.brand && p.brand.toLowerCase() !== 'не указан' && (
+                      <span className="brand">{p.brand}</span>
+                    )}
                     <h3>{p.name}</h3>
                     <span className="sizes">
                       {p.availability === 'sold_out'
@@ -635,7 +653,9 @@ function App() {
                           <ProductImage src={p.images[0]} alt={p.name} />
                         </button>
                         <div>
-                          <span className="brand">{p.brand}</span>
+                          {p.brand && p.brand.toLowerCase() !== 'не указан' && (
+                            <span className="brand">{p.brand}</span>
+                          )}
                           <h3>{p.name}</h3>
                           <p>
                             {p.hasSizes ? `Размер: ${i.size}` : 'Без размера'}
@@ -902,7 +922,7 @@ function App() {
           >
             <span>
               <Icon size={20} />
-              {v === 'Корзина' && count > 0 && <b>{count}</b>}
+              {v === 'Корзина' && count > 0 && <b key={count}>{count}</b>}
             </span>
             {v}
           </button>
@@ -928,7 +948,9 @@ function App() {
             <ProductGallery key={active.id} product={active} />
             <div className="detail-info">
               {active.isDemo && <span className="detail-demo">Демо</span>}
-              <span className="brand">{active.brand}</span>
+              {active.brand && active.brand.toLowerCase() !== 'не указан' && (
+                <span className="brand">{active.brand}</span>
+              )}
               <h2 id="product-title">{active.name}</h2>
               <div className="prices">
                 <strong>{money(active.price)}</strong>
