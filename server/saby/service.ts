@@ -1340,7 +1340,11 @@ export class SabyService {
         );
         if (c.mlFallback === 'review') pending = true;
       }
-      if (c.autoAI && c.mlFallback === 'review' && !this.ml.publicationAllowed) {
+      if (
+        c.autoAI &&
+        c.mlFallback === 'review' &&
+        !this.ml.publicationAllowed
+      ) {
         pending = true;
         issue('ml_license_review');
       }
