@@ -283,7 +283,7 @@ export class SabyService {
     return c;
   }
   async check() {
-    await this.client.authorize();
+    await this.client.authorize(true);
     return { connected: true };
   }
   private ready(c: SabyConfig) {

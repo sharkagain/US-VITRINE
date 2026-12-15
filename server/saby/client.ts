@@ -113,8 +113,9 @@ export class SabyClient {
       throw new SabyError('invalid_json');
     }
   }
-  async authorize(): Promise<string> {
+  async authorize(force = false): Promise<string> {
     const data = await this.load();
+    if (force) this.token = null;
     if (this.token) return this.token;
     if (!this.authorizing)
       this.authorizing = (async () => {

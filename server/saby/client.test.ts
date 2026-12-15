@@ -67,6 +67,8 @@ it('uses only service credentials, confirmed token field/header; refreshes once 
   await client.get('points', {}, defaultConfig());
   expect(auth).toBe(2);
   expect(api).toBe(3);
+  await client.authorize(true);
+  expect(auth).toBe(3);
 });
 it('does not refresh on permission denial or leak response bodies; respects HTTP 429', async () => {
   let status = 403,
