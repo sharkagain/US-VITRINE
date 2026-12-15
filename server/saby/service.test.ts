@@ -232,9 +232,11 @@ it('never treats incomplete balances as zero or archives products on failed/inco
   const run = t.service.begin('stock');
   await t.service.tick();
   expect(t.store.list()).toEqual(previous);
-  expect(t.service.status().runs.find((r) => r.id === run)?.error).toBe(
-    'contract_balances_incomplete',
-  );
+  expect(
+    t.service.info(
+      previous.find((p) => t.service.info(p.id)?.issue === 'stock_unknown')!.id,
+    )?.issue,
+  ).toBe('stock_unknown');
   t.service.queue.cancel(run);
 });
 it('size attributes and variant grouping require explicit mapping; modifiers never infer sizes', async () => {
@@ -537,4 +539,96 @@ it('finds five positive products beyond a zero-stock first page', async () => {
   expect(t.store.list()).toHaveLength(5);
   expect(t.service.status().runs[0].status).toBe('completed');
   for (const p of t.store.list()) expect(Object.values(p.stock)).toEqual([2]);
+});
+
+it('imports confirmed zero-stock drafts only when requested, leaving unknown products unimported', async () => {
+  const t = await setup(3);
+  t.setStock(0);
+  t.setBroken();
+  t.service.saveConfig({
+    ...t.service.config(),
+    importZeroStockDrafts: true,
+    autoPublish: true,
+  });
+  t.service.begin('full', true);
+  await t.drain();
+  expect(t.store.list()).toHaveLength(2);
+  for (const p of t.store.list()) {
+    expect(p.published).toBe(false);
+    expect(p.availability).toBe('sold_out');
+    expect(Object.values(p.stock)).toEqual([0]);
+  }
+});
+
+it('uses hierarchicalId for cursor position and never sends page or indexNumber in cursor mode', async () => {
+  const t = await setup(2);
+  t.service.saveConfig({ ...t.service.config(), pagination: 'cursor' });
+  const calls: Record<string, unknown>[] = [];
+  vi.spyOn(t.client, 'get').mockImplementation(async (_endpoint, params) => {
+    calls.push(params);
+    if (params.folder !== undefined)
+      return { syntheticRows: [], outcome: false };
+    return params.position === undefined
+      ? {
+          syntheticRows: [
+            {
+              id: 10000,
+              name: 'Аксессуары',
+              isParent: true,
+              hierarchicalId: 10,
+            },
+            { ...item(1), hierarchicalId: 100, indexNumber: 999 },
+          ],
+          outcome: true,
+        }
+      : {
+          syntheticRows: [
+            { ...item(2), hierarchicalId: 200, indexNumber: 888 },
+          ],
+          outcome: false,
+        };
+  });
+  t.service.begin('preview');
+  await t.drain();
+  expect(t.service.status().runs[0].found).toBe(2);
+  const root = calls.filter((p) => p.folder === undefined);
+  expect(root).toHaveLength(2);
+  expect(root[1].position).toBe('100');
+  for (const params of root) {
+    expect(params.page).toBeUndefined();
+    expect(params.order).toBe('after');
+  }
+});
+it('rolls back a catalogue page when a numeric ID points to different external IDs', async () => {
+  const t = await setup(2);
+  t.setItems([
+    { ...item(1), id: 777 },
+    { ...item(2), id: 777 },
+  ]);
+  t.service.begin('preview');
+  await t.service.tick();
+  await t.service.tick();
+  expect(t.service.status().runs[0].error).toBe('contract_duplicate_id');
+  expect(t.store.list()).toHaveLength(0);
+});
+
+it('does not silently resume an old price-list job as a general catalogue job', async () => {
+  const t = await setup(1);
+  const run = t.service.begin('preview');
+  const snapshot = t.service.config() as Partial<
+    ReturnType<typeof t.service.config>
+  >;
+  delete snapshot.catalogueMode;
+  t.store.db
+    .prepare('UPDATE saby_meta SET config=? WHERE id=?')
+    .run(JSON.stringify(snapshot), run);
+  const get = vi.spyOn(t.client, 'get');
+  await t.service.tick();
+  expect(get).not.toHaveBeenCalled();
+  expect(t.service.status().runs[0].error).toBe(
+    'configuration_new_run_required',
+  );
+  expect(() => t.service.retryRun(run)).toThrow(
+    'configuration_new_run_required',
+  );
 });

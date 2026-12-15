@@ -82,6 +82,7 @@ export const ruleSchema = z
   .strict();
 export const configSchema = z
   .object({
+    catalogueMode: z.enum(['general', 'price-list']).default('general'),
     pointId: id.nullable().default(null),
     priceListId: id.nullable().default(null),
     companyId: id.nullable().default(null),
@@ -122,6 +123,7 @@ export const configSchema = z
     updatePrices: z.boolean().default(true),
     updateStock: z.boolean().default(true),
     importPhotos: z.boolean().default(true),
+    importZeroStockDrafts: z.boolean().default(false),
     autoAI: z.boolean().default(false),
     autoPublish: z.boolean().default(false),
     paused: z.boolean().default(false),
@@ -195,7 +197,13 @@ export function imageUrl(fragment: string) {
     fragment.length > 4096
   )
     throw new SabyError('image_path');
-  const url = new URL(fragment, 'https://api.sbis.ru/retail/');
+  // Saby images are fragments appended to /retail/, even when prefixed by /.
+  const absolute = /^[a-z][a-z0-9+.-]*:/i.test(fragment);
+  const relative = fragment.replace(/^\//, '').replace(/^retail\//, '');
+  const url = new URL(
+    absolute ? fragment : relative,
+    'https://api.sbis.ru/retail/',
+  );
   if (
     url.origin !== 'https://api.sbis.ru' ||
     !url.pathname.startsWith('/retail/') ||

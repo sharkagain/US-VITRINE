@@ -79,3 +79,22 @@ it.each([null, undefined])(
 it('preserves real fractional ruble prices', () => {
   expect(cataloguePrice(10990.99, 'rubles')).toBe(10990.99);
 });
+
+it('appends documented root-relative image fragments and preserves query without double retail prefix', () => {
+  for (const fragment of [
+    '/image?fileId=123&x=a%2Bb',
+    'image?fileId=123&x=a%2Bb',
+    '/retail/image?fileId=123&x=a%2Bb',
+    'retail/image?fileId=123&x=a%2Bb',
+  ])
+    expect(imageUrl(fragment)).toBe(
+      'https://api.sbis.ru/retail/image?fileId=123&x=a%2Bb',
+    );
+  for (const fragment of [
+    '//evil.example/x?token=1',
+    'https://evil.example/x',
+    '/../oauth',
+    '/%2e%2e/oauth',
+  ])
+    expect(() => imageUrl(fragment)).toThrow();
+});

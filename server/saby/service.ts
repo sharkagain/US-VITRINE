@@ -159,6 +159,7 @@ export class SabyService {
     next.confirmed = old.confirmed;
     if (
       digest([
+        next.catalogueMode,
         next.pointId,
         next.priceListId,
         next.companyId,
@@ -176,6 +177,7 @@ export class SabyService {
         next.cursorRule,
       ]) !==
       digest([
+        old.catalogueMode,
         old.pointId,
         old.priceListId,
         old.companyId,
@@ -302,6 +304,7 @@ export class SabyService {
       arrayEncoding: 'json',
       costUnit: 'rubles',
       outcomePath: ['outcome', 'hasMore'],
+      pagination: 'page',
       sizeRule: known.sizeRule,
       colorRule: known.colorRule,
       imageAuth: c.imageAuth ?? 'sbis-token',
@@ -312,6 +315,10 @@ export class SabyService {
     };
   }
   private ready(c: SabyConfig) {
+    if (c.catalogueMode === 'price-list' && c.pointId === null)
+      throw new SabyError('configuration_point');
+    if (c.catalogueMode === 'price-list' && c.priceListId === null)
+      throw new SabyError('configuration_price_list');
     if (c.companyId === null) throw new SabyError('configuration_company');
     if (c.warehouseId === null) throw new SabyError('configuration_warehouse');
     if (
@@ -441,7 +448,26 @@ export class SabyService {
           : item.externalId,
       ),
     );
+    const stock = this.store.db
+      .prepare(
+        `
+      SELECT COUNT(b.key) checked,
+        COALESCE(SUM(CASE WHEN CAST(b.value AS REAL)>0 THEN 1 ELSE 0 END),0) positive,
+        COALESCE(SUM(CASE WHEN b.value='0' THEN 1 ELSE 0 END),0) zero,
+        COALESCE(SUM(CASE WHEN b.key IS NULL OR b.value='unknown' THEN 1 ELSE 0 END),0) unknown
+      FROM saby_stage s LEFT JOIN settings b
+        ON b.key='saby_balance_'||s.run_id||'_'||json_extract(s.data,'$.id')
+      WHERE s.run_id=?
+    `,
+      )
+      .get(runId) as {
+      checked: number;
+      positive: number;
+      zero: number;
+      unknown: number;
+    };
     return {
+      stock,
       records: list.length,
       cards: groups.size,
       variants: list.length - groups.size,
@@ -611,9 +637,18 @@ export class SabyService {
   retryRun(id: string) {
     const meta = this.meta(id);
     if (!meta) throw new SabyError('run_missing');
-    const previous = configSchema.parse(JSON.parse(meta.config)),
+    const snapshot = JSON.parse(meta.config);
+    if (
+      meta.intent !== 'media' &&
+      snapshot.catalogueMode === undefined &&
+      snapshot.pointId != null &&
+      snapshot.priceListId != null
+    )
+      throw new SabyError('configuration_new_run_required');
+    const previous = configSchema.parse(snapshot),
       current = this.config();
     const scope = (c: SabyConfig) => [
+      c.catalogueMode,
       c.pointId,
       c.priceListId,
       c.companyId,
@@ -673,7 +708,7 @@ export class SabyService {
     this.busy = true;
     try {
       this.schedule();
-      const job = this.queue.claim(`saby-${process.pid}`);
+      const job = this.queue.claim(`saby-${process.pid}`, Date.now(), 180000);
       if (!job) {
         this.advance();
         return false;
@@ -813,7 +848,15 @@ export class SabyService {
   private async execute(job: Job) {
     const meta = this.meta(job.runId);
     if (!meta) throw new SabyError('run_missing');
-    const c = configSchema.parse(JSON.parse(meta.config));
+    const snapshot = JSON.parse(meta.config);
+    if (
+      meta.intent !== 'media' &&
+      snapshot.catalogueMode === undefined &&
+      snapshot.pointId != null &&
+      snapshot.priceListId != null
+    )
+      throw new SabyError('configuration_new_run_required');
+    const c = configSchema.parse(snapshot);
     if (job.kind === 'catalogue') {
       if (
         this.store.db
@@ -825,17 +868,19 @@ export class SabyService {
       if (!Number.isInteger(page) || page > (c.firstPage ?? 0) + 4000)
         throw new SabyError('contract_page_limit');
       const params: Record<string, string | number | boolean> = {
-        ...(c.pointId !== null && c.priceListId !== null
+        ...(c.catalogueMode === 'price-list' &&
+        c.pointId !== null &&
+        c.priceListId !== null
           ? { pointId: c.pointId, priceListId: c.priceListId }
           : {}),
         withBarcode: true,
         pageSize: PAGE_SIZE,
         page,
-        order: 'after',
+        ...(c.pagination === 'cursor' ? { order: 'after' } : {}),
       };
+      if (c.pagination === 'cursor') delete params.page;
       if (job.payload.position !== undefined) {
         params.position = String(job.payload.position);
-        if (c.pagination === 'cursor') delete params.page;
       }
       if (job.payload.folder !== null)
         params.folder = Number(job.payload.folder);
@@ -896,6 +941,12 @@ export class SabyService {
               );
           } else {
             if (!item.externalId) throw new SabyError('contract_external_id');
+            const conflictingId = this.store.db
+              .prepare(
+                "SELECT 1 FROM saby_stage WHERE run_id=? AND json_extract(data,'$.id')=? AND external_id!=?",
+              )
+              .get(job.runId, item.id, item.externalId);
+            if (conflictingId) throw new SabyError('contract_duplicate_id');
             const prior = this.store.db
               .prepare(
                 'SELECT data FROM saby_stage WHERE run_id=? AND external_id=?',
@@ -918,7 +969,10 @@ export class SabyService {
           .prepare('INSERT INTO saby_page_receipts(job_id) VALUES(?)')
           .run(job.id);
         const position =
-          c.pagination === 'cursor' && more ? rule(body, c.cursorRule) : null;
+          c.pagination === 'cursor' && more
+            ? String(catalogueRecord.parse(list.at(-1)).hierarchicalId ?? '') ||
+              null
+            : null;
         if (
           c.pagination === 'cursor' &&
           more &&
@@ -968,8 +1022,29 @@ export class SabyService {
       )
         throw new SabyError('contract_balances_scope');
       // Missing records are unknown, never inferred as zero.
-      if (ids.some((id) => !entries.some((e) => e.nomenclature === id)))
-        throw new SabyError('contract_balances_incomplete');
+      for (const id of ids.filter(
+        (id) => !entries.some((e) => e.nomenclature === id),
+      )) {
+        if (meta.phase === 'balances')
+          this.store.setSetting(`saby_balance_${job.runId}_${id}`, 'unknown');
+        else
+          for (const row of this.store.db
+            .prepare('SELECT external_id,group_key,data FROM saby_items')
+            .all() as ItemRow[]) {
+            if ((JSON.parse(row.data) as SourceItem).id === id) {
+              this.store.db
+                .prepare(
+                  'UPDATE saby_items SET quantity=NULL WHERE external_id=?',
+                )
+                .run(row.external_id);
+              this.store.db
+                .prepare(
+                  "UPDATE saby_groups SET issue='stock_unknown' WHERE key=?",
+                )
+                .run(row.group_key);
+            }
+          }
+      }
       for (const entry of entries) {
         if (!Number.isInteger(entry.balance) || entry.balance > 99999)
           throw new SabyError('contract_fractional_stock');
@@ -1103,7 +1178,23 @@ export class SabyService {
             );
             if (quantity === '')
               throw new SabyError('contract_balances_incomplete');
-            if (!old && Number(quantity) <= 0) continue;
+            if (quantity === 'unknown') {
+              if (old) {
+                this.store.db
+                  .prepare(
+                    'UPDATE saby_items SET quantity=NULL,seen_run=? WHERE external_id=?',
+                  )
+                  .run(meta.id, row.external_id);
+                this.store.db
+                  .prepare(
+                    "UPDATE saby_groups SET issue='stock_unknown' WHERE key=?",
+                  )
+                  .run(old.group_key);
+              }
+              continue;
+            }
+            if (!old && Number(quantity) <= 0 && !c.importZeroStockDrafts)
+              continue;
             if (
               meta.intent === 'test' &&
               !old &&
@@ -1423,7 +1514,9 @@ export class SabyService {
         !group.archived &&
         !pending &&
         (previous?.published === true ||
-          (c.autoPublish && this.config().autoPublish)),
+          (records.some((row) => row.quantity !== null && row.quantity > 0) &&
+            c.autoPublish &&
+            this.config().autoPublish)),
       isDemo: false,
     };
     const checked = productInput.safeParse(input);

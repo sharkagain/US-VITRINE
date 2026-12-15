@@ -87,6 +87,7 @@ export class PhotoDownloader {
       ...(options.signal ? [options.signal] : []),
     ]);
     for (let redirects = 0; redirects <= 3; redirects++) {
+      if (redirects) await new Promise((resolve) => setTimeout(resolve, 1500));
       signal.throwIfAborted();
       const addresses = await new Promise<Address[]>((resolve, reject) => {
         const abort = () => reject(new Error('Photo DNS aborted'));
@@ -187,6 +188,10 @@ export class PhotoDownloader {
                     : 0,
                 ),
               );
+            }
+            if (status === 500) {
+              response.destroy();
+              return reject(new SabyError('http_500', 2500));
             }
             const length = Number(response.headers['content-length'] ?? 0);
             if (

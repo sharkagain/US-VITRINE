@@ -160,3 +160,35 @@ it('accepts only documented API-relative image paths', () => {
   ])
     expect(() => imageUrl(value)).toThrow();
 });
+
+it('retries temporary 500 responses twice with backoff and preserves the same read-only request', async () => {
+  let calls = 0;
+  const { client } = await setup(async (url, options) => {
+    if (url.includes('oauth')) return json({ token: 'synthetic-token' });
+    calls++;
+    expect(options.method).toBe('GET');
+    return calls < 3
+      ? json({}, 500)
+      : json({ nomenclatures: [], outcome: { hasMore: false } });
+  });
+  const result = await client.get(
+    'catalogue',
+    { page: 0, pageSize: 25 },
+    defaultConfig(),
+  );
+  expect(calls).toBe(3);
+  expect(result).toHaveProperty('nomenclatures');
+}, 15000);
+
+it('paces production API requests at a minimum of 1500 ms', async () => {
+  const { file } = await setup(async () => json({}));
+  const times: number[] = [];
+  const client = new SabyClient(file, async (url) => {
+    if (url.includes('oauth')) return json({ token: 'synthetic-token' });
+    times.push(Date.now());
+    return json([]);
+  });
+  await client.get('points', {}, defaultConfig());
+  await client.get('points', {}, defaultConfig());
+  expect(times[1] - times[0]).toBeGreaterThanOrEqual(1500);
+}, 10000);

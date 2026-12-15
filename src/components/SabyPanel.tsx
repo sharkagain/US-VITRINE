@@ -209,6 +209,7 @@ export function SabyPanel() {
       | 'updatePrices'
       | 'updateStock'
       | 'importPhotos'
+      | 'importZeroStockDrafts'
       | 'autoAI'
       | 'autoPublish'
       | 'paused',
@@ -394,6 +395,23 @@ export function SabyPanel() {
               <option value="">Требует проверки подключения</option>
               <option value="0">0</option>
               <option value="1">1</option>
+            </select>
+          </label>
+          <label>
+            Режим каталога
+            <select
+              value={draft.catalogueMode}
+              onChange={(e) =>
+                change(
+                  'catalogueMode',
+                  e.target.value as SabyConfig['catalogueMode'],
+                )
+              }
+            >
+              <option value="general">Общий каталог</option>
+              <option value="price-list">
+                Альтернативный: точка и прайс-лист
+              </option>
             </select>
           </label>
           {selection('pointId', 'points', 'Точка продаж')}
@@ -611,6 +629,10 @@ export function SabyPanel() {
         {toggle('autoImport', 'Добавлять новые товары')}
         {toggle('updatePrices', 'Обновлять цены')}
         {toggle('updateStock', 'Обновлять остатки')}
+        {toggle(
+          'importZeroStockDrafts',
+          'Импортировать подтверждённые нулевые остатки как черновики',
+        )}
         {toggle('importPhotos', 'Загружать фотографии')}
         {toggle('autoAI', 'Удалять фон локальным ИИ')}
         {toggle('autoPublish', 'Публиковать готовые карточки')}
@@ -775,6 +797,24 @@ export function SabyPanel() {
               Карточек: {r.analysis.cards} · Записей: {r.analysis.records} ·
               Фото: {r.analysis.photos}
             </p>
+            {r.analysis.stock && (
+              <p>
+                Остатки: положительные — {r.analysis.stock.positive}, нулевые —{' '}
+                {r.analysis.stock.zero}, неподтверждённые —{' '}
+                {r.analysis.stock.unknown}.
+              </p>
+            )}
+            {r.intent === 'full' &&
+              r.status === 'completed' &&
+              r.analysis.stock?.checked === r.analysis.records &&
+              r.analysis.stock?.positive === 0 && (
+                <p>
+                  После полного обхода положительные остатки не подтверждены.
+                  Это не означает, что склад пуст: проверьте неподтверждённые
+                  остатки. Подтверждённые нулевые остатки можно импортировать
+                  как неопубликованные черновики для ручной проверки.
+                </p>
+              )}
             {r.error && (
               <p className="error" role="alert">
                 {failureText(r.error)}

@@ -68,11 +68,13 @@ export function registerSaby(
       params.actualDate = new Date().toISOString().slice(0, 10);
     if (endpoint === 'catalogue') {
       Object.assign(params, {
-        ...(c.pointId !== null && c.priceListId !== null
+        ...(c.catalogueMode === 'price-list' &&
+        c.pointId !== null &&
+        c.priceListId !== null
           ? { pointId: c.pointId, priceListId: c.priceListId }
           : {}),
         withBarcode: true,
-        order: 'after',
+        ...(c.pagination === 'cursor' ? { order: 'after' } : {}),
       });
       if (c.folder !== null) params.folder = c.folder;
     }

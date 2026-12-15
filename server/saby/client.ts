@@ -25,7 +25,7 @@ export class SabyClient {
   constructor(
     private credentialFile: string | undefined,
     private http: Http = fetch,
-    private interval = 1000,
+    private interval = 1500,
     private photos = new PhotoDownloader(new Set(['api.sbis.ru'])),
   ) {}
   configured() {
@@ -55,8 +55,8 @@ export class SabyClient {
   }
   private async throttle() {
     const pending = this.rate.then(async () => {
-      const wait = Math.max(0, this.next - Date.now());
-      if (wait) await new Promise((r) => setTimeout(r, wait));
+      while (Date.now() < this.next)
+        await new Promise((r) => setTimeout(r, this.next - Date.now()));
       this.next = Date.now() + this.interval;
     });
     this.rate = pending.catch(() => {});
@@ -73,6 +73,8 @@ export class SabyClient {
       });
     } catch {
       throw new SabyError('network');
+    } finally {
+      this.next = Math.max(this.next, Date.now() + this.interval);
     }
     if (response.status === 429) {
       const retry = response.headers.get('retry-after');
@@ -172,7 +174,9 @@ export class SabyClient {
               : value.join(','),
           );
       } else url.searchParams.set(key, String(value));
-    for (let attempt = 0; attempt < 2; attempt++) {
+    let temporaryRetries = 0,
+      refreshed = false;
+    for (let attempt = 0; attempt < 4; attempt++) {
       const token = await this.authorize();
       try {
         return await this.json(url.href, {
@@ -183,9 +187,20 @@ export class SabyClient {
         if (
           error instanceof SabyError &&
           error.code === 'unauthorized' &&
-          attempt === 0
+          !refreshed
         ) {
+          refreshed = true;
           this.token = null;
+          continue;
+        }
+        if (
+          error instanceof SabyError &&
+          error.code === 'http_500' &&
+          temporaryRetries < 2
+        ) {
+          await new Promise((resolve) =>
+            setTimeout(resolve, 2500 * 2 ** temporaryRetries++),
+          );
           continue;
         }
         throw error;
@@ -199,27 +214,44 @@ export class SabyClient {
     validators: { etag?: string; lastModified?: string } = {},
   ) {
     if (!config.imageAuth) throw new SabyError('contract_image_auth');
-    await this.throttle();
-    for (let attempt = 0; attempt < 2; attempt++) {
+    let temporaryRetries = 0,
+      refreshed = false;
+    for (let attempt = 0; attempt < 4; attempt++) {
       try {
+        const accessToken =
+          config.imageAuth === 'sbis-token'
+            ? await this.authorize()
+            : undefined;
+        await this.throttle();
         return await this.photos.get(url, {
           ...validators,
-          ...(config.imageAuth === 'sbis-token'
-            ? { accessToken: await this.authorize() }
-            : {}),
+          ...(accessToken ? { accessToken } : {}),
         });
       } catch (error) {
         if (
           error instanceof SabyError &&
           error.code === 'unauthorized' &&
           config.imageAuth === 'sbis-token' &&
-          attempt === 0
+          !refreshed
         ) {
+          refreshed = true;
           this.token = null;
+          continue;
+        }
+        if (
+          error instanceof SabyError &&
+          error.code === 'http_500' &&
+          temporaryRetries < 2
+        ) {
+          await new Promise((resolve) =>
+            setTimeout(resolve, 2500 * 2 ** temporaryRetries++),
+          );
           continue;
         }
         if (error instanceof SabyError) throw error;
         throw new SabyError('image_transport');
+      } finally {
+        this.next = Math.max(this.next, Date.now() + this.interval);
       }
     }
     throw new SabyError('unauthorized');
