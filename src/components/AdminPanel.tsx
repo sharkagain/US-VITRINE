@@ -3,10 +3,15 @@ import { NO_SIZE, type Product, type Session } from '../../shared/types';
 import { api } from '../api';
 import { money } from '../catalog';
 import { ProductImage } from './ProductImage';
+import { SabyPanel } from './SabyPanel';
 import { PhotoProcessor } from './PhotoProcessor';
 
 type AdminData = {
   products: Product[];
+  sources?: Record<
+    string,
+    { source: 'saby'; hidden: number; archived: number; issue: string | null }
+  >;
   brands: string[];
   categories: string[];
   manager: string;
@@ -205,23 +210,29 @@ export function AdminPanel({
       [images[from], images[to]] = [images[to], images[from]];
       return { ...d, images };
     });
-  const priceControl = (p: Product) => (
-    <QuickPrice
-      key={p.version}
-      product={p}
-      disabled={loading}
-      onSave={(price, oldPrice) =>
-        run(
-          () =>
-            api(`/api/admin/products/${p.id}/price`, {
-              method: 'PATCH',
-              body: JSON.stringify({ price, oldPrice, version: p.version }),
-            }),
-          'Цена обновлена',
-        )
-      }
-    />
-  );
+  const priceControl = (p: Product) =>
+    data.sources?.[p.id] ? (
+      <p className="notice">
+        СБИС · Цена и остатки обновляются автоматически
+        {data.sources[p.id].issue ? ` · ${data.sources[p.id].issue}` : ''}
+      </p>
+    ) : (
+      <QuickPrice
+        key={p.version}
+        product={p}
+        disabled={loading}
+        onSave={(price, oldPrice) =>
+          run(
+            () =>
+              api(`/api/admin/products/${p.id}/price`, {
+                method: 'PATCH',
+                body: JSON.stringify({ price, oldPrice, version: p.version }),
+              }),
+            'Цена обновлена',
+          )
+        }
+      />
+    );
   const list = data.products.filter(
     (p) =>
       `${p.name} ${p.sku} ${p.brand}`
@@ -563,7 +574,13 @@ export function AdminPanel({
       ) : (
         <>
           <div className="tabs">
-            {['Товары', 'Наличие', 'Справочники', 'Настройки'].map((t) => (
+            {[
+              'Товары',
+              'Наличие',
+              'Справочники',
+              'Настройки',
+              'Интеграции',
+            ].map((t) => (
               <button
                 key={t}
                 className={tab === t ? 'selected' : ''}
@@ -624,7 +641,7 @@ export function AdminPanel({
                     key={`${p.id}-${p.version}`}
                     product={p}
                     priceControl={priceControl(p)}
-                    disabled={loading}
+                    disabled={loading || Boolean(data.sources?.[p.id])}
                     onSave={(stock) =>
                       run(
                         () =>
@@ -656,7 +673,11 @@ export function AdminPanel({
                           {p.sku} · {money(p.price)}
                           <br />
                           {p.published ? 'Опубликован' : 'Скрыт'} ·{' '}
-                          {p.isDemo ? 'Демо' : 'Ассортимент'}
+                          {p.isDemo
+                            ? 'Демо'
+                            : data.sources?.[p.id]
+                              ? 'СБИС'
+                              : 'Вручную'}
                         </p>
                       </div>
                     </div>
@@ -711,6 +732,7 @@ export function AdminPanel({
               {!list.length && <p className="notice">Товары не найдены</p>}
             </>
           )}
+          {tab === 'Интеграции' && <SabyPanel />}
           {tab === 'Настройки' && (
             <form
               onSubmit={(e) => {
