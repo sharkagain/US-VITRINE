@@ -735,6 +735,8 @@ export function createApp(config: Config) {
   });
   app.use(
     '/uploads',
+    (req, res, next) =>
+      /^\/[a-f0-9-]+\.webp$/.test(req.path) ? next() : res.sendStatus(404),
     express.static(path.join(config.dataDir, 'uploads'), {
       immutable: true,
       maxAge: '1y',

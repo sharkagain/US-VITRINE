@@ -1113,3 +1113,14 @@ describe('СБИС: административный периметр', () => {
     );
   });
 });
+it('не раздаёт архивные оригиналы СБИС с EXIF; опубликованные WebP остаются доступны', async () => {
+  const { app, agent, csrf, config } = await setup();
+  const source = '/uploads/' + 'a'.repeat(64) + '-source.bin';
+  await writeFile(
+    path.join(config.dataDir, source.slice(1)),
+    Buffer.from('private-source-with-metadata'),
+  );
+  await request(app).get(source).expect(404);
+  const uploaded = await upload(agent, csrf);
+  await request(app).get(uploaded.body.url).expect(200);
+});

@@ -28,6 +28,75 @@ const labels: Record<string, string> = {
   done: 'Готово',
   failed: 'Ошибки',
 };
+const failureText = (message: string) => {
+  const code = message.replace(/^СБИС:\s*/, '');
+  const messages: Record<string, string> = {
+    ml_unavailable:
+      'Локальный ИИ недоступен. Проверьте сервис или выберите оригиналы.',
+    ml_license_review:
+      'Для AI-фотографии не подтверждены коммерческие права. Верните оригинал.',
+    photos_pending: 'Фотографии ожидают загрузки или проверки.',
+    photos_missing: 'Нет проверенных фотографий для карточки.',
+    price_review:
+      'Цена требует проверки. Сохранена последняя подтверждённая стоимость.',
+    size_contract_unconfirmed: 'Правила размеров ещё не подтверждены.',
+    variant_mapping_review: 'Проверьте связь размеров и товарных вариантов.',
+    category_unresolved:
+      'Категория не определена. Сначала выполните анализ разделов.',
+    group_or_kit_review: 'Проверьте состав группы или комплекта.',
+    stock_unknown: 'Остатки не подтверждены. Последние данные сохранены.',
+    product_validation: 'Карточка не прошла проверку данных.',
+    merged_variant: 'Вариант объединён с другой карточкой.',
+    products_require_review:
+      'Некоторые карточки требуют проверки. Остатки не отмечены как актуальные.',
+    mass_archive_requires_review:
+      'Из прайса исчезло больше половины карточек. Архивирование остановлено для проверки.',
+    empty_catalogue_requires_review:
+      'Получен пустой каталог. Существующие товары не архивированы.',
+    credentials_missing: 'Учётные данные СБИС ещё не установлены на сервере.',
+    credentials_invalid:
+      'Попросите владельца проверить серверный файл учётных данных и права доступа.',
+    unauthorized:
+      'СБИС отклонил авторизацию. Проверьте данные приложения на VPS.',
+    permission: 'У приложения нет нужных прав в СБИС.',
+    network:
+      'Нет соединения со СБИС. Последние подтверждённые данные сохранены.',
+    rate_limit:
+      'Достигнут лимит запросов СБИС. Повтор выполняется с задержкой.',
+    storage:
+      'Недостаточно свободного места для безопасной загрузки фотографий.',
+    successful_import_required:
+      'Сначала завершите тестовый импорт и проверьте готовые карточки.',
+    bulk_confirmation_required: 'Подтвердите массовый импорт.',
+    no_imported_items: 'Ещё нет связанных товаров для обновления остатков.',
+    diagnostic_selector:
+      'Выберите идентификатор верхнего массива записей из диагностики.',
+    mapping_requires_idle_queue:
+      'Сначала завершите или отмените активные задания.',
+    mapping_complete_groups_required: 'Выберите все варианты исходных групп.',
+    mapping_item_missing:
+      'Одна из записей не найдена. Обновите список вариантов.',
+    mapping_limit: 'Выберите от 1 до 30 уникальных вариантов.',
+    mapping_group_exists: 'Группа уже существует.',
+    cancelled: 'Задание отменено.',
+    internal:
+      'Не удалось обработать задание. Повторите после проверки настроек.',
+  };
+  if (messages[code]) return messages[code];
+  if (code.startsWith('contract_') || code === 'auth_contract')
+    return 'Формат ответа СБИС не подтверждён. Проверьте диагностическую структуру и настройки адаптера.';
+  if (code.startsWith('configuration_'))
+    return 'Заполните и подтвердите настройки источника и адаптера СБИС.';
+  if (code.startsWith('http_'))
+    return 'СБИС временно не выполнил запрос. Проверьте доступ и повторите задание.';
+  if (
+    code.includes('image') ||
+    code === 'invalid_json' ||
+    code === 'response_limit'
+  )
+    return 'Ответ или фотография не прошли проверку. Проверьте источник данных.';
+  return message;
+};
 const date = (v: number | null) =>
   v ? new Date(v).toLocaleString('ru-RU') : 'Ещё не выполнялась';
 export function SabyPanel() {
@@ -58,7 +127,8 @@ export function SabyPanel() {
           setDraft((old) => old ?? value.config);
         }
       } catch (e) {
-        if (alive && !abort.signal.aborted) setError((e as Error).message);
+        if (alive && !abort.signal.aborted)
+          setError(failureText((e as Error).message));
       }
     };
     void load();
@@ -80,7 +150,7 @@ export function SabyPanel() {
       setDraft(value.config);
       setNotice(message);
     } catch (e) {
-      setError((e as Error).message);
+      setError(failureText((e as Error).message));
     } finally {
       setBusy(false);
     }
@@ -272,7 +342,7 @@ export function SabyPanel() {
         )}
         {status.issues.map((v, i) => (
           <p key={i} className="notice">
-            {String(v.issue)}
+            {failureText(String(v.issue))}
             {v.product_id ? ` · ${String(v.product_id)}` : ''}
           </p>
         ))}
@@ -682,7 +752,7 @@ export function SabyPanel() {
             </p>
             {r.error && (
               <p className="error" role="alert">
-                {r.error}
+                {failureText(r.error)}
               </p>
             )}
             {['running', 'paused'].includes(r.status) && (
