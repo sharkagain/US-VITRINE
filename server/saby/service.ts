@@ -19,7 +19,6 @@ import { NO_SIZE, type Product } from '../../shared/types';
 import { SabyQueue, type Job, type FailureCode } from './queue';
 import { SabyClient } from './client';
 import {
-  at,
   catalogueRecord,
   cataloguePrice,
   configSchema,
@@ -30,6 +29,7 @@ import {
   imageUrl,
   PAGE_SIZE,
   rows,
+  responseContext,
   rule,
   SabyError,
   type Endpoint,
@@ -218,9 +218,11 @@ export class SabyService {
     const body = await this.client.get(endpoint, params, config, externalId);
     this.rememberDiagnostic(endpoint, body);
     let values: unknown[] = [];
+    let contractReady = endpoint === 'detail';
     if (endpoint !== 'detail') {
       try {
         values = rows(body, endpoint, config);
+        contractReady = true;
       } catch (error) {
         if (!(error instanceof SabyError)) throw error;
       }
@@ -243,10 +245,7 @@ export class SabyService {
             : null;
         })
         .filter(Boolean),
-      contractReady:
-        endpoint === 'detail' ||
-        values.length > 0 ||
-        Array.isArray(at(body, config.arrayPaths[endpoint] ?? [])),
+      contractReady,
     };
   }
   private rememberDiagnostic(endpoint: Endpoint, body: unknown) {
@@ -414,6 +413,11 @@ export class SabyService {
         progress: this.queue.progress(row.id),
         found: countsForRun(this.store, row.id),
         analysis: this.analysis(row.id),
+        failure: row.error
+          ? (JSON.parse(
+              this.store.setting(`saby_failure_${row.id}`, 'null'),
+            ) as Record<string, unknown> | null)
+          : null,
       })),
       diagnostics: Object.fromEntries(
         [
@@ -717,6 +721,9 @@ export class SabyService {
         await this.execute(job);
         this.queue.complete(job);
         this.store.db
+          .prepare('DELETE FROM settings WHERE key=?')
+          .run(`saby_failure_${job.runId}`);
+        this.store.db
           .prepare(
             "UPDATE saby_meta SET error=NULL WHERE id=? AND (error IS NULL OR error!='ml_original_fallback')",
           )
@@ -724,6 +731,23 @@ export class SabyService {
       } catch (error) {
         const e =
           error instanceof SabyError ? error : new SabyError('internal');
+        if (!e.context && job.kind === 'catalogue')
+          e.context = {
+            endpoint: 'catalogue',
+            folder: job.payload.folder ?? null,
+            page: job.payload.page ?? null,
+            responseType: 'unavailable',
+            hasMore: 'unavailable',
+          };
+        if (e.context)
+          this.store.setSetting(
+            `saby_failure_${job.runId}`,
+            JSON.stringify(e.context),
+          );
+        else
+          this.store.db
+            .prepare('DELETE FROM settings WHERE key=?')
+            .run(`saby_failure_${job.runId}`);
         const code: FailureCode =
           e.code === 'rate_limit'
             ? 'rate_limit'
@@ -779,6 +803,9 @@ export class SabyService {
               .prepare(`DELETE FROM ${table} WHERE run_id=?`)
               .run(row.id);
           this.store.db.prepare('DELETE FROM saby_meta WHERE id=?').run(row.id);
+          this.store.db
+            .prepare('DELETE FROM settings WHERE key=?')
+            .run(`saby_failure_${row.id}`);
           this.store.db.prepare('DELETE FROM saby_runs WHERE id=?').run(row.id);
           this.store.db
             .prepare('DELETE FROM settings WHERE key LIKE ? OR key LIKE ?')
@@ -887,9 +914,25 @@ export class SabyService {
       const body = await this.client.get('catalogue', params, c);
       this.fence(job);
       this.rememberDiagnostic('catalogue', body);
-      const list = rows(body, 'catalogue', c);
-      const more = hasMore(body, 'catalogue', c);
-      if (more && !list.length) throw new SabyError('contract_empty_page');
+      let list: unknown[], more: boolean;
+      try {
+        list = rows(body, 'catalogue', c);
+        more = hasMore(body, 'catalogue', c);
+      } catch (error) {
+        if (error instanceof SabyError)
+          error.context = {
+            ...responseContext(body, 'catalogue', c),
+            folder: job.payload.folder ?? null,
+            page,
+          };
+        throw error;
+      }
+      if (more && !list.length)
+        throw new SabyError('contract_empty_page', 0, {
+          ...responseContext(body, 'catalogue', c),
+          folder: job.payload.folder ?? null,
+          page,
+        });
       const pageHash = digest(list);
       if (
         list.length &&
@@ -899,7 +942,11 @@ export class SabyService {
           )
           .get(job.runId, String(job.payload.folder), pageHash)
       )
-        throw new SabyError('contract_repeated_page');
+        throw new SabyError('contract_repeated_page', 0, {
+          ...responseContext(body, 'catalogue', c),
+          folder: job.payload.folder ?? null,
+          page,
+        });
       this.store.db.exec('BEGIN IMMEDIATE');
       try {
         if (list.length)
@@ -993,6 +1040,12 @@ export class SabyService {
         this.store.db.exec('COMMIT');
       } catch (error) {
         this.store.db.exec('ROLLBACK');
+        if (error instanceof SabyError)
+          error.context = {
+            ...responseContext(body, 'catalogue', c),
+            folder: job.payload.folder ?? null,
+            page,
+          };
         throw error;
       }
     } else if (job.kind === 'stock') {

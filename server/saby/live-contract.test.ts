@@ -98,3 +98,34 @@ it('appends documented root-relative image fragments and preserves query without
   ])
     expect(() => imageUrl(fragment)).toThrow();
 });
+
+it('accepts only terminal empty objects as empty rows for catalogue and other mapped endpoints', () => {
+  const c = defaultConfig();
+  c.arrayPaths.prices = ['priceLists'];
+  for (const [endpoint, field] of [
+    ['catalogue', 'nomenclatures'],
+    ['points', 'salesPoints'],
+    ['prices', 'priceLists'],
+    ['companies', 'companies'],
+    ['warehouses', 'warehouses'],
+    ['balances', 'balances'],
+  ] as const) {
+    expect(
+      rows({ [field]: {}, outcome: { hasMore: false } }, endpoint, c),
+    ).toEqual([]);
+    for (const marker of [true, undefined, null, 'false'])
+      expect(() =>
+        rows({ [field]: {}, outcome: { hasMore: marker } }, endpoint, c),
+      ).toThrow();
+    expect(() =>
+      rows(
+        { [field]: { unexpected: [] }, outcome: { hasMore: false } },
+        endpoint,
+        c,
+      ),
+    ).toThrow();
+    expect(() =>
+      rows({ [field]: null, outcome: { hasMore: false } }, endpoint, c),
+    ).toThrow();
+  }
+});

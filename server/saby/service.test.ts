@@ -632,3 +632,150 @@ it('does not silently resume an old price-list job as a general catalogue job', 
     'configuration_new_run_required',
   );
 });
+
+function threeCategories(
+  t: Awaited<ReturnType<typeof setup>>,
+  broken = false,
+  noBalances = false,
+) {
+  t.service.saveConfig({
+    ...t.service.config(),
+    arrayPaths: { catalogue: ['nomenclatures'], balances: ['balances'] },
+    outcomePath: ['outcome', 'hasMore'],
+  });
+  let invalid = broken;
+  const get = vi
+    .spyOn(t.client, 'get')
+    .mockImplementation(async (endpoint, params) => {
+      if (endpoint === 'balances')
+        return {
+          balances: noBalances
+            ? {}
+            : (params.nomenclatures as number[]).map((id) => ({
+                nomenclature: id,
+                balance: 2,
+              })),
+          outcome: { hasMore: false },
+        };
+      if (params.folder === undefined)
+        return {
+          nomenclatures: [10, 20, 30].map((id) => ({
+            id,
+            name: 'Категория ' + id,
+            isParent: true,
+            externalId: null,
+            cost: null,
+            hierarchicalId: id,
+          })),
+          outcome: { hasMore: false },
+        };
+      if (params.folder === 20)
+        return { nomenclatures: {}, outcome: { hasMore: invalid } };
+      const id = params.folder === 10 ? 1 : 2;
+      return {
+        nomenclatures: [{ ...item(id), hierarchicalParent: params.folder }],
+        outcome: { hasMore: false },
+      };
+    });
+  return {
+    get,
+    fix: () => {
+      invalid = false;
+    },
+  };
+}
+it('fully imports populated siblings around an empty nested category', async () => {
+  const t = await setup(2);
+  threeCategories(t);
+  const run = t.service.begin('full', true);
+  await t.drain();
+  expect(t.store.list()).toHaveLength(2);
+  expect(t.service.status().runs.find((r) => r.id === run)?.status).toBe(
+    'completed',
+  );
+  expect(
+    (
+      t.store.db
+        .prepare(
+          'SELECT COUNT(*) n FROM saby_page_receipts p JOIN saby_jobs j ON j.id=p.job_id WHERE j.run_id=?',
+        )
+        .get(run) as { n: number }
+    ).n,
+  ).toBe(4);
+});
+it('resumes a stopped import without rereading committed pages and retains precise failure context', async () => {
+  const t = await setup(2);
+  const fixture = threeCategories(t, true);
+  const run = t.service.begin('full', true);
+  for (let i = 0; i < 5; i++) {
+    await t.service.tick();
+    if (t.service.status().runs.find((r) => r.id === run)?.error) break;
+  }
+  expect(
+    t.service.status().runs.find((r) => r.id === run)?.failure,
+  ).toMatchObject({
+    endpoint: 'catalogue',
+    folder: 20,
+    page: 0,
+    responseType: 'object',
+    hasMore: true,
+  });
+  t.service.queue.pause(run);
+  t.store.db
+    .prepare(
+      "UPDATE saby_jobs SET status='failed',attempts=5 WHERE run_id=? AND error_code='schema'",
+    )
+    .run(run);
+  const before = (
+    t.store.db.prepare('SELECT COUNT(*) n FROM saby_page_receipts').get() as {
+      n: number;
+    }
+  ).n;
+  expect(before).toBeGreaterThan(0);
+  fixture.fix();
+  t.service.retryRun(run);
+  await t.drain();
+  expect(t.store.list()).toHaveLength(2);
+  expect(
+    fixture.get.mock.calls.filter(
+      ([, params]) =>
+        params.folder === undefined && !('nomenclatures' in params),
+    ),
+  ).toHaveLength(1);
+  expect(
+    fixture.get.mock.calls.filter(([, params]) => params.folder === 10),
+  ).toHaveLength(1);
+  expect(t.service.status().runs.find((r) => r.id === run)?.status).toBe(
+    'completed',
+  );
+});
+it('treats a terminal empty balances object as unknown, never as confirmed zero', async () => {
+  const t = await setup(2);
+  threeCategories(t, false, true);
+  t.service.saveConfig({ ...t.service.config(), importZeroStockDrafts: true });
+  const run = t.service.begin('full', true);
+  await t.drain();
+  expect(t.store.list()).toHaveLength(0);
+  expect(t.service.analysis(run).stock).toMatchObject({
+    positive: 0,
+    zero: 0,
+    unknown: 2,
+    checked: 2,
+  });
+});
+
+it('recognizes normalized terminal empty objects in administrative API checks', async () => {
+  const t = await setup(1);
+  t.service.saveConfig({
+    ...t.service.config(),
+    arrayPaths: { ...t.service.config().arrayPaths, companies: ['companies'] },
+  });
+  vi.spyOn(t.client, 'get').mockResolvedValue({
+    companies: {},
+    outcome: { hasMore: false },
+  });
+  expect(await t.service.probe('companies')).toMatchObject({
+    choices: [],
+    contractReady: true,
+  });
+});

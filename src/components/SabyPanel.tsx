@@ -797,6 +797,15 @@ export function SabyPanel() {
               Карточек: {r.analysis.cards} · Записей: {r.analysis.records} ·
               Фото: {r.analysis.photos}
             </p>
+            {r.failure && (
+              <p>
+                API: {String(r.failure.endpoint)} · folder:{' '}
+                {String(r.failure.folder ?? 'root')} · page:{' '}
+                {String(r.failure.page ?? '—')} · тип:{' '}
+                {String(r.failure.responseType)} · hasMore:{' '}
+                {JSON.stringify(r.failure.hasMore)}
+              </p>
+            )}
             {r.analysis.stock && (
               <p>
                 Остатки: положительные — {r.analysis.stock.positive}, нулевые —{' '}

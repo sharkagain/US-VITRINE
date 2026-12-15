@@ -20,17 +20,47 @@ let run = '';
 let code = 2;
 const deadline = Date.now() + 3600000;
 try {
-  service.saveConfig({
-    ...defaultConfig(),
-    companyId: 259,
-    warehouseId: 291,
-    imageAuth: 'sbis-token',
-    importZeroStockDrafts: true,
-    autoPublish: false,
-    autoAI: false,
-    enabled: false,
-  });
-  run = service.begin('full', true);
+  const resumed = process.env.VITRINA_VERIFY_RESUME === '1';
+  if (resumed) {
+    const config = service.config();
+    if (
+      config.companyId !== 259 ||
+      config.warehouseId !== 291 ||
+      config.enabled ||
+      config.autoPublish ||
+      config.autoAI ||
+      config.paused
+    )
+      throw new SabyError('verification_resume_configuration');
+    const active = store.db
+      .prepare(
+        "SELECT m.id FROM saby_meta m JOIN saby_runs r ON r.id=m.id WHERE m.intent='full' AND r.scope='saby-data' AND r.status IN ('running','paused') ORDER BY m.created DESC",
+      )
+      .all() as { id: string }[];
+    if (active.length !== 1)
+      throw new SabyError('verification_resume_run_required');
+    run = active[0].id;
+    service.retryRun(run);
+  } else {
+    service.saveConfig({
+      ...defaultConfig(),
+      companyId: 259,
+      warehouseId: 291,
+      imageAuth: 'sbis-token',
+      importZeroStockDrafts: true,
+      autoPublish: false,
+      autoAI: false,
+      enabled: false,
+    });
+    run = service.begin('full', true);
+  }
+  const previouslyCompletedPages = (
+    store.db
+      .prepare(
+        'SELECT COUNT(*) n FROM saby_page_receipts p JOIN saby_jobs j ON j.id=p.job_id WHERE j.run_id=?',
+      )
+      .get(run) as { n: number }
+  ).n;
   let progressAt = 0;
   while (Date.now() < deadline) {
     await service.tick();
@@ -152,6 +182,8 @@ try {
     JSON.stringify({
       version: 1,
       revision: process.env.VITRINA_VERIFY_REVISION,
+      resumed,
+      previouslyCompletedPages,
       passed,
       companyId: 259,
       warehouseId: 291,
@@ -195,6 +227,7 @@ try {
         intent: r.intent,
         status: r.status,
         error: r.error,
+        context: r.failure,
       })),
       dataDirectory: '/verification/data',
       productionChanged: false,

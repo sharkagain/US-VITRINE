@@ -14,6 +14,7 @@ export class SabyError extends Error {
   constructor(
     public code: string,
     public retryAfterMs = 0,
+    public context?: Record<string, unknown>,
   ) {
     super(`СБИС: ${code}`);
   }
@@ -174,9 +175,55 @@ export function rows(
 ): unknown[] {
   const path = config.arrayPaths[endpoint];
   const result = path ? at(body, path) : Array.isArray(body) ? body : undefined;
+  const marker = at(
+    body,
+    endpoint === 'catalogue' ? config.outcomePath : ['outcome', 'hasMore'],
+  );
+  const emptyObject =
+    result !== null &&
+    typeof result === 'object' &&
+    !Array.isArray(result) &&
+    [Object.prototype, null].includes(Object.getPrototypeOf(result)) &&
+    Object.keys(result).length === 0;
+  if (emptyObject && marker === false) return [];
   if (!Array.isArray(result) || result.length > 10000)
-    throw new SabyError(`contract_${endpoint}_array`);
+    throw new SabyError(
+      `contract_${endpoint}_array`,
+      0,
+      responseContext(body, endpoint, config),
+    );
   return result;
+}
+export function responseContext(
+  body: unknown,
+  endpoint: Endpoint,
+  config: SabyConfig,
+) {
+  const marker = at(
+    body,
+    endpoint === 'catalogue' ? config.outcomePath : ['outcome', 'hasMore'],
+  );
+  const value = config.arrayPaths[endpoint]
+    ? at(body, config.arrayPaths[endpoint])
+    : body;
+  const type = (v: unknown) =>
+    v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v;
+  return {
+    endpoint,
+    bodyType: type(body),
+    responseType: type(value),
+    hasMoreType: type(marker),
+    hasMore:
+      marker === undefined
+        ? 'missing'
+        : marker === null || typeof marker === 'boolean'
+          ? marker
+          : typeof marker === 'number' && Number.isFinite(marker)
+            ? marker
+            : typeof marker === 'string' && ['true', 'false'].includes(marker)
+              ? marker
+              : 'redacted_invalid_value',
+  };
 }
 export function hasMore(body: unknown, endpoint: Endpoint, config: SabyConfig) {
   const value = at(
@@ -184,7 +231,11 @@ export function hasMore(body: unknown, endpoint: Endpoint, config: SabyConfig) {
     endpoint === 'catalogue' ? config.outcomePath : ['outcome', 'hasMore'],
   );
   if (typeof value !== 'boolean')
-    throw new SabyError(`contract_${endpoint}_pagination`);
+    throw new SabyError(
+      `contract_${endpoint}_pagination`,
+      0,
+      responseContext(body, endpoint, config),
+    );
   return value;
 }
 export function imageUrl(fragment: string) {
@@ -218,6 +269,13 @@ export function digest(value: unknown) {
 }
 const visibleKeys = new Set([
   'salesPoints',
+  'nomenclatures',
+  'companies',
+  'companyId',
+  'nomenclature',
+  'warehouses',
+  'balances',
+  'priceLists',
   'outcome',
   'hasMore',
   'id',
