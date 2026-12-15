@@ -240,7 +240,7 @@ class Release:
             except (ValueError,AttributeError): raise ReleaseError('Публичный HTTPS API health не подтверждён')
             if with_ai: self.gate(new,'1')
             self.save('active')
-            print('Обновлено. '+('ИИ: только внутреннее тестирование.' if with_ai else 'Прежнее состояние ИИ сохранено.')+' Backup:',backup,flush=True)
+            print('Обновлено. '+('ИИ включён; публикация обработанных фото разрешена.' if with_ai else 'Прежнее состояние ИИ сохранено.')+' Backup:',backup,flush=True)
         except BaseException:
             print('Обновление не завершено. Восстанавливаем прежний код/образы; SQLite и фото не откатываются.',file=sys.stderr,flush=True)
             try:
@@ -315,7 +315,7 @@ class Release:
             self.gate(self.healthy('app'),'1');self.save('active')
         except BaseException:
             self.disable();raise
-        print('Внутренний ИИ включён; app не перезапускался.')
+        print('Локальный ИИ включён; app не перезапускался.')
 
     def status(self):
         self.discover()

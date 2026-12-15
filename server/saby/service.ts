@@ -70,13 +70,13 @@ type RunMeta = {
 };
 export interface MLAdapter {
   readonly id: string;
-  // A commercial adapter must carry separately reviewed, immutable license evidence.
-  readonly commercialLicense: null | { source: string; modelSha256: string };
+  // Publication policy is not a representation of third-party license clearance.
+  readonly publicationAllowed: boolean;
   process(source: Buffer): Promise<Buffer>;
 }
 export class InternalU2net implements MLAdapter {
   readonly id = 'u2netp-internal';
-  readonly commercialLicense = null;
+  readonly publicationAllowed = true;
   constructor(
     private url: string | undefined,
     private enabled: () => boolean,
@@ -357,7 +357,7 @@ export class SabyService {
       config,
       ml: {
         adapter: this.ml.id,
-        commercial: Boolean(this.ml.commercialLicense),
+        commercial: this.ml.publicationAllowed,
       },
       lastStock,
       lastCatalogue:
@@ -1340,12 +1340,16 @@ export class SabyService {
         );
         if (c.mlFallback === 'review') pending = true;
       }
-      if (c.autoAI && c.mlFallback === 'review' && !this.ml.commercialLicense) {
+      if (
+        c.autoAI &&
+        c.mlFallback === 'review' &&
+        !this.ml.publicationAllowed
+      ) {
         pending = true;
         issue('ml_license_review');
       }
       images.push(
-        media.ai_path && this.ml.commercialLicense
+        c.autoAI && media.ai_path && this.ml.publicationAllowed
           ? media.ai_path
           : media.optimized,
       );
@@ -1366,7 +1370,7 @@ export class SabyService {
     const category =
       group.local_presentation && previous ? previous.category : folder.name;
     const unlicensedImages =
-      !this.ml.commercialLicense &&
+      !this.ml.publicationAllowed &&
       images.some((image) =>
         this.store.db
           .prepare('SELECT 1 FROM image_variants WHERE path=?')

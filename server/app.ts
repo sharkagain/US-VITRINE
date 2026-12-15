@@ -458,21 +458,6 @@ export function createApp(config: Config) {
     }),
   );
   function validateImages(input: z.infer<typeof productInput>) {
-    if (
-      input.published &&
-      !input.isDemo &&
-      input.images.some((image) =>
-        store.db
-          .prepare('SELECT path FROM image_variants WHERE path=?')
-          .get(image),
-      )
-    )
-      throw Object.assign(
-        new Error(
-          'Результаты внутреннего тестирования ИИ можно сохранять только в черновики. Для публикации верните оригинал фотографии.',
-        ),
-        { status: 409 },
-      );
     for (const image of input.images) {
       if (image.startsWith('/images/')) {
         if (

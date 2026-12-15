@@ -30,7 +30,7 @@ export function registerBackground(
     res.json({
       source: original,
       enabled: enabled(),
-      usageMode: 'internal-test',
+      usageMode: 'local',
     });
   });
   app.post(
