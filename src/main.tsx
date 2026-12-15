@@ -164,6 +164,11 @@ function App() {
   useEffect(() => {
     if (!active && !filters && view === 'Каталог') return;
     const back = () => {
+      const panel = document.querySelector<HTMLDialogElement>('dialog[open]');
+      if (panel) {
+        panel.dispatchEvent(new Event('cancel', { cancelable: true }));
+        return;
+      }
       setActive(null);
       setFilters(false);
       if (!active && !filters) {
@@ -517,7 +522,13 @@ function App() {
                       />
                     </button>
                     <span className="product-tag">
-                      {p.isDemo ? 'ДЕМО' : p.oldPrice ? 'SALE' : 'В НАЛИЧИИ'}
+                      {p.isDemo
+                        ? 'ДЕМО'
+                        : p.availability === 'sold_out'
+                          ? 'НЕТ В НАЛИЧИИ'
+                          : p.oldPrice
+                            ? 'SALE'
+                            : 'В НАЛИЧИИ'}
                     </span>
                     <button
                       className={`favorite ${favorites.includes(p.id) ? 'is-favorite' : ''}`}

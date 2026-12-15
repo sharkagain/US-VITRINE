@@ -19,6 +19,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { z, ZodError } from 'zod';
 import { Store } from './database';
+import { registerBackground } from './background';
 import { managerLink, resourceLink, orderMessage } from './links';
 import type { OrderSnapshot } from '../shared/types';
 import { verifyInitData } from './auth';
@@ -32,6 +33,7 @@ export type Config = {
   publicUrl: string;
   manager: string;
   botUsername?: string;
+  aiServiceUrl?: string;
   allowDemo: boolean;
   production: boolean;
   seed?: Product[];
@@ -419,6 +421,12 @@ export function createApp(config: Config) {
     });
   });
   app.use('/api/admin', staff);
+  registerBackground(
+    app,
+    store,
+    config.aiServiceUrl,
+    (req) => (req as AuthRequest).identity!.user,
+  );
   app.get('/api/admin/products', (_req, res) =>
     res.json({
       products: store.list(),

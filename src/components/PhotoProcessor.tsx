@@ -15,7 +15,11 @@ export function PhotoProcessor({
   const [source, setSource] = useState(image),
     [preview, setPreview] = useState(image),
     [mode, setMode] = useState<'original' | 'white' | 'transparent'>(
-      'original',
+      image.endsWith('-a1.webp')
+        ? 'white'
+        : image.endsWith('-a2.webp')
+          ? 'transparent'
+          : 'original',
     ),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
@@ -57,6 +61,7 @@ export function PhotoProcessor({
     } catch (e) {
       if (!controller.current.signal.aborted) {
         setError((e as Error).message);
+        setMode('original');
         setPreview(source);
       }
     } finally {

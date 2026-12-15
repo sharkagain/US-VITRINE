@@ -2276,3 +2276,43 @@ html[data-keyboard-open='true'] .bottom-nav {
   min-width: 44px;
   width: 44px;
 }
+/* Compact staff headers and action groups must size to their text. */
+.admin > .row:first-of-type {
+  flex-wrap: nowrap;
+}
+.admin > .row:first-of-type h2 {
+  font-size: clamp(20px, 5.7vw, 24px);
+}
+.admin > .row:first-of-type > button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding: 10px 16px;
+}
+.admin-card .row > button {
+  flex: 1 1 auto;
+  min-width: max-content;
+  white-space: nowrap;
+}
+.admin .row:has(> input[aria-label='Поиск в админ-панели']) {
+  flex-wrap: nowrap;
+}
+.admin .row:has(> input[aria-label='Поиск в админ-панели']) > button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.quantity {
+  height: 46px;
+}
+.cart-item > button:last-child {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  right: 0;
+  top: 16px;
+  border-radius: 50%;
+  background: var(--surface);
+}
+.category-row button {
+  padding-left: 13px;
+  padding-right: 13px;
+}

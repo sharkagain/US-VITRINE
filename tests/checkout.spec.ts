@@ -140,6 +140,11 @@ test('три входа под заказ, кодирование запроса
     .getByRole('navigation')
     .getByRole('button', { name: /Корзина/ })
     .click();
+  for (const control of await page.locator('.quantity button').all()) {
+    const bounds = await control.boundingBox();
+    expect(bounds!.width).toBeGreaterThanOrEqual(44);
+    expect(bounds!.height).toBeGreaterThanOrEqual(44);
+  }
   await page.locator('.toast').waitFor({ state: 'hidden' });
   await page.screenshot({
     path: 'docs/screenshots/v2/cart.png',

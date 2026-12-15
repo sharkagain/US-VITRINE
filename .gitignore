@@ -10,3 +10,8 @@ playwright-report/
 data/
 backups/
 .env.test.local
+
+# Pinned model is downloaded explicitly; never secrets or runtime artifacts.
+ai/models/
+ai/__pycache__/
+.venv-ai/
