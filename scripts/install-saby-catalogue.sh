@@ -19,7 +19,7 @@ compose=(docker compose --project-directory "$PWD" -p "$project" --profile ai)
 for file in "${files[@]}"; do [[ -f "$file" ]] || exit 1; compose+=(-f "$file"); done
 "${compose[@]}" stop app
 trap '"${compose[@]}" start app' EXIT
-"${compose[@]}" run --rm --no-deps -T --entrypoint node -v "$source_data:/seed:ro" app --import tsx scripts/adopt-saby-catalogue.ts
+"${compose[@]}" run --rm --no-deps -T --entrypoint node -v "$source_data:/seed:ro" app --import tsx scripts/adopt-saby-catalogue.ts < /dev/null
 # The normal app worker completes card/photo/AI jobs; no second API catalogue scan.
 "${compose[@]}" start app
 trap - EXIT
