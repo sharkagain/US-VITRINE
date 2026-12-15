@@ -160,7 +160,7 @@ try {
       zero,
       unknown,
       minCost: minPrice === Infinity ? null : minPrice,
-      maxCost: maxPrice,
+      maxCost: minPrice === Infinity ? null : maxPrice,
       fractionalPrices,
       missingPrices,
       photos,
