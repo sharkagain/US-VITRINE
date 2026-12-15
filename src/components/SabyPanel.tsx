@@ -31,6 +31,8 @@ const labels: Record<string, string> = {
 const failureText = (message: string) => {
   const code = message.replace(/^СБИС:\s*/, '');
   const messages: Record<string, string> = {
+    ml_original_fallback:
+      'ИИ не обработал фото. Импорт оригиналов продолжается; повторная попытка модели — позднее.',
     ml_unavailable:
       'Локальный ИИ недоступен. Проверьте сервис или выберите оригиналы.',
     ml_license_review:

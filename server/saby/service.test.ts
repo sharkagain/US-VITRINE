@@ -271,7 +271,7 @@ it('unlicensed AI results remain internal and are never published; outage preser
   expect(t.store.list()[0].images[0]).not.toMatch(/-a1\.webp$/);
   expect(t.service.status().ml.commercial).toBe(false);
   expect(
-    t.service.status().runs.some((r) => r.error === 'ml_unavailable'),
+    t.service.status().runs.some((r) => r.error === 'ml_original_fallback'),
   ).toBe(true);
 });
 it('resumes persisted scan after restart without duplicating products and includes raw originals in backup', async () => {
@@ -443,4 +443,30 @@ it('retries with a corrected response adapter but refuses changing the source or
     'configuration_new_run_required',
   );
   t.service.queue.cancel(second);
+});
+it('continues downloading and publishing originals of new products after an optional AI outage', async () => {
+  const t = await setup(1);
+  t.service.saveConfig({
+    ...t.service.config(),
+    autoAI: true,
+    mlFallback: 'original',
+  });
+  t.service.begin('test');
+  await t.drain();
+  expect(t.store.list()).toHaveLength(1);
+  expect(
+    t.service.status().runs.some((r) => r.error === 'ml_original_fallback'),
+  ).toBe(true);
+  t.setItems([
+    item(1),
+    { ...item(2), images: ['images/another-synthetic.jpg'] },
+  ]);
+  t.service.begin('full', true);
+  await t.drain();
+  expect(t.store.list()).toHaveLength(2);
+  expect(t.store.list().every((p) => p.published)).toBe(true);
+  expect(t.service.status().runs.every((r) => r.status === 'completed')).toBe(
+    true,
+  );
+  expect(t.service.status().processed).toBe(0);
 });

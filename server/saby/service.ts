@@ -661,7 +661,9 @@ export class SabyService {
         await this.execute(job);
         this.queue.complete(job);
         this.store.db
-          .prepare('UPDATE saby_meta SET error=NULL WHERE id=?')
+          .prepare(
+            "UPDATE saby_meta SET error=NULL WHERE id=? AND (error IS NULL OR error!='ml_original_fallback')",
+          )
           .run(job.runId);
       } catch (error) {
         const e =
@@ -679,11 +681,25 @@ export class SabyService {
                   : e.code.includes('image')
                     ? 'invalid_image'
                     : 'network';
-        this.queue.retry(job, code, Date.now(), e.retryAfterMs);
-        if (job.attempts >= 5) this.queue.pause(job.runId);
+        const fallback =
+          job.kind === 'segmentation' &&
+          configSchema.parse(JSON.parse(this.meta(job.runId).config))
+            .mlFallback === 'original';
+        if (fallback) {
+          // A failed optional model must not hold the shared media queue hostage.
+          this.queue.complete(job);
+          if (e.code === 'ml_unavailable')
+            this.store.setSetting(
+              'saby_ml_cooldown',
+              String(Date.now() + 300000),
+            );
+        } else {
+          this.queue.retry(job, code, Date.now(), e.retryAfterMs);
+          if (job.attempts >= 5) this.queue.pause(job.runId);
+        }
         this.store.db
           .prepare('UPDATE saby_meta SET error=? WHERE id=?')
-          .run(e.code, job.runId);
+          .run(fallback ? 'ml_original_fallback' : e.code, job.runId);
       }
       this.advance();
       return true;
@@ -962,6 +978,8 @@ export class SabyService {
       this.reapplyMedia(digest(String(job.payload.url)), c);
       await this.apply(key, c);
     } else if (job.kind === 'segmentation') {
+      if (Number(this.store.setting('saby_ml_cooldown', '0')) > Date.now())
+        throw new SabyError('ml_cooldown');
       await this.segment(String(job.payload.key), c);
       this.fence(job);
       this.reapplyMedia(String(job.payload.key), c);
