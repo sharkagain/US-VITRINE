@@ -37,6 +37,7 @@ import { AdminPanel } from './components/AdminPanel';
 import { api } from './api';
 import { NO_SIZE, type Quote } from '../shared/types';
 import './style.css';
+import { Snowfall } from './components/Snowfall';
 import { Wordmark } from './components/Wordmark';
 import { readDestination } from './deepLinks';
 import { OrderSnapshot } from './components/OrderSnapshot';
@@ -394,6 +395,9 @@ function App() {
   });
   return (
     <>
+      {view !== 'Управление' &&
+        status === 'ready' &&
+        settings.winterSnow !== false && <Snowfall />}
       {view !== 'Управление' && (
         <header>
           <button className="wordmark" onClick={() => navigate('Каталог')}>

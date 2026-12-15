@@ -36,7 +36,11 @@ export type Session = {
   csrfToken?: string;
   sessionToken?: string;
 };
-export type Settings = { manager: string; allowDemo: boolean };
+export type Settings = {
+  manager: string;
+  allowDemo: boolean;
+  winterSnow?: boolean;
+};
 export type Catalog = {
   products: Product[];
   brands: string[];

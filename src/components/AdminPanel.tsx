@@ -4,6 +4,7 @@ import { api } from '../api';
 import { money } from '../catalog';
 import { ProductImage } from './ProductImage';
 import { SabyPanel } from './SabyPanel';
+import { WinterSettings } from './WinterSettings';
 import { PhotoProcessor } from './PhotoProcessor';
 
 type AdminData = {
@@ -16,6 +17,7 @@ type AdminData = {
   brands: string[];
   categories: string[];
   manager: string;
+  winterSnow?: boolean;
 };
 type Draft = {
   name: string;
@@ -767,37 +769,40 @@ export function AdminPanel({
           )}
           {tab === 'Интеграции' && <SabyPanel />}
           {tab === 'Настройки' && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void run(
-                  () =>
-                    api('/api/admin/settings', {
-                      method: 'PUT',
-                      body: JSON.stringify({
-                        manager: manager.trim().replace(/^@/, ''),
+            <>
+              <WinterSettings enabled={data?.winterSnow !== false} save={run} />
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void run(
+                    () =>
+                      api('/api/admin/settings', {
+                        method: 'PUT',
+                        body: JSON.stringify({
+                          manager: manager.trim().replace(/^@/, ''),
+                        }),
                       }),
-                    }),
-                  'Менеджер обновлён',
-                );
-              }}
-            >
-              <label>
-                Telegram-username менеджера
-                <input
-                  value={manager}
-                  maxLength={32}
-                  placeholder="Без @"
-                  onChange={(e) => setManager(e.target.value)}
-                />
-              </label>
-              <p className="notice">
-                Покупатели увидят изменение без повторного развёртывания.
-              </p>
-              <button className="primary" disabled={loading}>
-                Сохранить настройки
-              </button>
-            </form>
+                    'Менеджер обновлён',
+                  );
+                }}
+              >
+                <label>
+                  Telegram-username менеджера
+                  <input
+                    value={manager}
+                    maxLength={32}
+                    placeholder="Без @"
+                    onChange={(e) => setManager(e.target.value)}
+                  />
+                </label>
+                <p className="notice">
+                  Покупатели увидят изменение без повторного развёртывания.
+                </p>
+                <button className="primary" disabled={loading}>
+                  Сохранить настройки
+                </button>
+              </form>
+            </>
           )}
           {tab === 'Справочники' && (
             <>

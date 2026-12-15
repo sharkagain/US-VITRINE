@@ -173,3 +173,94 @@ test('US STONE, мобильная админка и кисти редактор
     animations: 'disabled',
   });
 });
+
+test('US WINTER: глобальный переключатель, открытая сессия, reduced motion и пауза', async ({
+  page,
+  browser,
+}) => {
+  await page.route('https://telegram.org/js/telegram-web-app.js', (r) =>
+    r.fulfill({
+      contentType: 'application/javascript',
+      body: `window.events={};window.Telegram={WebApp:{initData:${JSON.stringify(testInitData())},ready(){},expand(){},onEvent(n,f){window.events[n]=f},offEvent(){}}};`,
+    }),
+  );
+  await page.goto('/');
+  const snow = page.getByTestId('snowfall');
+  await expect(snow.locator('.winter-fall')).toHaveCount(20);
+  await expect(snow.locator('svg')).toHaveCount(16);
+  await expect(snow.locator('.winter-particle')).toHaveCount(4);
+  expect(await snow.evaluate((el) => getComputedStyle(el).pointerEvents)).toBe(
+    'none',
+  );
+  await page.evaluate(() => (window as any).events.deactivated());
+  expect(
+    await snow
+      .locator('.winter-fall')
+      .first()
+      .evaluate((el) => getComputedStyle(el).animationPlayState),
+  ).toBe('paused');
+  await page.evaluate(() => (window as any).events.activated());
+  await page.evaluate(async () => {
+    await Promise.all(
+      document
+        .getAnimations()
+        .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+        .map((a) => a.finished),
+    );
+  });
+  await page.screenshot({
+    path: 'docs/screenshots/v2.2/winter-catalog-393.png',
+  });
+  const context = await browser.newContext({
+    viewport: { width: 393, height: 852 },
+  });
+  await context.route('https://telegram.org/js/telegram-web-app.js', (r) =>
+    r.fulfill({ body: '' }),
+  );
+  const customer = await context.newPage();
+  try {
+    await customer.goto('http://127.0.0.1:5174/');
+    await expect(customer.getByTestId('snowfall')).toHaveCount(1);
+    await page.goto('/#admin');
+    await page.getByRole('button', { name: 'Настройки', exact: true }).click();
+    await expect(page.getByTestId('snowfall')).toHaveCount(0);
+    const toggle = page.getByRole('switch', { name: 'Новогодний снег' });
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByTestId('snow-preview')).toHaveCount(1);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
+    await expect(page.getByTestId('snow-preview')).toHaveCount(0);
+    // Real polling in an already-open independent browser, without reload.
+    await expect(customer.getByTestId('snowfall')).toHaveCount(0, {
+      timeout: 20000,
+    });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByTestId('snow-preview')).toHaveCount(1);
+    await expect(toggle).toBeEnabled();
+    await page.evaluate(async () => {
+      await Promise.all(
+        document
+          .getAnimations()
+          .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+          .map((a) => a.finished),
+      );
+    });
+    await expect(toggle).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await page.screenshot({
+      path: 'docs/screenshots/v2.2/winter-settings-393.png',
+    });
+    await customer.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(customer.getByTestId('snowfall')).toHaveCount(1);
+    await customer.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(customer.getByTestId('snowfall')).toBeHidden();
+    for (const width of [320, 375, 390, 393, 402, 430]) {
+      await page.setViewportSize({ width, height: 852 });
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBe(width);
+    }
+  } finally {
+    await context.close();
+  }
+});

@@ -91,6 +91,63 @@ const input = (image: string) => ({
 });
 
 describe('Telegram и права доступа', () => {
+  it('US WINTER: staff/CSRF, глобальная настройка по умолчанию и сохранение после restart', async () => {
+    const { app, agent, csrf, store, config } = await setup();
+    const initial = store.list().map((p) => ({
+      id: p.id,
+      sku: p.sku,
+      price: p.price,
+      stock: p.stock,
+      images: p.images,
+    }));
+    expect(
+      (await request(app).get('/api/catalog')).body.settings.winterSnow,
+    ).toBe(true);
+    await request(app)
+      .put('/api/admin/appearance')
+      .send({ winterSnow: false })
+      .expect(401);
+    await agent
+      .put('/api/admin/appearance')
+      .send({ winterSnow: false })
+      .expect(403);
+    await agent
+      .put('/api/admin/appearance')
+      .set('X-CSRF-Token', csrf)
+      .send({ winterSnow: 'false' })
+      .expect(400);
+    await agent
+      .put('/api/admin/appearance')
+      .set('X-CSRF-Token', csrf)
+      .send({ winterSnow: false })
+      .expect(200);
+    expect(
+      (await request(app).get('/api/catalog')).body.settings.winterSnow,
+    ).toBe(false);
+    expect((await agent.get('/api/admin/products')).body.winterSnow).toBe(
+      false,
+    );
+    store.close();
+    const restarted = createApp(config);
+    cleanups.push(() => restarted.store.close());
+    expect(
+      (await request(restarted.app).get('/api/catalog')).body.settings
+        .winterSnow,
+    ).toBe(false);
+    expect(
+      restarted.store.list().map((p) => ({
+        id: p.id,
+        sku: p.sku,
+        price: p.price,
+        stock: p.stock,
+        images: p.images,
+      })),
+    ).toEqual(initial);
+    expect(restarted.store.db.prepare('PRAGMA user_version').get()).toEqual({
+      user_version: 3,
+    });
+  });
+
   it('отклоняет подмену подписи, устаревшие и будущие данные, повторяющиеся поля', () => {
     const now = Math.floor(Date.now() / 1000);
     expect(verifyInitData(signInitData(), token).id).toBe(1001);
