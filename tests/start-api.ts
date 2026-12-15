@@ -13,6 +13,8 @@ const { app, store } = createApp({
   publicUrl: `http://127.0.0.1:${port === 3333 ? 5173 : 5174}`,
   manager: port === 3334 ? 'vitrina_test_manager' : '',
   aiServiceUrl: process.env.AI_SERVICE_URL || undefined,
+  aiUsageMode:
+    process.env.AI_USAGE_MODE === 'internal-test' ? 'internal-test' : undefined,
   allowDemo: true,
   production: false,
   seed: demoProducts,

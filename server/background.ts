@@ -15,6 +15,8 @@ export function registerBackground(
   actor: (req: Request) => User,
 ) {
   let busy = false;
+  const enabled = () =>
+    Boolean(url) && store.setting('ai_internal_enabled', '1') === '1';
   const source = (image: string) => {
     if (!store.db.prepare('SELECT path FROM media WHERE path=?').get(image))
       throw Object.assign(new Error('Фотография не найдена'), { status: 404 });
@@ -25,7 +27,11 @@ export function registerBackground(
   };
   app.get('/api/admin/images/source', (req, res) => {
     const original = source(imagePath.parse(req.query.image));
-    res.json({ source: original, enabled: Boolean(url) });
+    res.json({
+      source: original,
+      enabled: enabled(),
+      usageMode: 'internal-test',
+    });
   });
   app.post(
     '/api/admin/images/process',
@@ -44,7 +50,7 @@ export function registerBackground(
         .strict()
         .parse(req.body);
       const original = source(image);
-      if (!url)
+      if (!url || !enabled())
         return res
           .status(503)
           .json({ error: 'Локальная обработка выключена. Оригинал сохранён.' });

@@ -3,6 +3,7 @@ services:
   app:
     environment:
       AI_SERVICE_URL: http://background:9000
+      AI_USAGE_MODE: internal-test
     networks:
       - default
       - ai_internal

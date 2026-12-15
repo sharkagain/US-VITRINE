@@ -34,6 +34,7 @@ export type Config = {
   manager: string;
   botUsername?: string;
   aiServiceUrl?: string;
+  aiUsageMode?: 'internal-test';
   allowDemo: boolean;
   production: boolean;
   seed?: Product[];
@@ -424,7 +425,7 @@ export function createApp(config: Config) {
   registerBackground(
     app,
     store,
-    config.aiServiceUrl,
+    config.aiUsageMode === 'internal-test' ? config.aiServiceUrl : undefined,
     (req) => (req as AuthRequest).identity!.user,
   );
   app.get('/api/admin/products', (_req, res) =>
@@ -436,6 +437,21 @@ export function createApp(config: Config) {
     }),
   );
   function validateImages(input: z.infer<typeof productInput>) {
+    if (
+      input.published &&
+      !input.isDemo &&
+      input.images.some((image) =>
+        store.db
+          .prepare('SELECT path FROM image_variants WHERE path=?')
+          .get(image),
+      )
+    )
+      throw Object.assign(
+        new Error(
+          'Результаты внутреннего тестирования ИИ можно сохранять только в черновики. Для публикации верните оригинал фотографии.',
+        ),
+        { status: 409 },
+      );
     for (const image of input.images) {
       if (image.startsWith('/images/')) {
         if (

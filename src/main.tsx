@@ -427,7 +427,7 @@ function App() {
                 <Search size={18} />
                 <input
                   aria-label="Поиск товаров"
-                  placeholder="Поиск по названию или бренду"
+                  placeholder="Название или бренд"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                 />

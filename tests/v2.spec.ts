@@ -15,6 +15,18 @@ test('US V2: подписи навигации и геометрия на вос
   for (const width of [320, 360, 375, 390, 393, 402, 414, 430]) {
     await page.setViewportSize({ width, height: 852 });
     expect(await page.evaluate(() => document.body.scrollWidth)).toBe(width);
+    await expect(page.getByPlaceholder('Название или бренд')).toBeVisible();
+    expect(
+      await page.getByPlaceholder('Название или бренд').evaluate((el) => {
+        const input = el as HTMLInputElement;
+        const canvas = document.createElement('canvas');
+        const context = canvas.getContext('2d')!;
+        context.font = getComputedStyle(input).font;
+        return (
+          context.measureText(input.placeholder).width <= input.clientWidth
+        );
+      }),
+    ).toBe(true);
     for (const name of ['Каталог', 'Избранное', 'Корзина', 'Профиль']) {
       const tab = page
         .getByRole('navigation')
@@ -40,6 +52,22 @@ test('US V2: подписи навигации и геометрия на вос
       .locator('.logo-us')
       .evaluate((el) => getComputedStyle(el).animationName),
   ).toBe('none');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  expect(
+    await page
+      .locator('.logo-us')
+      .evaluate((el) => getComputedStyle(el).animationName),
+  ).toBe('us-turn');
+  expect(
+    await page
+      .locator('.logo-us')
+      .evaluate((el) => getComputedStyle(el).animationDuration),
+  ).toBe('7s');
+  expect(
+    await page
+      .locator('.logo-star')
+      .evaluate((el) => getComputedStyle(el).animationName),
+  ).toBe('us-spark');
 });
 test('US V2: Telegram safe area, viewport/keyboard и отказ fullscreen', async ({
   page,

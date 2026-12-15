@@ -840,7 +840,11 @@ describe('изолированная обработка фотографий', (
         .query({ image: uploaded.body.url })
         .expect(200)
     ).body;
-    expect(source).toEqual({ source: uploaded.body.url, enabled: false });
+    expect(source).toEqual({
+      source: uploaded.body.url,
+      enabled: false,
+      usageMode: 'internal-test',
+    });
     await request(app).get(uploaded.body.url).expect(200);
     await agent
       .post('/api/admin/images/process')
@@ -861,11 +865,20 @@ describe('изолированная обработка фотографий', (
     })
       .webp()
       .toBuffer();
+    let hold = false;
+    let releaseReply: () => void = () => {};
+    let arrived: () => void = () => {};
     const processor = createServer((req, res) => {
       req.resume();
       req.on('end', () => {
-        res.writeHead(200, { 'Content-Type': 'image/webp' });
-        res.end(transparent);
+        const reply = () => {
+          res.writeHead(200, { 'Content-Type': 'image/webp' });
+          res.end(transparent);
+        };
+        if (hold) {
+          releaseReply = reply;
+          arrived();
+        } else reply();
       });
     });
     await new Promise<void>((resolve) =>
@@ -877,6 +890,7 @@ describe('изолированная обработка фотографий', (
     const { agent, csrf, config, directory } = await setup();
     const connected = createApp({
       ...config,
+      aiUsageMode: 'internal-test',
       aiServiceUrl: `http://127.0.0.1:${(processor.address() as { port: number }).port}`,
     });
     cleanups.push(() => connected.store.close());
@@ -907,7 +921,69 @@ describe('изолированная обработка фотографий', (
           .query({ image: result.url })
       ).body.source,
     ).toBe(uploadResult.body.url);
-    const p = connected.store.write(input(result.url));
+    await authenticated
+      .post('/api/admin/products')
+      .set('X-CSRF-Token', auth.csrfToken)
+      .send(input(result.url))
+      .expect(409);
+    const draft = (
+      await authenticated
+        .post('/api/admin/products')
+        .set('X-CSRF-Token', auth.csrfToken)
+        .send({ ...input(result.url), published: false })
+        .expect(201)
+    ).body;
+    await authenticated
+      .put(`/api/admin/products/${draft.id}`)
+      .set('X-CSRF-Token', auth.csrfToken)
+      .send({ ...input(result.source), version: draft.version })
+      .expect(200);
+    connected.store.setSetting('ai_internal_enabled', '0');
+    expect(
+      (
+        await authenticated
+          .get('/api/admin/images/source')
+          .query({ image: result.url })
+      ).body.enabled,
+    ).toBe(false);
+    await authenticated
+      .post('/api/admin/images/process')
+      .set('X-CSRF-Token', auth.csrfToken)
+      .send({ image: result.source, background: 'white' })
+      .expect(503);
+    connected.store.setSetting('ai_internal_enabled', '1');
+    const noMode = createApp({
+      ...config,
+      aiServiceUrl: 'http://127.0.0.1:9000',
+    });
+    cleanups.push(() => noMode.store.close());
+    expect(
+      (
+        await request(noMode.app)
+          .get('/api/admin/images/source')
+          .set('Authorization', `Bearer ${auth.sessionToken}`)
+          .query({ image: result.url })
+      ).body.enabled,
+    ).toBe(false);
+    hold = true;
+    const reached = new Promise<void>((resolve) => {
+      arrived = resolve;
+    });
+    const first = authenticated
+      .post('/api/admin/images/process')
+      .set('X-CSRF-Token', auth.csrfToken)
+      .send({ image: result.source, background: 'white' })
+      .then((response) => response);
+    await reached;
+    await authenticated
+      .post('/api/admin/images/process')
+      .set('X-CSRF-Token', auth.csrfToken)
+      .send({ image: result.source, background: 'white' })
+      .expect(429);
+    releaseReply();
+    expect((await first).status).toBe(201);
+    hold = false;
+    const p = connected.store.write({ ...input(result.url), published: false });
     const backup = await makeBackup(
       config.dataDir,
       path.join(directory, 'ai-backup'),

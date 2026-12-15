@@ -80,7 +80,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
     def do_GET(self):
         if self.path != '/health': return self.reply(404, {'error': 'Unknown operation'})
-        self.reply(200 if session is not None else 503, {'ready': session is not None})
+        self.reply(200 if session is not None else 503, {'ready': session is not None, 'intra_threads': session.get_session_options().intra_op_num_threads if session else None, 'inter_threads': session.get_session_options().inter_op_num_threads if session else None, 'model_sha256': MODEL_SHA256})
     def do_POST(self):
         if self.path not in ('/process/white', '/process/transparent'):
             return self.reply(404, {'error': 'Unknown operation'})

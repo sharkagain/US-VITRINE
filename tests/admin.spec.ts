@@ -200,7 +200,8 @@ test('локальный ИИ: сравнение, подтверждение, a
   page,
 }) => {
   test.skip(
-    !process.env.AI_SERVICE_URL,
+    !process.env.AI_SERVICE_URL ||
+      process.env.AI_USAGE_MODE !== 'internal-test',
     'Нужен запущенный настоящий CPU-сервис; не подменяем модель',
   );
   const auth = await page.request.post('/api/auth/telegram', {

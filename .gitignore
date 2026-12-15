@@ -15,3 +15,5 @@ backups/
 ai/models/
 ai/__pycache__/
 .venv-ai/
+
+scripts/__pycache__/
