@@ -1,14 +1,59 @@
-# U²-Net Small — provenance and commercial-use gate
+# U²-Net Small: проверка происхождения и лицензии
 
-Retrieved 15 December 2026. No model is downloaded at startup or per request.
+Проверено 15 декабря 2026 года. **Оригинальные веса лицензированы автором под Apache-2.0. Коммерческий режим ВИТРИНА US пока не одобрен: условия DUTS и полнота цепочки конвертации остаются непроверенными.** Это решение о допуске данного релиза, а не утверждение, что Apache-2.0 запрещает коммерческое использование или что ограничения датасета автоматически распространяются на любую обученную модель.
 
-- Binary: [rembg release v0.0.0 / u2netp.onnx](https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx), 4,574,861 bytes.
-- SHA-256: `309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8` (checked at download and service startup).
-- Upstream [rembg U2netpSession](https://github.com/danielgatis/rembg/blob/main/rembg/sessions/u2netp.py) advertises MD5 `8e83ca70e441ab06c318d82300c84806`. SHA-256 is authoritative here.
-- Original [U-2-Net code](https://github.com/xuebinqin/U-2-Net): Apache-2.0; license copy in `licenses/`. This permits commercial code use subject to its notices.
-- [rembg](https://github.com/danielgatis/rembg): MIT; notice retained for the model source/preprocessing reference. The rembg/PyTorch packages are **not installed**.
-- ONNX Runtime 1.23.2: MIT; NumPy 2.3.5: BSD-3-Clause; Pillow 12.1.0: HPND/MIT-CMU. All installed dependency versions are frozen in requirements.txt; distribution license notices remain in their packages.
+## 1. Прямой ответ автора
 
-**The release asset has no separate explicit weight-license statement in the inspected source.** The original repository's Apache license and rembg's MIT license do not, on their own, prove that all third-party training data / this converted binary are cleared for commercial distribution. Obtain an asset-specific license clarification before commercial use. The owner has authorized staff-only internal testing on the VPS; the release requires AI_USAGE_MODE=internal-test and blocks new publication of AI-derived images in the commercial catalogue. Internal testing is not a claim of commercial clearance. This implementation is an opt-in, tested local prototype, not a claim of commercial clearance. The shop works without it.
+[Issue #208, ответ Xuebin Qin от 25 мая 2021, 13:45:40 UTC](https://github.com/xuebinqin/U-2-Net/issues/208#issuecomment-847883906):
 
-Processing is saliency segmentation only: original foreground RGB is retained, a predicted alpha mask is applied, then optionally composited onto white. No generative fill, recoloring or reconstruction. WebP is re-encoded at quality 92, so it remains lossy. Fine fabric, laces, translucent objects and white-on-white edges can be imperfect; a staff member must inspect and explicitly apply every result. The pre-AI optimized upload is always retained; raw camera originals were not archived by the existing upload pipeline and are not reconstructed here.
+> All the released codes and models in this repo follow the same license currently. If you want to use them to your applications, please check the datasets licenses, which are not controlled by us.
+
+Это прямое подтверждение лицензии **моделей**, а не только исходного кода. [LICENSE оригинального репозитория](https://github.com/xuebinqin/U-2-Net/blob/master/LICENSE), Git blob `261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64`, содержит Apache License 2.0. Разделы 2–4 разрешают использование/модификацию/распространение, включая коммерческое, при соблюдении условий и сохранении уведомлений. Автор также просит ссылку на работу/репозиторий; атрибуция приведена ниже. Прежняя формулировка этого файла «нет отдельного подтверждения лицензии оригинальных весов» более не применяется.
+
+[Ответ автора в той же теме, 25 мая 2021, 18:00:35 UTC](https://github.com/xuebinqin/U-2-Net/issues/208#issuecomment-848093240):
+
+> Yes, both are trained with DUTS.
+
+Вопрос относится к `u2net.pth` / `u2netp.pth`. Ответ подтверждает источник обучения; **не** содержит отдельного безусловного разрешения от правообладателей DUTS.
+
+## 2. Файл, который фактически используется
+
+- Поставщик ONNX: [danielgatis/rembg, release v0.0.0, u2netp.onnx](https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx).
+- Размер: **4 574 861 байт**; SHA-256: `309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8`.
+- MD5: `8e83ca70e441ab06c318d82300c84806`. Оба хэша повторно проверены на локальном файле этого релиза.
+- [rembg U2netpSession](https://github.com/danielgatis/rembg/blob/main/rembg/sessions/u2netp.py), blob `3a4536b8f58e11b065b54d225305ee7538030dc7`, задаёт именно этот URL и MD5. [README rembg](https://github.com/danielgatis/rembg/blob/main/README.md), blob `6a4c6d4e8ba5fc0bd5eaea27c275e7f161ba7be2`, прямо связывает `u2netp` с исходным `xuebinqin/U-2-Net`.
+- [Оригинальный README](https://github.com/xuebinqin/U-2-Net/blob/master/README.md), blob `819fd895883b2da267257779e95d8b8dadee9506`, публикует `u2netp.pth` (4.7 MB) и отдельно упоминает rembg как приложение на базе U²-Net.
+- Это подтверждает **поставщика и идентичность используемого файла**. Полный воспроизводимый экспорт с зафиксированным хэшем исходного `.pth` и журналом преобразования в этот конкретный ONNX в просмотренных источниках не найден. Битовую эквивалентность оригинальному checkpoint не заявляем.
+- rembg — MIT, blob LICENSE `efe94fb589c9801994f763754fad5c978fd39a14`. MIT на оболочку rembg сам по себе не перелицензирует чужие веса/обучающие изображения. Пакеты rembg и PyTorch не устанавливаются.
+
+## 3. DUTS и собственные фотографии товаров
+
+Официальный источник условий: [DUTS](http://saliencydetection.net/duts/). Попытка HTTPS-доступа из Cloud остановилась **до origin**: `CONNECT tunnel failed, response 403`. Запрос точечного сетевого доступа завершился `The confirmation did not complete. No settings changed.` Не использовались обходные прокси, зеркала в качестве первоисточника лицензии или платные сервисы.
+
+Следовательно, актуальный текст условий DUTS в этой проверке **не получен**. Мы не приписываем ему выдуманную CC-лицензию, не утверждаем без первоисточника абсолютный non-commercial запрет и не считаем отсутствие доступной страницы разрешением. Вторичный каталог [dataset-ninja/duts, src/settings.py](https://github.com/dataset-ninja/duts/blob/main/src/settings.py), blob `9e48a9b73b2dfbb9873a5c0fab920b8048e7ea6a`, указывает `License.Unknown()`; это только дополнительное указание неопределённости, не лицензионное доказательство. Лицензия связанного программного кода [WSS](https://github.com/scott89/WSS) также не является лицензией изображений DUTS.
+
+Обработка **собственных** товарных фотографий не равна скачиванию, повторному обучению на DUTS или публикации изображений DUTS. Apache-2.0 автора поддерживает разрешительный вывод в отношении оригинальных весов. Однако оговорка автора о датасетах, недоступные первичные условия и неполная воспроизводимость конвертации не позволяют здесь подтвердить всю цепочку для коммерческого допуска конкретного файла. Не делаем окончательного юридического вывода о наследовании условий датасета весами или результатами inference.
+
+**Решение релиза:** оставить `AI_USAGE_MODE=internal-test`, запрет публикации AI-вариантов и `commercialLicense=null`. Импорт может публиковать проверенные оригиналы при явной настройке сотрудника; при режиме проверки карточки остаются непубличными. Никакой клиентский переключатель не снимает ограничение.
+
+Для пересмотра решения нужен текст действующих условий DUTS из первоисточника и обоснование их применимости к downstream inference/распространению весов; при остающейся неоднозначности — письменное уточнение правообладателей либо компетентная проверка конкретного сценария. Не запрашивать секреты/аккаунты в чате. Новое подтверждение должно относиться к конкретной версии весов, а не только к лицензии библиотеки.
+
+## 4. Рассмотренные альтернативы
+
+| Кандидат                                                        | Проверено по первичному источнику                                                                                                                                                                             | Почему не заменён автоматически                                                                                                                                                                                                                                        |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [MODNet](https://github.com/ZHKKKe/MODNet)                      | README blob `3e9f4c591d1bc4bd6442884e25844e0568519e69`: «The code, models, and demos ... are released under ... Apache License 2.0». Назначение — **portrait matting**.                                       | Явное разрешение на модели есть, но это не универсальное выделение отдельно снятых кроссовок, сумок и одежды. Применение к каталогу и предел RAM 512 MiB не подтверждены. Рекламируемая 7M-версия прямо названа **unpublished**, её нельзя выдавать за доступные веса. |
+| [BiRefNet general-lite](https://github.com/ZhengPeng7/BiRefNet) | Код под MIT (LICENSE blob `485921e8271834871ff2baafb892b79ef6a75e75`); README blob `04d0c443e2b4f6502215ae03f3a60f995c40acbf` публикует ONNX и перечисляет DUTS/DIS5K и другие данные для general-use Swin-T. | Смена названия модели не закрывает вопрос датасетов. Коммерческий допуск конкретного ONNX и CPU/RAM 512 MiB не проверены. GPU-показатели README не выдаются за CPU benchmark. Тяжёлые веса/runtime не скачивались и не запускались.                                    |
+| BRIA RMBG-2.0                                                   | README rembg и README BiRefNet указывают отдельную лицензию весов и необходимость платного соглашения для коммерческого использования.                                                                        | Не подходит ограничению «без платных API/услуг»; не установлен.                                                                                                                                                                                                        |
+
+Подходящая универсальная лёгкая замена с проверенной цепочкой прав **не установлена**. Не подменяем работающий движок портретным, не добавляем PyTorch или тяжёлую модель без измерений. Существующий MLAdapter остаётся точкой замены после проверки прав и отдельного benchmark.
+
+## 5. Установка, ограничения и атрибуция
+
+Модель скачивается только подготовительным `ai/download-model.py`, проверяется SHA-256 и при запуске сервиса. На каждую фотографию сеть не используется. При подготовке рядом с весами устанавливаются этот notice и тексты Apache/MIT; они также включены в Docker-образ обработчика. Замена SHA, отсутствие успешной проверки или отключение обработчика не даёт коммерческого разрешения.
+
+Ограничения сохраняются: 512 MiB RAM без swap для обработчика, 0.5 CPU, один intra/inter поток ONNX CPU, одна фотография, внутренняя Docker-сеть без опубликованного порта. Изображения обрабатываются локально; оригиналы сохраняются. Нового benchmark на реальном production VPS не было; предыдущие измерения — в `docs/v2/RELEASE.md`.
+
+Алгоритм — сегментация, не генеративная дорисовка: RGB исходного переднего плана сохраняется, применяется alpha-маска и при необходимости белая подложка; WebP quality 92 остаётся с потерями. Края, белое на белом, шнурки и прозрачные материалы требуют визуальной проверки.
+
+**Атрибуция:** Xuebin Qin, Zichen Zhang, Chenyang Huang, Masood Dehghan, Osmar R. Zaiane, Martin Jagersand. _U²-Net: Going Deeper with Nested U-Structure for Salient Object Detection_, Pattern Recognition 106 (2020), 107404. [Репозиторий](https://github.com/xuebinqin/U-2-Net). Original models/code: Apache-2.0. rembg: Copyright (c) 2020 Daniel Gatis, MIT. ONNX Runtime 1.23.2 — MIT; NumPy 2.3.5 — BSD-3-Clause; Pillow 12.1.0 — HPND/MIT-CMU; остальные версии закреплены в `requirements.txt`, notices сохраняются в установленных пакетах.

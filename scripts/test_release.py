@@ -104,6 +104,34 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual((self.root/'.env').read_text(),'TELEGRAM_BOT_TOKEN=unchanged-fixture\n')
         self.updater.restore();self.assertFalse(self.app_new)
 
+    def test_saby_secret_mount_is_read_only_and_previous_binding_is_restored(self):
+        with tempfile.TemporaryDirectory() as external:
+            secret=Path(external)/'saby.json'
+            secret.write_text(json.dumps({'app_client_id':'synthetic-id','app_secret':'synthetic-secret','secret_key':'synthetic-key'}))
+            secret.chmod(0o600)
+            previous=str(Path(external)/'previous.json')
+            self.fake_mounts.append({'Destination':'/run/secrets/vitrina-saby.json','Type':'bind','Source':previous})
+            original_stat=Path.stat
+            def owner_stat(path,*args,**kwargs):
+                value=original_stat(path,*args,**kwargs)
+                if path==secret:
+                    fields=list(value);fields[4]=1000
+                    return os.stat_result(fields)
+                return value
+            with patch.object(Path,'stat',new=owner_stat):
+                self.updater.update(self.target,credential_file=str(secret))
+            active=json.loads(self.updater.override.read_text())['services']['app']
+            self.assertEqual(active['environment']['SABY_CREDENTIAL_FILE'],'/run/secrets/vitrina-saby.json')
+            self.assertEqual(active['volumes'],[{'type':'bind','source':str(secret),'target':'/run/secrets/vitrina-saby.json','read_only':True,'bind':{'create_host_path':False}}])
+            self.assertNotIn('synthetic-secret',self.updater.state_path.read_text())
+            self.assertNotIn('synthetic-key',self.updater.override.read_text())
+            self.updater.restore()
+            restored=json.loads(self.updater.override.read_text())['services']['app']
+            self.assertEqual(restored['volumes'][0]['source'],previous)
+            self.assertTrue(restored['volumes'][0]['read_only'])
+            self.assertEqual(secret.read_text(),json.dumps({'app_client_id':'synthetic-id','app_secret':'synthetic-secret','secret_key':'synthetic-key'}))
+            self.assertEqual((self.root/'.env').read_text(),'TELEGRAM_BOT_TOKEN=unchanged-fixture\n')
+
     def test_saby_gate_pauses_only_saby_and_preserves_settings(self):
         import sqlite3
         with tempfile.TemporaryDirectory() as root:

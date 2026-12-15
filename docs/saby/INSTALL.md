@@ -1,6 +1,6 @@
-# Установка V2.1 review на существующий VPS
+# Установка V2.1 на существующий VPS
 
-**В этой задаче деплой не выполнялся.** Команды предназначены владельцу после проверки ветки. Выполнять из существующего каталога репозитория на VPS с текущим Compose-проектом, а не из нового клона. Не запускать `docker compose down -v`, не сбрасывать БД, не создавать новые production volumes.
+**В этой задаче деплой не выполнялся.** Команды предназначены владельцу после успешного CI и объединения PR #1 в work. СБИС принята владельцем; ИИ остаётся только для внутреннего тестирования — см. [проверку модели](../../ai/MODEL_NOTICE.md). Выполнять из существующего каталога репозитория на VPS с текущим Compose-проектом, а не из нового клона. Не запускать `docker compose down -v`, не сбрасывать БД, не создавать новые production volumes.
 
 ## Учётные данные СБИС
 
@@ -11,7 +11,7 @@
 Получить проверяемый установщик без смены работающего checkout:
 
 ```bash
-git fetch origin review/vitrina-saby-integration
+git fetch origin work
 saby_target=$(git rev-parse FETCH_HEAD)
 git show "$saby_target":scripts/configure-saby.py > /tmp/vitrina-configure-saby.py
 sudo python3 /tmp/vitrina-configure-saby.py --file /etc/vitrina/saby.json
@@ -24,7 +24,7 @@ sudo python3 /tmp/vitrina-configure-saby.py --file /etc/vitrina/saby.json
 После настройки файла выше, из существующего каталога проекта:
 
 ```bash
-git fetch origin review/vitrina-saby-integration && saby_target=$(git rev-parse FETCH_HEAD) && git show "$saby_target":scripts/release.py > /tmp/vitrina-release-saby.py && python3 /tmp/vitrina-release-saby.py update --target "$saby_target" --saby-credentials /etc/vitrina/saby.json
+git fetch origin work && saby_target=$(git rev-parse FETCH_HEAD) && git show "$saby_target":scripts/release.py > /tmp/vitrina-release-saby.py && python3 /tmp/vitrina-release-saby.py update --target "$saby_target" --saby-credentials /etc/vitrina/saby.json
 ```
 
 Для установки кода без настоящих credentials опустить `--saby-credentials ...`: интеграция останется не настроенной. Автоматический импорт **отключён по умолчанию**. Эта команда не включает новый AI-сервис; уже работающий внутренний ИИ сохраняется в прежнем состоянии.
@@ -38,7 +38,7 @@ git fetch origin review/vitrina-saby-integration && saby_target=$(git rev-parse 
 В той же команде заменить `update` на `update-ai-internal`:
 
 ```bash
-git fetch origin review/vitrina-saby-integration && saby_target=$(git rev-parse FETCH_HEAD) && git show "$saby_target":scripts/release.py > /tmp/vitrina-release-saby.py && python3 /tmp/vitrina-release-saby.py update-ai-internal --target "$saby_target" --saby-credentials /etc/vitrina/saby.json
+git fetch origin work && saby_target=$(git rev-parse FETCH_HEAD) && git show "$saby_target":scripts/release.py > /tmp/vitrina-release-saby.py && python3 /tmp/vitrina-release-saby.py update-ai-internal --target "$saby_target" --saby-credentials /etc/vitrina/saby.json
 ```
 
 Модель скачивается отдельным подготовительным шагом с проверкой закреплённого SHA-256, не на каждом запросе. Сохраняются profile `ai`, 512 MiB / 0.5 CPU / ONNX 1 поток / 1 фото, отсутствие опубликованного порта, `AI_USAGE_MODE=internal-test`. На VPS 1 vCPU / 1.9 GiB всё равно нужен внутренний нагрузочный тест. **AI-результаты в коммерческий каталог не публикуются.** Ограничение относится к конкретным неподтверждённым весам, а не только к тарифам API.
