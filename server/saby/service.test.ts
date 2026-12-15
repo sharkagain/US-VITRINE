@@ -306,7 +306,7 @@ it('resumes persisted scan after restart without duplicating products and includ
 });
 it('successful inference is published while the original is preserved', async () => {
   const t = await setup(1);
-  const output = await sharp(t.source).webp().toBuffer();
+  const output = await sharp(t.source).ensureAlpha(0.5).webp().toBuffer();
   const fakeML = {
     id: 'synthetic-local',
     publicationAllowed: true,
@@ -325,7 +325,7 @@ it('successful inference is published while the original is preserved', async ()
     optimized: string;
     ai_path: string;
   };
-  expect(media.ai_path).toMatch(/a1\.webp$/);
+  expect(media.ai_path).toMatch(/a3\.webp$/);
   expect(t.store.list()[0].images).toEqual([media.ai_path]);
   expect(t.store.list()[0].published).toBe(true);
   expect(await readFile(path.join(t.dir, media.original.slice(1)))).toEqual(

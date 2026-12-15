@@ -91,6 +91,63 @@ const input = (image: string) => ({
 });
 
 describe('Telegram и права доступа', () => {
+  it('US WINTER: staff/CSRF, глобальная настройка по умолчанию и сохранение после restart', async () => {
+    const { app, agent, csrf, store, config } = await setup();
+    const initial = store.list().map((p) => ({
+      id: p.id,
+      sku: p.sku,
+      price: p.price,
+      stock: p.stock,
+      images: p.images,
+    }));
+    expect(
+      (await request(app).get('/api/catalog')).body.settings.winterSnow,
+    ).toBe(true);
+    await request(app)
+      .put('/api/admin/appearance')
+      .send({ winterSnow: false })
+      .expect(401);
+    await agent
+      .put('/api/admin/appearance')
+      .send({ winterSnow: false })
+      .expect(403);
+    await agent
+      .put('/api/admin/appearance')
+      .set('X-CSRF-Token', csrf)
+      .send({ winterSnow: 'false' })
+      .expect(400);
+    await agent
+      .put('/api/admin/appearance')
+      .set('X-CSRF-Token', csrf)
+      .send({ winterSnow: false })
+      .expect(200);
+    expect(
+      (await request(app).get('/api/catalog')).body.settings.winterSnow,
+    ).toBe(false);
+    expect((await agent.get('/api/admin/products')).body.winterSnow).toBe(
+      false,
+    );
+    store.close();
+    const restarted = createApp(config);
+    cleanups.push(() => restarted.store.close());
+    expect(
+      (await request(restarted.app).get('/api/catalog')).body.settings
+        .winterSnow,
+    ).toBe(false);
+    expect(
+      restarted.store.list().map((p) => ({
+        id: p.id,
+        sku: p.sku,
+        price: p.price,
+        stock: p.stock,
+        images: p.images,
+      })),
+    ).toEqual(initial);
+    expect(restarted.store.db.prepare('PRAGMA user_version').get()).toEqual({
+      user_version: 3,
+    });
+  });
+
   it('отклоняет подмену подписи, устаревшие и будущие данные, повторяющиеся поля', () => {
     const now = Math.floor(Date.now() / 1000);
     expect(verifyInitData(signInitData(), token).id).toBe(1001);
@@ -844,6 +901,9 @@ describe('изолированная обработка фотографий', (
       source: uploaded.body.url,
       enabled: false,
       usageMode: 'local',
+      hasAlpha: false,
+      hasMask: false,
+      warnings: [],
     });
     await request(app).get(uploaded.body.url).expect(200);
     await agent
@@ -1125,4 +1185,121 @@ it('не раздаёт архивные оригиналы СБИС с EXIF; о
   await request(app).get(source).expect(404);
   const uploaded = await upload(agent, csrf);
   await request(app).get(uploaded.body.url).expect(200);
+});
+
+it('US STONE: маска хранится отдельно, кисти восстанавливают RGB оригинала, публикация и backup/restore сохраняются', async () => {
+  const t = await setup();
+  const uploaded = await upload(t.agent, t.csrf, 'red');
+  const source = uploaded.body.url as string;
+  const mask = await sharp({
+    create: {
+      width: 64,
+      height: 64,
+      channels: 4,
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    },
+  })
+    .webp()
+    .toBuffer();
+  const masked = '/uploads/10000000-0000-4000-8000-000000000022-a3.webp';
+  await writeFile(path.join(t.config.dataDir, masked.slice(1)), mask);
+  t.store.db
+    .prepare('INSERT INTO media(path,createdAt) VALUES(?,?)')
+    .run(masked, new Date().toISOString());
+  t.store.db
+    .prepare(
+      "INSERT INTO image_variants(path,source,background) VALUES(?,?,'stone')",
+    )
+    .run(masked, source);
+  const original = await readFile(path.join(t.config.dataDir, source.slice(1)));
+  await request(t.app).post('/api/admin/images/refine').send({}).expect(401);
+  await t.agent.post('/api/admin/images/refine').send({}).expect(403);
+  await t.agent
+    .post('/api/admin/images/refine')
+    .set('X-CSRF-Token', t.csrf)
+    .send({
+      image: masked,
+      background: 'stone',
+      strokes: [{ mode: 'restore', radius: 0.1, points: [[2, 0.5]] }],
+    })
+    .expect(400);
+  const result = (
+    await t.agent
+      .post('/api/admin/images/refine')
+      .set('X-CSRF-Token', t.csrf)
+      .send({
+        image: masked,
+        background: 'stone',
+        cleanup: 0.5,
+        strokes: [{ mode: 'restore', radius: 0.1, points: [[0.5, 0.5]] }],
+      })
+      .expect(201)
+  ).body;
+  expect(result.url).toMatch(/-a3\.webp$/);
+  const bytes = await readFile(
+    path.join(t.config.dataDir, result.url.slice(1)),
+  );
+  expect((await sharp(bytes).metadata()).hasAlpha).toBe(true);
+  const { data, info } = await sharp(bytes)
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const i = (32 * info.width + 32) * 4;
+  expect(data[i]).toBeGreaterThan(220);
+  expect(data[i + 1]).toBeLessThan(30);
+  expect(data[i + 3]).toBe(255);
+  expect(data[3]).toBe(0);
+  const erased = (
+    await t.agent
+      .post('/api/admin/images/refine')
+      .set('X-CSRF-Token', t.csrf)
+      .send({
+        image: result.url,
+        background: 'white',
+        strokes: [{ mode: 'erase', radius: 0.15, points: [[0.5, 0.5]] }],
+      })
+      .expect(201)
+  ).body;
+  expect(erased.url).toMatch(/-a4\.webp$/);
+  const alpha = await sharp(
+    await readFile(path.join(t.config.dataDir, erased.url.slice(1))),
+  )
+    .extractChannel('alpha')
+    .raw()
+    .toBuffer();
+  expect(alpha[32 * 64 + 32]).toBe(0);
+  expect(
+    (
+      await t.agent
+        .get('/api/admin/images/source')
+        .query({ image: erased.url })
+        .expect(200)
+    ).body.source,
+  ).toBe(source);
+  expect(await readFile(path.join(t.config.dataDir, source.slice(1)))).toEqual(
+    original,
+  );
+  await t.agent
+    .post('/api/admin/products')
+    .set('X-CSRF-Token', t.csrf)
+    .send(input(result.url))
+    .expect(201);
+  const copy = await makeBackup(
+      t.config.dataDir,
+      path.join(t.directory, 'v22-backup'),
+    ),
+    dest = path.join(t.directory, 'v22-restore');
+  await restoreBackup(copy, dest);
+  const restored = new Store(dest);
+  try {
+    expect(
+      restored.list().some((p) => p.images.includes(result.url) && p.published),
+    ).toBe(true);
+    expect(restored.db.prepare('PRAGMA user_version').get()).toMatchObject({
+      user_version: 3,
+    });
+    expect(await readFile(path.join(dest, result.url.slice(1)))).toEqual(bytes);
+  } finally {
+    restored.close();
+  }
 });

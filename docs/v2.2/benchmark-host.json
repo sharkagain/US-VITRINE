@@ -1,0 +1,89 @@
+{
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "onnx_threads": 1,
+  "model_sha256": "309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8",
+  "measurements": [
+    {
+      "photo": "coat.jpg",
+      "pipeline": "before",
+      "pixels": [2400, 3200],
+      "seconds": 2.8243375349993585,
+      "cpu_seconds": 2.8222436529999997,
+      "peak_rss_mib": 406.94140625,
+      "bytes": 356520
+    },
+    {
+      "photo": "coat.jpg",
+      "pipeline": "after",
+      "pixels": [2400, 3200],
+      "seconds": 3.175925687999552,
+      "cpu_seconds": 3.1714825739999997,
+      "peak_rss_mib": 409.2890625,
+      "bytes": 380334
+    },
+    {
+      "photo": "jacket.jpg",
+      "pipeline": "before",
+      "pixels": [2400, 3200],
+      "seconds": 2.5384193979989504,
+      "cpu_seconds": 2.4733559310000004,
+      "peak_rss_mib": 406.90625,
+      "bytes": 372816
+    },
+    {
+      "photo": "jacket.jpg",
+      "pipeline": "after",
+      "pixels": [2400, 3200],
+      "seconds": 2.559007321997342,
+      "cpu_seconds": 2.543544451,
+      "peak_rss_mib": 408.640625,
+      "bytes": 409936
+    },
+    {
+      "photo": "shirt.jpg",
+      "pipeline": "before",
+      "pixels": [2400, 3200],
+      "seconds": 2.7564889999994193,
+      "cpu_seconds": 2.736835304,
+      "peak_rss_mib": 407.54296875,
+      "bytes": 483908
+    },
+    {
+      "photo": "shirt.jpg",
+      "pipeline": "after",
+      "pixels": [2400, 3200],
+      "seconds": 2.613831291000679,
+      "cpu_seconds": 2.6080408829999997,
+      "peak_rss_mib": 410.02734375,
+      "bytes": 501064
+    },
+    {
+      "photo": "shoe-white1.png",
+      "pipeline": "before",
+      "pixels": [2400, 3200],
+      "seconds": 2.1837708029997884,
+      "cpu_seconds": 2.1121729890000003,
+      "peak_rss_mib": 407.48046875,
+      "bytes": 260566
+    },
+    {
+      "photo": "shoe-white1.png",
+      "pipeline": "after",
+      "pixels": [2400, 3200],
+      "seconds": 2.6751379540000926,
+      "cpu_seconds": 2.238981769,
+      "peak_rss_mib": 408.6640625,
+      "bytes": 224028
+    },
+    {
+      "photo": "shirt.jpg",
+      "pipeline": "after",
+      "pixels": [3200, 3200],
+      "seconds": 2.936183563000668,
+      "cpu_seconds": 2.933821742,
+      "peak_rss_mib": 429.875,
+      "bytes": 525170
+    }
+  ],
+  "conditions": "Host Linux RSS per fresh process; repository demo photos letterboxed/upscaled to 2400x3200 plus a 3200x3200 stress case. CPU quota 0.5 and 512 MiB cgroup are NOT enforced by this host benchmark; no production VPS or real iPhone/customer photos used."
+}

@@ -4,10 +4,12 @@ import { api } from '../api';
 import { money } from '../catalog';
 import { ProductImage } from './ProductImage';
 import { SabyPanel } from './SabyPanel';
+import { WinterSettings } from './WinterSettings';
 import { PhotoProcessor } from './PhotoProcessor';
 
 type AdminData = {
   products: Product[];
+  photoWarnings?: Record<string, string[]>;
   sources?: Record<
     string,
     { source: 'saby'; hidden: number; archived: number; issue: string | null }
@@ -15,6 +17,7 @@ type AdminData = {
   brands: string[];
   categories: string[];
   manager: string;
+  winterSnow?: boolean;
 };
 type Draft = {
   name: string;
@@ -264,22 +267,50 @@ export function AdminPanel({
           }
         />
       )}
-      <div className="row">
-        <h2>
-          {editing !== undefined
-            ? editing
-              ? 'Редактирование'
-              : 'Новый товар'
-            : 'Управление'}
-        </h2>
-        <button
-          disabled={uploading || loading}
-          onClick={() =>
-            editing !== undefined ? setEditing(undefined) : onClose()
-          }
-        >
-          {editing !== undefined ? 'Отмена' : 'В каталог'}
-        </button>
+      <div className="admin-chrome">
+        <div className="row admin-head">
+          <h2>
+            {editing !== undefined
+              ? editing
+                ? 'Редактирование'
+                : 'Новый товар'
+              : 'Управление'}
+          </h2>
+          <button
+            disabled={uploading || loading}
+            onClick={() =>
+              editing !== undefined ? setEditing(undefined) : onClose()
+            }
+          >
+            {editing !== undefined ? 'Отмена' : 'В каталог'}
+          </button>
+        </div>
+        {editing === undefined && (
+          <>
+            {' '}
+            <nav className="tabs" aria-label="Разделы управления">
+              {[
+                'Товары',
+                'Наличие',
+                'Справочники',
+                'Настройки',
+                'Интеграции',
+              ].map((t) => (
+                <button
+                  key={t}
+                  className={tab === t ? 'selected' : ''}
+                  onClick={() => {
+                    setTab(t);
+                    setError('');
+                    setNotice('');
+                  }}
+                >
+                  {t}
+                </button>
+              ))}
+            </nav>
+          </>
+        )}
       </div>
       {error && (
         <p role="alert" className="notice error">
@@ -573,38 +604,22 @@ export function AdminPanel({
         </form>
       ) : (
         <>
-          <div className="tabs">
-            {[
-              'Товары',
-              'Наличие',
-              'Справочники',
-              'Настройки',
-              'Интеграции',
-            ].map((t) => (
-              <button
-                key={t}
-                className={tab === t ? 'selected' : ''}
-                onClick={() => {
-                  setTab(t);
-                  setError('');
-                  setNotice('');
-                }}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
           {(tab === 'Товары' || tab === 'Наличие') && (
             <>
-              <div className="row">
+              <div className="admin-search">
                 <input
                   aria-label="Поиск в админ-панели"
                   placeholder="Поиск, артикул, бренд"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                 />
-                <button onClick={() => void load()} disabled={loading}>
-                  Обновить
+                <button
+                  aria-label="Обновить ассортимент"
+                  title="Обновить"
+                  onClick={() => void load()}
+                  disabled={loading}
+                >
+                  ↻
                 </button>
               </div>
               <div className="row">
@@ -624,7 +639,7 @@ export function AdminPanel({
                   onChange={(e) => setPublication(e.target.value)}
                 >
                   <option value="">Все статусы</option>
-                  <option value="published">Опубликованные</option>
+                  <option value="published">В каталоге</option>
                   <option value="hidden">Скрытые</option>
                   <option value="sold">Нет в наличии</option>
                   <option value="demo">Демо</option>
@@ -654,7 +669,7 @@ export function AdminPanel({
                     }
                   />
                 ) : (
-                  <article className="admin-card" key={p.id}>
+                  <article className="admin-card product-admin-card" key={p.id}>
                     <div className="row">
                       <ProductImage
                         style={{
@@ -671,6 +686,15 @@ export function AdminPanel({
                         <h3>{p.name}</h3>
                         <p>
                           {p.sku} · {money(p.price)}
+                          {p.images.some((image) =>
+                            data.photoWarnings?.[image]?.some(
+                              (w) => w !== 'interior_repaired',
+                            ),
+                          ) && (
+                            <span className="photo-warning">
+                              Проверить маску фото
+                            </span>
+                          )}
                           <br />
                           {p.published ? 'Опубликован' : 'Скрыт'} ·{' '}
                           {p.isDemo
@@ -683,47 +707,58 @@ export function AdminPanel({
                     </div>
                     <div className="row">
                       <button onClick={() => open(p)}>Редактировать</button>
-                      <button
-                        disabled={loading}
-                        onClick={() => {
-                          const {
-                            id,
-                            sku,
-                            sizes,
-                            availability,
-                            createdAt,
-                            updatedAt,
-                            ...input
-                          } = p;
-                          void run(() =>
-                            api(`/api/admin/products/${p.id}`, {
-                              method: 'PUT',
-                              body: JSON.stringify({
-                                ...input,
-                                published: !p.published,
-                              }),
-                            }),
-                          );
-                        }}
-                      >
-                        {p.published ? 'Скрыть' : 'Опубликовать'}
-                      </button>
-                      <button
-                        disabled={loading}
-                        onClick={() => {
-                          if (window.confirm(`Удалить «${p.name}»?`))
-                            void run(
-                              () =>
+                      <details className="admin-more">
+                        <summary
+                          aria-label={`Дополнительные действия: ${p.name}`}
+                        >
+                          ⋯
+                        </summary>
+                        <div className="admin-more-menu">
+                          <button
+                            disabled={loading}
+                            onClick={() => {
+                              const {
+                                id,
+                                sku,
+                                sizes,
+                                availability,
+                                createdAt,
+                                updatedAt,
+                                ...input
+                              } = p;
+                              void run(() =>
                                 api(`/api/admin/products/${p.id}`, {
-                                  method: 'DELETE',
-                                  body: JSON.stringify({ version: p.version }),
+                                  method: 'PUT',
+                                  body: JSON.stringify({
+                                    ...input,
+                                    published: !p.published,
+                                  }),
                                 }),
-                              'Товар удалён',
-                            );
-                        }}
-                      >
-                        Удалить
-                      </button>
+                              );
+                            }}
+                          >
+                            {p.published ? 'Скрыть' : 'Опубликовать'}
+                          </button>
+                          <button
+                            disabled={loading}
+                            onClick={() => {
+                              if (window.confirm(`Удалить «${p.name}»?`))
+                                void run(
+                                  () =>
+                                    api(`/api/admin/products/${p.id}`, {
+                                      method: 'DELETE',
+                                      body: JSON.stringify({
+                                        version: p.version,
+                                      }),
+                                    }),
+                                  'Товар удалён',
+                                );
+                            }}
+                          >
+                            Удалить
+                          </button>
+                        </div>
+                      </details>
                     </div>
                     {priceControl(p)}
                   </article>
@@ -734,37 +769,40 @@ export function AdminPanel({
           )}
           {tab === 'Интеграции' && <SabyPanel />}
           {tab === 'Настройки' && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void run(
-                  () =>
-                    api('/api/admin/settings', {
-                      method: 'PUT',
-                      body: JSON.stringify({
-                        manager: manager.trim().replace(/^@/, ''),
+            <>
+              <WinterSettings enabled={data?.winterSnow !== false} save={run} />
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void run(
+                    () =>
+                      api('/api/admin/settings', {
+                        method: 'PUT',
+                        body: JSON.stringify({
+                          manager: manager.trim().replace(/^@/, ''),
+                        }),
                       }),
-                    }),
-                  'Менеджер обновлён',
-                );
-              }}
-            >
-              <label>
-                Telegram-username менеджера
-                <input
-                  value={manager}
-                  maxLength={32}
-                  placeholder="Без @"
-                  onChange={(e) => setManager(e.target.value)}
-                />
-              </label>
-              <p className="notice">
-                Покупатели увидят изменение без повторного развёртывания.
-              </p>
-              <button className="primary" disabled={loading}>
-                Сохранить настройки
-              </button>
-            </form>
+                    'Менеджер обновлён',
+                  );
+                }}
+              >
+                <label>
+                  Telegram-username менеджера
+                  <input
+                    value={manager}
+                    maxLength={32}
+                    placeholder="Без @"
+                    onChange={(e) => setManager(e.target.value)}
+                  />
+                </label>
+                <p className="notice">
+                  Покупатели увидят изменение без повторного развёртывания.
+                </p>
+                <button className="primary" disabled={loading}>
+                  Сохранить настройки
+                </button>
+              </form>
+            </>
           )}
           {tab === 'Справочники' && (
             <>

@@ -246,6 +246,7 @@ export function createApp(config: Config) {
       categories: store.tags('categories'),
       settings: {
         manager: store.setting('manager', config.manager),
+        winterSnow: store.setting('winter_snow', '1') === '1',
         allowDemo: config.allowDemo,
       },
     });
@@ -447,6 +448,13 @@ export function createApp(config: Config) {
   app.get('/api/admin/products', (_req, res) =>
     res.json({
       products: store.list(),
+      photoWarnings: Object.fromEntries(
+        (
+          store.db
+            .prepare('SELECT path,warnings FROM photo_processing')
+            .all() as { path: string; warnings: string }[]
+        ).map((row) => [row.path, JSON.parse(row.warnings)]),
+      ),
       sources: Object.fromEntries(
         store
           .list()
@@ -455,6 +463,7 @@ export function createApp(config: Config) {
       brands: store.tags('brands'),
       categories: store.tags('categories'),
       manager: store.setting('manager', config.manager),
+      winterSnow: store.setting('winter_snow', '1') === '1',
     }),
   );
   function validateImages(input: z.infer<typeof productInput>) {
@@ -647,6 +656,15 @@ export function createApp(config: Config) {
       }
     },
   );
+  app.put('/api/admin/appearance', (req: AuthRequest, res) => {
+    const { winterSnow } = z
+      .object({ winterSnow: z.boolean() })
+      .strict()
+      .parse(req.body);
+    store.setSetting('winter_snow', winterSnow ? '1' : '0');
+    store.audit(req.identity!.user, 'settings', 'appearance');
+    res.json({ winterSnow });
+  });
   app.put('/api/admin/settings', (req: AuthRequest, res) => {
     const { manager } = z
       .object({ manager: managerSchema })

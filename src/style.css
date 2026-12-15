@@ -2316,3 +2316,461 @@ html[data-keyboard-open='true'] .bottom-nav {
   padding-left: 13px;
   padding-right: 13px;
 }
+
+/* US STONE is a reusable surface; the foreground remains an independent alpha WebP. */
+img.surface-stone {
+  background-color: #e2e0da !important;
+  background-image: url('/us-stone.svg') !important;
+  background-size: cover !important;
+  background-position: center !important;
+}
+img.surface-white {
+  background-color: #fff !important;
+  background-image: none !important;
+}
+img.surface-transparent {
+  background-color: transparent;
+}
+img.surface-stone,
+img.surface-white,
+img.surface-transparent {
+  object-fit: contain;
+  mix-blend-mode: normal;
+}
+
+/* V2.2: native host insets apply both before and during scrolling. */
+header {
+  top: var(--safe-top);
+}
+.admin-screen {
+  padding: 0 0 var(--safe-bottom);
+}
+.admin-chrome {
+  position: sticky;
+  top: var(--safe-top);
+  z-index: 8;
+  background: var(--us-bg);
+  padding: 0 0 8px;
+  margin-bottom: 16px;
+}
+.admin .admin-head {
+  flex-wrap: nowrap;
+  padding: 12px 0;
+  gap: 12px;
+}
+.admin .admin-head h2 {
+  font-size: 20px;
+  margin: 0;
+  flex: 1 1 auto;
+  white-space: nowrap;
+}
+.admin .admin-head > button {
+  flex: 0 0 auto;
+  padding-inline: 16px;
+}
+.admin .admin-chrome .tabs {
+  margin: 0;
+  padding: 4px 0;
+  scroll-padding-inline: 8px;
+}
+.admin .admin-chrome .tabs button {
+  flex: 0 0 auto;
+}
+.admin-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 48px;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.admin-search button {
+  font-size: 24px;
+  padding: 0;
+}
+.admin-search input {
+  min-width: 0;
+}
+.admin .admin-search + .row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.admin .admin-search + .row select {
+  min-width: 0;
+  font-size: 13px;
+}
+.product-admin-card .row:first-child {
+  flex-wrap: nowrap;
+  align-items: start;
+}
+.product-admin-card h3 {
+  font-size: 15px;
+  line-height: 1.4;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.product-admin-card p {
+  margin: 6px 0;
+  line-height: 1.5;
+}
+.admin .product-admin-card > .row:nth-child(2) {
+  flex-wrap: nowrap;
+  margin-top: 12px;
+}
+.admin-more {
+  flex: 0 0 44px;
+  position: relative;
+}
+.admin-more summary {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-height: 44px;
+  list-style: none;
+  border: 1px solid var(--us-line-strong);
+  border-radius: var(--us-radius-pill);
+  font-size: 24px;
+  cursor: pointer;
+}
+.admin-more summary::-webkit-details-marker {
+  display: none;
+}
+.admin-more[open] {
+  flex: 1 1 100%;
+}
+.admin-more[open] summary {
+  margin-left: auto;
+}
+.admin-more-menu {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
+}
+.product-admin-card .quick-price {
+  margin-top: 6px;
+}
+.product-admin-card .quick-price summary {
+  min-height: 44px;
+  font-size: 12px;
+}
+.photo-editor {
+  width: min(100%, 560px);
+  max-width: 560px;
+  max-height: calc(
+    var(--telegram-viewport, 100dvh) - var(--safe-top) - var(--safe-bottom)
+  );
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 16px calc(16px + var(--safe-bottom));
+}
+.photo-editor .filter-head {
+  position: sticky;
+  top: -16px;
+  background: var(--us-bg);
+  z-index: 2;
+  padding: 12px 0;
+}
+.editor-eyebrow {
+  font-size: 10px;
+  letter-spacing: 2px;
+  color: var(--us-muted);
+}
+.photo-editor h2 {
+  margin: 4px 0;
+  font-size: 22px;
+}
+.editor-backgrounds {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 8px 0;
+}
+.photo-editor button {
+  min-height: 44px;
+  border: 1px solid var(--us-line-strong);
+  border-radius: var(--us-radius-pill);
+  padding: 10px 12px;
+  font-size: 12px;
+}
+.editor-backgrounds button[aria-pressed='true'],
+.editor-tools button[aria-pressed='true'] {
+  background: white;
+  color: black;
+}
+.editor-compare {
+  width: 100%;
+  margin: 8px 0 12px;
+}
+.photo-comparison.single {
+  grid-template-columns: 1fr;
+}
+.photo-editor figure {
+  overflow: hidden;
+  min-width: 0;
+}
+.photo-editor .editor-stage {
+  border-radius: var(--us-radius-photo);
+  background: none;
+}
+.mask-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 360px;
+  object-fit: contain;
+  border-radius: var(--us-radius-photo);
+}
+.mask-canvas.painting {
+  touch-action: none;
+  cursor: crosshair;
+}
+.mask-canvas.surface-stone {
+  background: #e2e0da url('/us-stone.svg') center/cover;
+}
+.mask-canvas.surface-white {
+  background: white;
+}
+.mask-canvas.surface-transparent {
+  background-color: white;
+  background-image: conic-gradient(#ddd 25%, #fff 0 50%, #ddd 0 75%, #fff 0);
+  background-size: 16px 16px;
+}
+.photo-editor .photo-comparison img {
+  height: 280px;
+}
+.photo-editor .photo-comparison:not(.single) img {
+  height: 180px;
+}
+.editor-stage figcaption {
+  padding: 0 4px;
+}
+.editor-slider {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0;
+  font-size: 13px;
+  align-items: center;
+}
+.editor-slider output {
+  margin-left: auto;
+  color: var(--us-muted);
+}
+.editor-slider input {
+  width: 100%;
+  min-height: 44px;
+  accent-color: white;
+}
+.editor-tools {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.editor-tools button:last-child {
+  grid-column: 1/-1;
+}
+.editor-footer {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+.editor-footer .primary {
+  margin: 0;
+  font-size: 14px;
+}
+.editor-warning {
+  background: var(--us-surface-secondary);
+  border: 1px solid var(--us-line-strong);
+  border-radius: 16px;
+  padding: 12px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.editor-warning p {
+  margin: 0 0 4px;
+}
+@media (max-width: 350px) {
+  .admin .admin-head h2 {
+    font-size: 18px;
+  }
+  .admin .admin-head > button {
+    font-size: 12px;
+    padding-inline: 12px;
+  }
+}
+/* Keep the canvas box identical to its image geometry: normalized brush points stay exact. */
+.photo-editor .mask-canvas {
+  max-height: none;
+}
+.photo-editor .photo-comparison img,
+.photo-editor .photo-comparison:not(.single) img {
+  height: auto;
+  max-height: none;
+}
+.photo-editor {
+  max-height: calc(var(--telegram-viewport, 100dvh) - var(--safe-top));
+}
+.admin-screen {
+  min-height: calc(var(--telegram-viewport, 100dvh) - var(--safe-top));
+}
+/* Intrinsic dimensions preserve both aspect ratio and brush coordinate mapping. */
+.photo-editor .mask-canvas {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 340px;
+  margin-inline: auto;
+}
+.photo-editor .photo-comparison img,
+.photo-editor .photo-comparison:not(.single) img {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 340px;
+  margin-inline: auto;
+}
+.photo-warning {
+  display: block;
+  font-size: 11px;
+  color: var(--us-text);
+  margin-top: 4px;
+}
+
+/* US WINTER: 20 composited elements; no timers, canvas or input interception. */
+.us-winter {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  overflow: hidden;
+  pointer-events: none;
+  color: #fff;
+  contain: layout paint;
+}
+.winter-fall {
+  position: absolute;
+  top: -20px;
+  left: var(--snow-x);
+  width: var(--snow-size);
+  height: var(--snow-size);
+  opacity: var(--snow-opacity);
+  animation: winter-fall var(--snow-duration) var(--snow-delay) linear infinite;
+}
+.winter-sway {
+  display: block;
+  width: 100%;
+  height: 100%;
+  animation: winter-sway 5s var(--snow-delay) ease-in-out infinite alternate;
+}
+.winter-flake {
+  display: block;
+  width: 100%;
+  height: 100%;
+  animation: winter-turn 18s var(--snow-delay) linear infinite;
+}
+.winter-particle {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: currentColor;
+}
+@keyframes winter-fall {
+  to {
+    transform: translateY(calc(100vh + 40px));
+  }
+}
+@keyframes winter-sway {
+  from {
+    transform: translateX(-8px);
+  }
+  to {
+    transform: translateX(8px);
+  }
+}
+@keyframes winter-turn {
+  to {
+    transform: rotate(var(--snow-turn));
+  }
+}
+[data-app-hidden='true'] .us-winter * {
+  animation-play-state: paused !important;
+}
+.winter-settings {
+  margin-bottom: 24px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--surface);
+}
+.winter-settings h3 {
+  margin: 0 0 16px;
+}
+.winter-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.admin .winter-switch {
+  flex: 0 0 56px;
+  width: 56px;
+  min-height: 44px;
+  padding: 6px;
+  border-radius: 99px;
+  background: #222;
+  border: 1px solid #383838;
+}
+.winter-switch span {
+  display: block;
+  width: 30px;
+  height: 30px;
+  background: #999;
+  border-radius: 50%;
+  transition:
+    transform 180ms ease,
+    background 180ms ease;
+}
+.winter-switch[aria-checked='true'] {
+  background: white;
+}
+.winter-switch[aria-checked='true'] span {
+  transform: translateX(12px);
+  background: #090909;
+}
+.winter-preview-frame {
+  position: relative;
+  overflow: hidden;
+  height: 180px;
+  margin-top: 16px;
+  padding: 24px;
+  border-radius: 20px;
+  background: #090909;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+}
+.winter-preview-frame > span {
+  color: #999;
+  font-size: 13px;
+}
+.us-winter.winter-preview {
+  position: absolute;
+  z-index: 1;
+}
+.winter-preview .winter-fall {
+  animation-name: winter-preview-fall;
+}
+@keyframes winter-preview-fall {
+  to {
+    transform: translateY(220px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .us-winter {
+    display: none;
+  }
+  .winter-switch span {
+    transition: none;
+  }
+}

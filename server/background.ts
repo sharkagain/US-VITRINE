@@ -7,7 +7,20 @@ import { z } from 'zod';
 import { rateLimit } from 'express-rate-limit';
 import type { Store } from './database';
 import type { User } from '../shared/types';
+import { photoSuffix } from '../shared/photo';
+import { editAlpha } from './photo-edits';
 const imagePath = z.string().regex(/^\/uploads\/[a-f0-9-]+\.webp$/);
+const backgroundSchema = z.enum(['stone', 'white', 'transparent']);
+const strokeSchema = z
+  .object({
+    mode: z.enum(['restore', 'erase']),
+    radius: z.number().min(0.002).max(0.15),
+    points: z
+      .array(z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]))
+      .min(1)
+      .max(200),
+  })
+  .strict();
 export function registerBackground(
   app: Express,
   store: Store,
@@ -17,128 +30,222 @@ export function registerBackground(
   let busy = false;
   const enabled = () =>
     Boolean(url) && store.setting('ai_internal_enabled', '1') === '1';
+  const filename = (image: string) =>
+    path.join(store.directory, image.slice(1));
   const source = (image: string) => {
-    if (!store.db.prepare('SELECT path FROM media WHERE path=?').get(image))
-      throw Object.assign(new Error('Фотография не найдена'), { status: 404 });
-    const variant = store.db
-      .prepare('SELECT source FROM image_variants WHERE path=?')
-      .get(image) as { source: string } | undefined;
-    return variant?.source ?? image;
+    const seen = new Set<string>();
+    let current = image;
+    while (!seen.has(current) && seen.size < 32) {
+      seen.add(current);
+      if (!store.db.prepare('SELECT path FROM media WHERE path=?').get(current))
+        throw Object.assign(new Error('Фотография не найдена'), {
+          status: 404,
+        });
+      const row = store.db
+        .prepare('SELECT source FROM image_variants WHERE path=?')
+        .get(current) as { source: string } | undefined;
+      if (!row) return current;
+      current = row.source;
+    }
+    throw Object.assign(new Error('Некорректная связь оригинала'), {
+      status: 409,
+    });
   };
-  app.get('/api/admin/images/source', (req, res) => {
-    const original = source(imagePath.parse(req.query.image));
+  async function save(
+    output: Buffer,
+    original: string,
+    background: 'stone' | 'white' | 'transparent',
+    cleanup: number,
+    warnings: string[],
+    req: Request,
+  ) {
+    const meta = await sharp(output, { limitInputPixels: 16000000 }).metadata();
+    if (meta.format !== 'webp') throw new Error('Маска должна сохранять alpha');
+    const target = `/uploads/${randomUUID()}-${photoSuffix(background)}.webp`;
+    await writeFile(filename(target), output, { flag: 'wx', mode: 0o600 });
+    try {
+      store.db.exec('BEGIN IMMEDIATE');
+      store.db
+        .prepare('INSERT INTO media(path,createdAt) VALUES(?,?)')
+        .run(target, new Date().toISOString());
+      store.db
+        .prepare(
+          'INSERT INTO image_variants(path,source,background) VALUES(?,?,?)',
+        )
+        .run(target, original, background);
+      store.db
+        .prepare(
+          'INSERT INTO photo_processing(path,cleanup,warnings) VALUES(?,?,?)',
+        )
+        .run(target, cleanup, JSON.stringify(warnings));
+      store.audit(actor(req), 'image-process', target);
+      store.db.exec('COMMIT');
+    } catch (e) {
+      store.db.exec('ROLLBACK');
+      await unlink(filename(target));
+      throw e;
+    }
+    return { url: target, source: original, warnings, background };
+  }
+  app.get('/api/admin/images/source', async (req, res) => {
+    const image = imagePath.parse(req.query.image),
+      original = source(image);
+    const metadata = store.db
+      .prepare('SELECT warnings FROM photo_processing WHERE path=?')
+      .get(image) as { warnings: string } | undefined;
     res.json({
       source: original,
       enabled: enabled(),
       usageMode: 'local',
+      hasAlpha: (await sharp(filename(image)).metadata()).hasAlpha === true,
+      hasMask: /-a[234]\.webp$/.test(image) && image !== original,
+      warnings: metadata ? JSON.parse(metadata.warnings) : [],
     });
   });
-  app.post(
-    '/api/admin/images/process',
-    rateLimit({
-      windowMs: 60000,
-      limit: 10,
-      legacyHeaders: false,
-      message: { error: 'Слишком много обработок. Повторите через минуту.' },
-    }),
-    async (req, res) => {
-      const { image, background } = z
-        .object({
-          image: imagePath,
-          background: z.enum(['white', 'transparent']),
-        })
-        .strict()
-        .parse(req.body);
-      const original = source(image);
-      if (!url || !enabled())
-        return res
-          .status(503)
-          .json({ error: 'Локальная обработка выключена. Оригинал сохранён.' });
-      if (busy)
-        return res.status(429).json({
-          error:
-            'Обрабатывается другая фотография. Повторите после её завершения.',
-        });
-      busy = true;
-      const controller = new AbortController();
-      const cancel = () => {
-        if (!res.writableEnded) controller.abort();
-      };
-      res.on('close', cancel);
-      try {
-        const input = await readFile(
-          path.join(store.directory, original.slice(1)),
-        );
-        if (input.length > 16 * 1024 * 1024) throw new Error('Photo too large');
-        const result = await fetch(
-          `${url.replace(/\/$/, '')}/process/${background}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'image/webp' },
-            body: new Uint8Array(input),
-            signal: AbortSignal.any([
-              controller.signal,
-              AbortSignal.timeout(45000),
-            ]),
+  const limiter = rateLimit({
+    windowMs: 60000,
+    limit: 10,
+    legacyHeaders: false,
+    message: { error: 'Слишком много обработок. Повторите через минуту.' },
+  });
+  app.post('/api/admin/images/process', limiter, async (req, res) => {
+    const { image, background, cleanup } = z
+      .object({
+        image: imagePath,
+        background: backgroundSchema.default('stone'),
+        cleanup: z.number().min(0).max(1).default(0.4),
+      })
+      .strict()
+      .parse(req.body);
+    const original = source(image);
+    if (!url || !enabled())
+      return res
+        .status(503)
+        .json({ error: 'Локальная обработка выключена. Оригинал сохранён.' });
+    if (busy)
+      return res.status(429).json({
+        error:
+          'Обрабатывается другая фотография. Повторите после её завершения.',
+      });
+    busy = true;
+    const controller = new AbortController();
+    const cancel = () => {
+      if (!res.writableEnded) controller.abort();
+    };
+    res.on('close', cancel);
+    try {
+      const input = await readFile(filename(original));
+      if (input.length > 16 * 1024 * 1024) throw new Error('File limit');
+      const result = await fetch(
+        `${url.replace(/\/$/, '')}/process/transparent`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'image/webp',
+            'X-Edge-Cleanup': String(cleanup),
           },
-        );
-        if (!result.ok || !result.body)
-          throw new Error('Processor unavailable');
-        const chunks: Uint8Array[] = [];
-        let size = 0;
-        const reader = result.body.getReader();
-        while (true) {
-          const { value: chunk, done } = await reader.read();
-          if (done) break;
-          size += chunk.length;
-          if (size > 16 * 1024 * 1024) {
-            controller.abort();
-            throw new Error('Output too large');
-          }
-          chunks.push(chunk);
+          body: new Uint8Array(input),
+          signal: AbortSignal.any([
+            controller.signal,
+            AbortSignal.timeout(45000),
+          ]),
+        },
+      );
+      if (!result.ok || !result.body) throw new Error('Processor unavailable');
+      const reader = result.body.getReader(),
+        chunks: Uint8Array[] = [];
+      let size = 0;
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > 16 * 1024 * 1024) {
+          controller.abort();
+          throw new Error('Output limit');
         }
-        const output = Buffer.concat(chunks);
-        const meta = await sharp(output, {
-          limitInputPixels: 50000000,
-        }).metadata();
-        if (
-          meta.format !== 'webp' ||
-          (background === 'transparent' && !meta.hasAlpha)
-        )
-          throw new Error('Invalid output');
-        const target = `/uploads/${randomUUID()}-${background === 'white' ? 'a1' : 'a2'}.webp`;
-        await writeFile(path.join(store.directory, target.slice(1)), output, {
-          flag: 'wx',
-          mode: 0o600,
-        });
-        try {
-          store.db.exec('BEGIN IMMEDIATE');
-          store.db
-            .prepare('INSERT INTO media(path,createdAt) VALUES(?,?)')
-            .run(target, new Date().toISOString());
-          store.db
-            .prepare(
-              'INSERT INTO image_variants(path,source,background) VALUES(?,?,?)',
-            )
-            .run(target, original, background);
-          store.audit(actor(req), 'image-process', target);
-          store.db.exec('COMMIT');
-        } catch (error) {
-          store.db.exec('ROLLBACK');
-          await unlink(path.join(store.directory, target.slice(1)));
-          throw error;
-        }
-        res.status(201).json({ url: target, source: original });
-      } catch {
-        if (!res.destroyed)
-          res.status(503).json({
-            error:
-              'Не удалось обработать фото. Оригинал сохранён. Попробуйте позже.',
-          });
-      } finally {
-        busy = false;
-        res.off('close', cancel);
+        chunks.push(value);
       }
-    },
-  );
+      if (res.destroyed) return;
+      const warnings = (result.headers.get('X-Mask-Warnings') ?? '')
+        .split(',')
+        .filter((v) => /^[a-z_]{1,60}$/.test(v))
+        .slice(0, 8);
+      res
+        .status(201)
+        .json(
+          await save(
+            Buffer.concat(chunks),
+            original,
+            background,
+            cleanup,
+            warnings,
+            req,
+          ),
+        );
+    } catch {
+      if (!res.destroyed)
+        res.status(503).json({
+          error:
+            'Не удалось обработать фото. Оригинал сохранён. Попробуйте позже.',
+        });
+    } finally {
+      busy = false;
+      res.off('close', cancel);
+    }
+  });
+  app.post('/api/admin/images/refine', limiter, async (req, res) => {
+    const { image, background, cleanup, strokes } = z
+      .object({
+        image: imagePath,
+        background: backgroundSchema.default('stone'),
+        cleanup: z.number().min(0).max(1).default(0),
+        strokes: z
+          .array(strokeSchema)
+          .max(80)
+          .refine((v) => v.reduce((n, s) => n + s.points.length, 0) <= 8000),
+      })
+      .strict()
+      .parse(req.body);
+    const original = source(image);
+    if (
+      !store.db.prepare('SELECT 1 FROM image_variants WHERE path=?').get(image)
+    )
+      return res.status(400).json({
+        error: 'Сначала удалите фон, чтобы получить редактируемую маску.',
+      });
+    if (busy)
+      return res
+        .status(429)
+        .json({ error: 'Обрабатывается другая фотография.' });
+    busy = true;
+    try {
+      const output = await editAlpha(
+        await readFile(filename(original)),
+        await readFile(filename(image)),
+        cleanup,
+        strokes,
+      );
+      const row = store.db
+        .prepare('SELECT warnings FROM photo_processing WHERE path=?')
+        .get(image) as { warnings: string } | undefined;
+      res
+        .status(201)
+        .json(
+          await save(
+            output,
+            original,
+            background,
+            cleanup,
+            row ? JSON.parse(row.warnings) : [],
+            req,
+          ),
+        );
+    } catch {
+      res
+        .status(400)
+        .json({ error: 'Не удалось применить маску. Оригинал сохранён.' });
+    } finally {
+      busy = false;
+    }
+  });
 }
