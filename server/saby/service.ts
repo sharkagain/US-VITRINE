@@ -1256,7 +1256,7 @@ export class SabyService {
         .prepare('UPDATE saby_groups SET issue=? WHERE key=?')
         .run(code, key);
     const folder =
-      first.hierarchicalParent === undefined
+      first.hierarchicalParent == null
         ? undefined
         : (this.store.db
             .prepare('SELECT name FROM saby_folders WHERE id=?')

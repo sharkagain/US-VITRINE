@@ -19,34 +19,43 @@ export class SabyError extends Error {
   }
 }
 const id = z.number().int().safe();
-export const catalogueRecord = z.object({
-  id,
-  externalId: z.string().uuid().optional(),
-  name: z.string().max(1000),
-  article: z.string().max(256).nullish(),
-  nomNumber: z.string().max(256).optional(),
-  cost: z.number().finite().nonnegative().nullish(),
-  balance: z.string().max(80).optional(),
-  images: z.array(z.string().max(4096)).max(50).optional(),
-  attributes: z
-    .union([z.record(z.string(), z.unknown()), z.array(z.unknown()).max(100)])
-    .optional(),
-  barcodes: z
-    .array(
-      z.object({
-        code: z.string().max(256),
-        codeType: z.union([z.string(), z.number()]),
-      }),
-    )
-    .max(100)
-    .optional(),
-  hierarchicalId: id.optional(),
-  hierarchicalParent: id.optional(),
-  isParent: z.boolean().nullish(),
-  published: z.boolean().nullish(),
-  isKit: z.boolean().optional(),
-  modifiers: z.array(z.unknown()).max(100).optional(),
-});
+export const catalogueRecord = z
+  .object({
+    id,
+    externalId: z.string().uuid().nullish(),
+    name: z.string().max(1000),
+    article: z.string().max(256).nullish(),
+    nomNumber: z.string().max(256).optional(),
+    cost: z.number().finite().nonnegative().nullish(),
+    balance: z.string().max(80).optional(),
+    images: z.array(z.string().max(4096)).max(50).nullish(),
+    attributes: z
+      .union([z.record(z.string(), z.unknown()), z.array(z.unknown()).max(100)])
+      .optional(),
+    // Inner barcode fields are not confirmed. Preserve opaque objects only;
+    // never infer codes or variants from this data.
+    barcodes: z.array(z.record(z.string(), z.unknown())).max(100).nullish(),
+    hierarchicalId: id.optional(),
+    hierarchicalParent: id.nullish(),
+    isParent: z.boolean().nullish(),
+    published: z.boolean().nullish(),
+    isKit: z.boolean().optional(),
+    modifiers: z.array(z.unknown()).max(100).optional(),
+    description: z.string().max(100000).nullish(),
+    description_simple: z.string().max(100000).nullish(),
+    indexNumber: id.optional(),
+    short_code: z.null().optional(),
+    tru_code: z.null().optional(),
+    unit: z.string().max(256).nullish(),
+  })
+  .superRefine((item, ctx) => {
+    if (item.isParent !== true && !item.externalId)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['externalId'],
+        message: 'product_external_id_required',
+      });
+  });
 export type SourceItem = z.infer<typeof catalogueRecord>;
 // Both production and VPS diagnostics use this conversion. Missing is unknown,
 // including in kopeck mode: never let JavaScript coerce null / 100 to zero.
