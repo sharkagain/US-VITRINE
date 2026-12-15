@@ -19,7 +19,7 @@ def probe():
  while not stop.is_set():
   start=time.perf_counter()
   try:
-   with urllib.request.urlopen(api+'/api/catalog?mode=demo',timeout=2) as res:res.read()
+   with urllib.request.urlopen(api+os.environ.get('BENCH_CATALOG_PATH','/api/catalog?mode=demo'),timeout=2) as res:res.read()
    latencies.append((time.perf_counter()-start)*1000)
   except Exception as error:errors.append(str(error))
   stop.wait(.2)

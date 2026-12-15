@@ -1,0 +1,60 @@
+{
+  "container_image": "sha256:b48101a8d0ce4784dcc9e32baba1b1bdf890a6394c1c63315d35bcb3ba2d1b43",
+  "results": [
+    {
+      "fixture": "shoe-white1.png",
+      "mode": "white",
+      "seconds": 1.6518648390001545,
+      "bytes": 164114
+    },
+    {
+      "fixture": "shoe-white1.png",
+      "mode": "transparent",
+      "seconds": 1.8722115230000327,
+      "bytes": 286422
+    },
+    {
+      "fixture": "coat.jpg",
+      "mode": "white",
+      "seconds": 1.6779171270000006,
+      "bytes": 260118
+    },
+    {
+      "fixture": "coat.jpg",
+      "mode": "transparent",
+      "seconds": 1.9779661149998446,
+      "bytes": 356520
+    }
+  ],
+  "cgroup": {
+    "memory.max": "8589934592\n",
+    "memory.peak": "5783056384\n",
+    "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n",
+    "cpu.max": "200000 100000\n",
+    "cpu.stat": "usage_usec 524248646\nuser_usec 387677477\nsystem_usec 136571169\nnice_usec 0\nnr_periods 7304\nnr_throttled 1049\nthrottled_usec 53765948\nnr_bursts 0\nburst_usec 0\n"
+  },
+  "catalogue_baseline": {
+    "n": 10,
+    "median_ms": 1.83,
+    "p95_ms": 5.57,
+    "max_ms": 43.11
+  },
+  "catalogue_during_ai": {
+    "n": 41,
+    "median_ms": 2.05,
+    "p95_ms": 8.92,
+    "max_ms": 15.45
+  },
+  "catalogue_errors": [],
+  "limits_note": "Observed cgroup namespace exposes the 8 GiB / 2 CPU Cloud parent, not requested 512 MiB / 0.5 CPU. Process VmHWM is the AI server only. Strict per-container enforcement and production performance remain unverified.",
+  "process_memory": {
+    "VmHWM": "430032 kB",
+    "VmRSS": "131220 kB"
+  },
+  "requested_limits": {
+    "Memory": 536870912,
+    "MemorySwap": 536870912,
+    "NanoCpus": 500000000
+  },
+  "strict_limits_verified": false
+}

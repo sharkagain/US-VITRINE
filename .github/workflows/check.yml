@@ -21,3 +21,11 @@ jobs:
         with:
           name: browser-test-results
           path: test-results/
+
+  docker:
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t vitrina-us:ci .
+      - run: docker build -f ai/Dockerfile -t vitrina-ai:ci .
