@@ -1051,3 +1051,76 @@ it('дополняет существующую SQLite v3 без изменен�
       .get(),
   ).toBeTruthy();
 });
+
+describe('СБИС: административный периметр', () => {
+  it('не предоставляет гостю/постороннему доступ и сохраняет CSRF/Origin проверки для всех новых команд', async () => {
+    const { app, agent, csrf } = await setup();
+    for (const endpoint of ['/api/admin/saby', '/api/admin/saby/items'])
+      await request(app).get(endpoint).expect(401);
+    for (const endpoint of [
+      'config',
+      'connect',
+      'probe',
+      'runs',
+      'confirm',
+      'variants',
+      'runs/10000000-0000-4000-8000-000000000001',
+    ]) {
+      const call = endpoint === 'config' ? 'put' : 'post';
+      await request(app)
+        [call](`/api/admin/saby/${endpoint}`)
+        .send({})
+        .expect(401);
+      await agent[call](`/api/admin/saby/${endpoint}`).send({}).expect(403);
+      await agent[call](`/api/admin/saby/${endpoint}`)
+        .set('X-CSRF-Token', csrf)
+        .set('Origin', 'https://foreign.example')
+        .send({})
+        .expect(403);
+    }
+    await agent
+      .post('/api/admin/saby/connect')
+      .set('X-CSRF-Token', csrf)
+      .send({})
+      .expect(409);
+    await agent
+      .post('/api/admin/saby/confirm')
+      .set('X-CSRF-Token', csrf)
+      .send({})
+      .expect(409);
+    const other = request.agent(app);
+    const auth = await other
+      .post('/api/auth/telegram')
+      .send({ initData: signInitData(2002) })
+      .expect(200);
+    await other.get('/api/admin/saby').expect(403);
+    await other
+      .post('/api/admin/saby/runs')
+      .set('X-CSRF-Token', auth.body.csrfToken)
+      .send({ intent: 'full', confirm: true })
+      .expect(403);
+    const status = await agent.get('/api/admin/saby').expect(200);
+    expect(status.body.config.enabled).toBe(false);
+    expect(status.body.config.confirmed).toBe(false);
+    expect(status.body.configured).toBe(false);
+    await agent
+      .put('/api/admin/saby/config')
+      .set('X-CSRF-Token', csrf)
+      .send({ ...status.body.config, confirmed: true })
+      .expect(200);
+    expect((await agent.get('/api/admin/saby')).body.config.confirmed).toBe(
+      false,
+    );
+  });
+});
+it('не раздаёт архивные оригиналы СБИС с EXIF; опубликованные WebP остаются доступны', async () => {
+  const { app, agent, csrf, config } = await setup();
+  const source = '/uploads/' + 'a'.repeat(64) + '-source.bin';
+  await writeFile(
+    path.join(config.dataDir, source.slice(1)),
+    Buffer.from('private-source-with-metadata'),
+  );
+  await request(app).get(source).expect(404);
+  const uploaded = await upload(agent, csrf);
+  await request(app).get(uploaded.body.url).expect(200);
+});

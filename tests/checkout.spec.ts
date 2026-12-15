@@ -142,8 +142,11 @@ test('три входа под заказ, кодирование запроса
     .click();
   for (const control of await page.locator('.quantity button').all()) {
     const bounds = await control.boundingBox();
-    expect(bounds!.width).toBeGreaterThanOrEqual(44);
-    expect(bounds!.height).toBeGreaterThanOrEqual(44);
+    // Chromium's transformed bounds can report 43.9999847 for a 44px target.
+    // Tolerate only floating-point precision, not a smaller touch target.
+    const epsilon = 0.001;
+    expect(bounds!.width).toBeGreaterThanOrEqual(44 - epsilon);
+    expect(bounds!.height).toBeGreaterThanOrEqual(44 - epsilon);
   }
   await page.locator('.toast').waitFor({ state: 'hidden' });
   await page.screenshot({

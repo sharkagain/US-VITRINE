@@ -51,9 +51,30 @@ export async function makeBackup(dataDir: string, targetDir: string) {
         );
       }
     }
+    if (
+      snapshot
+        .prepare(
+          "SELECT 1 FROM sqlite_master WHERE name='saby_media' AND type='table'",
+        )
+        .get()
+    ) {
+      for (const row of snapshot
+        .prepare('SELECT original,optimized,ai_path FROM saby_media')
+        .all() as {
+        original: string;
+        optimized: string;
+        ai_path: string | null;
+      }[])
+        references.push(
+          row.original,
+          row.optimized,
+          ...(row.ai_path ? [row.ai_path] : []),
+        );
+    }
     snapshot.close();
     await cp(path.join(dataDir, 'uploads'), path.join(staging, 'uploads'), {
       recursive: true,
+      filter: (source) => !path.basename(source).endsWith('.tmp'),
     });
     for (const image of references)
       await access(path.join(staging, image.slice(1)));

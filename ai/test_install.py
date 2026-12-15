@@ -19,6 +19,18 @@ class ModelInstallTests(unittest.TestCase):
             self.assertEqual(download.call_count,1)
             self.assertEqual(path.read_bytes(),data)
             self.assertEqual(path.stat().st_mode & 0o777,0o644)
+    def test_cached_install_restores_notices_without_redownload_or_weight_changes(self):
+        data=b'cached-synthetic-model';digest=hashlib.sha256(data).hexdigest()
+        with tempfile.TemporaryDirectory() as root, patch.object(model,'SHA',digest), patch.object(model.urllib.request,'urlopen') as download:
+            path=Path(root)/'u2netp.onnx';path.write_bytes(data)
+            model.prepare_model(path)
+            notice=path.parent/'MODEL_NOTICE.md'
+            self.assertEqual(notice.read_bytes(),Path(model.__file__).with_name('MODEL_NOTICE.md').read_bytes())
+            self.assertIn('Apache License',(path.parent/'licenses/U2NET-Apache-2.0.txt').read_text())
+            self.assertIn('MIT License',(path.parent/'licenses/rembg-MIT.txt').read_text())
+            notice.unlink();model.prepare_model(path)
+            self.assertTrue(notice.exists());self.assertEqual(path.read_bytes(),data);download.assert_not_called()
+
     def test_bad_checksum_does_not_replace_existing_file(self):
         with tempfile.TemporaryDirectory() as root, patch.object(model.urllib.request,'urlopen',return_value=io.BytesIO(b'invalid')):
             path=Path(root)/'u2netp.onnx';path.write_bytes(b'old')

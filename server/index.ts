@@ -1,6 +1,7 @@
 import { createApp } from './app';
 import { demoProducts } from '../src/catalog';
-const { app, store } = createApp({
+const { app, store, saby } = createApp({
+  sabyCredentialFile: process.env.SABY_CREDENTIAL_FILE || undefined,
   dataDir: process.env.DATA_DIR ?? 'data',
   botToken: process.env.TELEGRAM_BOT_TOKEN ?? '',
   adminIds: (process.env.ADMIN_TELEGRAM_IDS ?? '')
@@ -22,11 +23,13 @@ const { app, store } = createApp({
 const server = app.listen(Number(process.env.PORT ?? 3000), '0.0.0.0', () =>
   console.log('ВИТРИНА US API ready'),
 );
+saby.start();
 const cleanup = setInterval(() => store.purgeSnapshots(), 3600000);
 cleanup.unref();
 for (const signal of ['SIGINT', 'SIGTERM'])
   process.on(signal, () =>
-    server.close(() => {
+    server.close(async () => {
+      await saby.stop();
       clearInterval(cleanup);
       store.close();
       process.exit(0);

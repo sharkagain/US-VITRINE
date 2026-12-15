@@ -48,6 +48,13 @@ else if(value==='restore-null'){db.prepare("DELETE FROM settings WHERE key='ai_i
 else {if(!['0','1'].includes(value))throw Error('Invalid AI gate');db.prepare("INSERT INTO settings(key,value) VALUES('ai_internal_enabled',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(value);}
 db.close();"""
 
+SABY_GATE_JS = """const {DatabaseSync}=require('node:sqlite');const path=require('node:path');
+const db=new DatabaseSync(path.join(process.env.DATA_DIR||'/data','store.sqlite'));db.exec('PRAGMA busy_timeout=5000');
+const row=db.prepare("SELECT value FROM settings WHERE key='saby_config'").get();
+const c=row?JSON.parse(row.value):{};c.enabled=false;c.paused=true;
+db.prepare("INSERT INTO settings(key,value) VALUES('saby_config',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(c));
+if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='saby_runs'").get())db.exec("UPDATE saby_runs SET status='paused' WHERE status='running'");db.close();"""
+
 class Release:
     def __init__(self, project=None):
         self.repo = Path(run('git','rev-parse','--show-toplevel')).resolve()
@@ -100,9 +107,12 @@ class Release:
         self.state['status']=status
         atomic_json(self.state_path,self.state)
 
-    def runtime(self, app_image, ai_image, url, mode, commit):
+    def runtime(self, app_image, ai_image, url, mode, commit, credential_file=None):
         services={'app':{'image':app_image,'environment':{'AI_SERVICE_URL':url,'AI_USAGE_MODE':mode},
                          'labels':{'com.vitrina.release.commit':commit}}}
+        if credential_file:
+            services['app']['environment']['SABY_CREDENTIAL_FILE']='/run/secrets/vitrina-saby.json'
+            services['app']['volumes']=[{'type':'bind','source':credential_file,'target':'/run/secrets/vitrina-saby.json','read_only':True,'bind':{'create_host_path':False}}]
         if ai_image: services['background']={'image':ai_image}
         atomic_json(self.override,{'services':services})
 
@@ -130,7 +140,7 @@ class Release:
         return {m['Destination']:(m['Type'],m.get('Name') or m['Source'])
                 for m in value['Mounts'] if m['Destination'] in ['/data','/backups']}
 
-    def update(self, target):
+    def update(self, target, with_ai=True, credential_file=None):
         self.check_clean()
         for executable in ['docker','git','python3','curl']:
             if not shutil.which(executable): raise ReleaseError(f'Не найден {executable}')
@@ -149,6 +159,17 @@ class Release:
             output.flush();os.fsync(output.fileno())
         os.replace(operator_temp,operator)
         previous=run('git','rev-parse','HEAD')
+        previous_credentials=next((m['Source'] for m in current['Mounts'] if m['Destination']=='/run/secrets/vitrina-saby.json' and m['Type']=='bind'),None)
+        credential_file=credential_file or previous_credentials
+        if credential_file:
+            secret=Path(credential_file)
+            if not secret.is_absolute() or secret.is_symlink() or secret.resolve().is_relative_to(self.repo): raise ReleaseError('Файл СБИС должен находиться вне репозитория, без symlink')
+            info=secret.stat()
+            if not secret.is_file() or info.st_mode & 0o077 or info.st_uid!=1000 or info.st_size>16384: raise ReleaseError('Файл СБИС: требуется обычный файл, владелец UID 1000, права 0600, не более 16 KiB')
+            try:
+                values=json.loads(secret.read_text())
+                if set(values)!={'app_client_id','app_secret','secret_key'} or any(not isinstance(v,str) or not v or len(v)>4096 for v in values.values()): raise ValueError()
+            except (ValueError,TypeError): raise ReleaseError('Неверная структура серверного файла СБИС')
         # Never checkout a changed base configuration over a running shop.
         for file in [*map(Path,self.files),self.repo/'Caddyfile']:
             if file.is_file() and file.is_relative_to(self.repo):
@@ -173,12 +194,12 @@ class Release:
         self.state={'previous_commit':previous,'previous_branch':run('git','branch','--show-current'),
                     'project':self.project,'files':self.files,'target':target,'env_hash':file_hash(self.repo/'.env'),
                     'previous_app_image':current['Image'],'previous_ai_url':env_values.get('AI_SERVICE_URL',''),
-                    'previous_ai_mode':env_values.get('AI_USAGE_MODE','off'),
+                    'previous_ai_mode':env_values.get('AI_USAGE_MODE','off'),'previous_credentials':previous_credentials,'credential_file':credential_file,'with_ai':with_ai,
                     'previous_gate':json.loads(self.gate(cid,'read')),
                     'previous_bg_image':bg['Image'] if bg else None,
                     'previous_bg_running':bool(bg and bg['State'].get('Running')),
                     'mounts':mounts,'app_image':f'vitrina-us:release-{stamp}',
-                    'ai_image':f'vitrina-ai:release-{stamp}','stamp':stamp}
+                    'ai_image':f'vitrina-ai:release-{stamp}' if with_ai else (bg['Image'] if bg else None),'stamp':stamp}
         # Pin old images before builds overwrite any tags. Never prune images/volumes.
         run('docker','image','tag',current['Image'],f'vitrina-us:rollback-{stamp}')
         if bg: run('docker','image','tag',bg['Image'],f'vitrina-ai:rollback-{stamp}')
@@ -194,18 +215,20 @@ class Release:
         try:
             run('git','switch','--detach',target)
             self.changed_code=True
-            run(sys.executable,'ai/download-model.py',capture=False)
-            self.runtime(self.state['app_image'],self.state['ai_image'],'http://background:9000','internal-test',target)
-            self.compose(True,'config','-q')
-            self.compose(True,'build','app','background',capture=False)
+            if with_ai: run(sys.executable,'ai/download-model.py',capture=False)
+            use_ai=with_ai or bool(bg and bg['State'].get('Running'))
+            self.runtime(self.state['app_image'],self.state['ai_image'] if use_ai else None,'http://background:9000' if with_ai else self.state['previous_ai_url'],'internal-test' if with_ai else self.state['previous_ai_mode'],target,credential_file)
+            self.compose(use_ai,'config','-q')
+            self.compose(use_ai,'build',*(['app','background'] if with_ai else ['app']),capture=False)
             if file_hash(self.repo/'.env')!=self.state['env_hash']: raise ReleaseError('.env изменён сторонним процессом; активация отменена')
             self.activated=True
-            self.gate(cid,'0')
-            self.compose(True,'up','-d','--no-deps','--no-build','--pull','never','--force-recreate','background',capture=False)
-            self.healthy('background')
-            self.compose(True,'exec','-T','background','python','/service/check_limits.py',capture=False)
+            if with_ai:
+                self.gate(cid,'0')
+                self.compose(True,'up','-d','--no-deps','--no-build','--pull','never','--force-recreate','background',capture=False)
+                self.healthy('background')
+                self.compose(True,'exec','-T','background','python','/service/check_limits.py',capture=False)
             self.app_changed=True
-            self.compose(True,'up','-d','--no-deps','--no-build','--pull','never','--force-recreate','app',capture=False)
+            self.compose(use_ai,'up','-d','--no-deps','--no-build','--pull','never','--force-recreate','app',capture=False)
             new=self.healthy('app')
             if self.mounts(inspect(new))!=mounts: raise ReleaseError('Изменились источники /data или /backups; выполняется откат')
             run('docker','exec',new,'node','-e',"fetch('http://127.0.0.1:3000/api/health').then(async r=>{if(!r.ok||!(await r.json()).ok)process.exit(1)}).catch(()=>process.exit(1))")
@@ -215,9 +238,9 @@ class Release:
             try:
                 if json.loads(public_result).get('ok') is not True: raise ValueError('not healthy')
             except (ValueError,AttributeError): raise ReleaseError('Публичный HTTPS API health не подтверждён')
-            self.gate(new,'1')
+            if with_ai: self.gate(new,'1')
             self.save('active')
-            print('Обновлено. ИИ: только внутреннее тестирование. Backup:',backup,flush=True)
+            print('Обновлено. '+('ИИ: только внутреннее тестирование.' if with_ai else 'Прежнее состояние ИИ сохранено.')+' Backup:',backup,flush=True)
         except BaseException:
             print('Обновление не завершено. Восстанавливаем прежний код/образы; SQLite и фото не откатываются.',file=sys.stderr,flush=True)
             try:
@@ -246,7 +269,7 @@ class Release:
             if bg: run('docker','stop','--time','45',bg)
         run('git','switch','--detach',s['previous_commit'])
         self.runtime(s['previous_app_image'],s['previous_bg_image'] if s['previous_bg_running'] else None,
-                     s['previous_ai_url'],s['previous_ai_mode'],s['previous_commit'])
+                     s['previous_ai_url'],s['previous_ai_mode'],s['previous_commit'],s.get('previous_credentials'))
         if self.activated or not automatic:
             if s['previous_bg_running']:
                 self.compose(True,'up','-d','--no-deps','--no-build','--pull','never','--force-recreate','background',capture=False)
@@ -259,6 +282,11 @@ class Release:
         if branch and run('git','rev-parse',branch)==s['previous_commit']: run('git','switch',branch)
         self.save('rolled_back')
         print('Прежняя версия восстановлена. Все текущие товары и фото сохранены. Backup:',s['backup'],flush=True)
+
+    def disable_saby(self):
+        cid,_=self.discover()
+        run('docker','exec',cid,'node','-e',SABY_GATE_JS)
+        print('СБИС остановлен: автоматические циклы выключены, очередь на паузе. Магазин и ИИ не отключены.')
 
     def disable(self):
         self.load()
@@ -276,6 +304,7 @@ class Release:
     def enable(self):
         self.load()
         if self.state['status'] not in ['active','ai_disabled']: raise ReleaseError('Сначала выполните update-ai-internal')
+        if not self.state.get('ai_image'): raise ReleaseError('Образ ИИ ещё не подготовлен. Выполните update-ai-internal')
         self.check_clean()
         if run('git','rev-parse','HEAD') != self.state['target']: raise ReleaseError('Checkout не соответствует управляемому релизу; сначала выполните update-ai-internal')
         run(sys.executable,'ai/download-model.py',capture=False)
@@ -307,13 +336,15 @@ def main():
     for name in ['SIGINT','SIGTERM','SIGHUP']:
         signal.signal(getattr(signal,name),interrupted)
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['update-ai-internal','disable-ai','enable-ai-internal','rollback','status'])
+    parser.add_argument('action',choices=['update','update-ai-internal','disable-ai','enable-ai-internal','disable-saby','rollback','status'])
     parser.add_argument('--target',default=None)
+    parser.add_argument('--saby-credentials',default=None)
     parser.add_argument('--project',default=os.environ.get('COMPOSE_PROJECT_NAME'))
     args=parser.parse_args()
     try:
         release=Release(args.project)
-        if args.action=='update-ai-internal': release.update(args.target)
+        if args.action in ['update','update-ai-internal']: release.update(args.target,args.action=='update-ai-internal',args.saby_credentials)
+        elif args.action=='disable-saby': release.disable_saby()
         elif args.action=='disable-ai': release.disable()
         elif args.action=='enable-ai-internal': release.enable()
         elif args.action=='rollback': release.restore()

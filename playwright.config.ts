@@ -14,7 +14,11 @@ export default defineConfig({
   projects: [
     {
       name: 'mobile',
-      testIgnore: ['**/checkout.spec.ts', '**/admin.spec.ts'],
+      testIgnore: [
+        '**/checkout.spec.ts',
+        '**/admin.spec.ts',
+        '**/saby.spec.ts',
+      ],
       use: {
         viewport: { width: 393, height: 852 },
         isMobile: true,
@@ -23,12 +27,16 @@ export default defineConfig({
     },
     {
       name: 'desktop',
-      testIgnore: ['**/checkout.spec.ts', '**/admin.spec.ts'],
+      testIgnore: [
+        '**/checkout.spec.ts',
+        '**/admin.spec.ts',
+        '**/saby.spec.ts',
+      ],
       use: { viewport: { width: 1440, height: 1000 } },
     },
     {
       name: 'telegram',
-      testMatch: ['**/checkout.spec.ts', '**/admin.spec.ts'],
+      testMatch: ['**/checkout.spec.ts', '**/admin.spec.ts', '**/saby.spec.ts'],
       use: {
         baseURL: 'http://127.0.0.1:5174',
         viewport: { width: 393, height: 852 },
