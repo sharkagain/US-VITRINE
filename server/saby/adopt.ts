@@ -1,6 +1,14 @@
 import { DatabaseSync } from 'node:sqlite';
 import { constants } from 'node:fs';
-import { copyFile, lstat, readFile, mkdir, statfs } from 'node:fs/promises';
+import {
+  copyFile,
+  lstat,
+  readFile,
+  mkdir,
+  statfs,
+  mkdtemp,
+  rm,
+} from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { makeBackup } from '../../scripts/backup';
@@ -31,10 +39,42 @@ export async function adoptSavedCatalogue(
     if ((await lstat(name)).isSymbolicLink())
       throw new SabyError('adopt_symlink');
   }
-  const source = new DatabaseSync(path.join(sourceDir, 'store.sqlite'), {
-    readOnly: true,
-  });
+  // A WAL database may need writable -shm even for a read-only connection.
+  // Copy metadata/sidecars to private tmp; originals/photos remain mounted read-only.
+  const snapshot = await mkdtemp('/tmp/vitrina-saby-metadata-');
+  let source: DatabaseSync | undefined;
   try {
+    let bytes = 0;
+    for (const file of [
+      'store.sqlite',
+      'store.sqlite-wal',
+      'store.sqlite-shm',
+    ]) {
+      const from = path.join(sourceDir, file);
+      try {
+        const stat = await lstat(from);
+        if (
+          !stat.isFile() ||
+          stat.isSymbolicLink() ||
+          (bytes += stat.size) > 64 * 1024 * 1024
+        )
+          throw new SabyError('adopt_metadata_file');
+        await copyFile(
+          from,
+          path.join(snapshot, file),
+          constants.COPYFILE_EXCL,
+        );
+      } catch (e) {
+        if (
+          file === 'store.sqlite' ||
+          (e as NodeJS.ErrnoException).code !== 'ENOENT'
+        )
+          throw e;
+      }
+    }
+    source = new DatabaseSync(path.join(snapshot, 'store.sqlite'), {
+      readOnly: true,
+    });
     if (Object.values(source.prepare('PRAGMA quick_check').get()!)[0] !== 'ok')
       throw new SabyError('adopt_integrity');
     const run = source
@@ -222,6 +262,7 @@ export async function adoptSavedCatalogue(
       throw e;
     }
   } finally {
-    source.close();
+    source?.close();
+    await rm(snapshot, { recursive: true, force: true });
   }
 }
