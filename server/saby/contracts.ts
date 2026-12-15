@@ -83,6 +83,7 @@ export const ruleSchema = z
   .strict();
 export const configSchema = z
   .object({
+    inventoryMode: z.enum(['catalogue', 'warehouse']).default('warehouse'),
     catalogueMode: z.enum(['general', 'price-list']).default('general'),
     pointId: id.nullable().default(null),
     priceListId: id.nullable().default(null),

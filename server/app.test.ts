@@ -1303,3 +1303,74 @@ it('US STONE: маска хранится отдельно, кисти восс�
     restored.close();
   }
 });
+
+it('protects local Saby availability actions and permits versioned local stock editing only in catalogue mode', async () => {
+  const t = await setup();
+  t.saby.saveConfig({ ...t.saby.config(), inventoryMode: 'catalogue' });
+  const photo = (await upload(t.agent, t.csrf)).body.url as string;
+  const p = t.store.write({
+    ...input(photo),
+    price: 10990.99,
+    published: false,
+    stockConfirmed: false,
+  });
+  t.store.db
+    .prepare('INSERT INTO saby_groups(key,product_id) VALUES(?,?)')
+    .run('external:local-test', p.id);
+  const body = { action: 'confirm', items: [{ id: p.id, version: p.version }] };
+  await request(t.app)
+    .post('/api/admin/saby/availability')
+    .send(body)
+    .expect(401);
+  await t.agent.post('/api/admin/saby/availability').send(body).expect(403);
+  const confirmed = await t.agent
+    .post('/api/admin/saby/availability')
+    .set('X-CSRF-Token', t.csrf)
+    .send(body)
+    .expect(200);
+  expect(confirmed.body[0].stockConfirmed).toBe(true);
+  let current = t.store.get(p.id)!;
+  const stock = Object.fromEntries(
+    Object.keys(current.stock).map((size) => [size, 3]),
+  );
+  await t.agent
+    .patch('/api/admin/products/' + p.id + '/stock')
+    .set('X-CSRF-Token', t.csrf)
+    .send({ version: current.version, stock })
+    .expect(200);
+  current = t.store.get(p.id)!;
+  expect(current.stock).toEqual(stock);
+  await t.agent
+    .put('/api/admin/products/' + p.id)
+    .set('X-CSRF-Token', t.csrf)
+    .send({
+      ...input(photo),
+      price: 10990.99,
+      stock,
+      published: true,
+      version: current.version,
+    })
+    .expect(200);
+  await request(t.app)
+    .post('/api/cart/quote')
+    .send({
+      items: [{ id: p.id, size: 'M', quantity: 1, expectedPrice: 10990.99 }],
+    })
+    .expect(200);
+  current = t.store.get(p.id)!;
+  await t.agent
+    .post('/api/admin/saby/availability')
+    .set('X-CSRF-Token', t.csrf)
+    .send({ action: 'sold', items: [{ id: p.id, version: current.version }] })
+    .expect(200);
+  expect(Object.values(t.store.get(p.id)!.stock).every((n) => n === 0)).toBe(
+    true,
+  );
+  t.saby.saveConfig({ ...t.saby.config(), inventoryMode: 'warehouse' });
+  current = t.store.get(p.id)!;
+  await t.agent
+    .patch('/api/admin/products/' + p.id + '/stock')
+    .set('X-CSRF-Token', t.csrf)
+    .send({ version: current.version, stock })
+    .expect(409);
+});

@@ -160,6 +160,7 @@ export class SabyService {
     if (
       digest([
         next.catalogueMode,
+        next.inventoryMode,
         next.pointId,
         next.priceListId,
         next.companyId,
@@ -178,6 +179,7 @@ export class SabyService {
       ]) !==
       digest([
         old.catalogueMode,
+        old.inventoryMode,
         old.pointId,
         old.priceListId,
         old.companyId,
@@ -196,6 +198,43 @@ export class SabyService {
       ])
     )
       next.confirmed = false;
+    if (next.inventoryMode !== old.inventoryMode) {
+      for (const row of this.store.db
+        .prepare(
+          "SELECT id FROM saby_runs WHERE status IN ('running','paused')",
+        )
+        .all() as { id: string }[])
+        this.queue.cancel(row.id);
+      for (const row of this.store.db
+        .prepare(
+          'SELECT product_id FROM saby_groups WHERE product_id IS NOT NULL',
+        )
+        .all() as { product_id: string }[]) {
+        const p = this.store.get(row.product_id);
+        if (!p) continue;
+        if (old.inventoryMode === 'catalogue') this.saveLocalStock(p);
+        const local =
+          next.inventoryMode === 'catalogue'
+            ? JSON.parse(this.store.setting('saby_local_' + p.id, 'null'))
+            : null;
+        const stock =
+          next.inventoryMode === 'catalogue'
+            ? (local?.stock ??
+              Object.fromEntries(Object.keys(p.stock).map((key) => [key, 0])))
+            : p.stock;
+        this.store.write(
+          {
+            ...p,
+            stock,
+            hasSizes: local?.hasSizes ?? p.hasSizes,
+            published: false,
+            stockConfirmed: local?.stockConfirmed ?? false,
+          },
+          p.id,
+          p.version,
+        );
+      }
+    }
     this.store.setSetting('saby_config', JSON.stringify(next));
     if (next.paused) {
       for (const row of this.store.db
@@ -318,11 +357,13 @@ export class SabyService {
       throw new SabyError('configuration_point');
     if (c.catalogueMode === 'price-list' && c.priceListId === null)
       throw new SabyError('configuration_price_list');
-    if (c.companyId === null) throw new SabyError('configuration_company');
-    if (c.warehouseId === null) throw new SabyError('configuration_warehouse');
+    if (c.inventoryMode === 'warehouse' && c.companyId === null)
+      throw new SabyError('configuration_company');
+    if (c.inventoryMode === 'warehouse' && c.warehouseId === null)
+      throw new SabyError('configuration_warehouse');
     if (
-      c.companyId === null ||
-      c.warehouseId === null ||
+      (c.inventoryMode === 'warehouse' &&
+        (c.companyId === null || c.warehouseId === null)) ||
       c.firstPage === null ||
       !c.arrayEncoding ||
       !c.costUnit
@@ -334,6 +375,8 @@ export class SabyService {
     confirm = false,
   ) {
     const config = this.config();
+    if (intent === 'stock' && config.inventoryMode === 'catalogue')
+      throw new SabyError('local_stock_mode');
     if (intent !== 'preview') this.ready(config);
     if (config.firstPage === null)
       throw new SabyError('configuration_incomplete');
@@ -390,7 +433,9 @@ export class SabyService {
       lastCatalogue:
         Number(this.store.setting('saby_last_catalogue', '0')) || null,
       stale: Boolean(
-        lastStock && Date.now() - lastStock > config.stockSeconds * 2000,
+        config.inventoryMode === 'warehouse' &&
+        lastStock &&
+        Date.now() - lastStock > config.stockSeconds * 2000,
       ),
       found: counts('SELECT COUNT(*) n FROM saby_items'),
       imported: counts(
@@ -410,6 +455,8 @@ export class SabyService {
           .all() as (RunMeta & { status: string })[]
       ).map(({ config: _config, ...row }) => ({
         ...row,
+        inventoryMode: (JSON.parse(_config).inventoryMode ??
+          'warehouse') as SabyConfig['inventoryMode'],
         progress: this.queue.progress(row.id),
         found: countsForRun(this.store, row.id),
         analysis: this.analysis(row.id),
@@ -508,20 +555,84 @@ export class SabyService {
       .get(productId) as
       | { key: string; hidden: number; archived: number; issue: string | null }
       | undefined;
-    return row ? { source: 'saby', ...row } : null;
+    return row
+      ? {
+          source: 'saby',
+          localStock: this.config().inventoryMode === 'catalogue',
+          ...row,
+        }
+      : null;
+  }
+  saveLocalStock(p: Product) {
+    if (this.info(p.id)?.localStock)
+      this.store.setSetting(
+        'saby_local_' + p.id,
+        JSON.stringify({
+          stock: p.stock,
+          hasSizes: p.hasSizes,
+          stockConfirmed: p.stockConfirmed === true,
+        }),
+      );
+  }
+  localAvailability(
+    items: { id: string; version: number }[],
+    action: 'confirm' | 'sold',
+  ) {
+    if (this.config().inventoryMode !== 'catalogue')
+      throw new SabyError('local_stock_mode');
+    this.store.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = items.map(({ id, version }) => {
+        const p = this.store.get(id);
+        if (!p || !this.info(id)) throw new SabyError('mapping_item_missing');
+        if (p.version !== version)
+          throw Object.assign(
+            new Error('Карточка изменена. Обновите список.'),
+            { status: 409 },
+          );
+        const stock = Object.fromEntries(
+          Object.entries(p.stock).map(([size, n]) => [
+            size,
+            action === 'sold' ? 0 : 1,
+          ]),
+        );
+        const next = this.store.write(
+          { ...p, stock, stockConfirmed: true },
+          id,
+          version,
+        );
+        this.saveLocalStock(next);
+        return next;
+      });
+      this.store.db.exec('COMMIT');
+      return result;
+    } catch (e) {
+      this.store.db.exec('ROLLBACK');
+      throw e;
+    }
   }
   guardEdit(p: Product, input: z.infer<typeof productInput>) {
     const source = this.info(p.id);
     if (!source) return;
     if (
       input.price !== p.price ||
-      JSON.stringify(Object.entries(input.stock).sort()) !==
-        JSON.stringify(Object.entries(p.stock).sort()) ||
-      input.hasSizes !== p.hasSizes ||
+      (!source.localStock &&
+        (JSON.stringify(Object.entries(input.stock).sort()) !==
+          JSON.stringify(Object.entries(p.stock).sort()) ||
+          input.hasSizes !== p.hasSizes)) ||
       input.oldPrice !== p.oldPrice
     )
       throw Object.assign(
         new Error('Цена и остатки связанного товара управляются СБИС'),
+        { status: 409 },
+      );
+    if (
+      input.published &&
+      ((input.stockConfirmed ?? p.stockConfirmed) === false ||
+        input.category === 'Без категории')
+    )
+      throw Object.assign(
+        new Error('Подтвердите наличие и категорию перед публикацией'),
         { status: 409 },
       );
     if (input.published && source.archived)
@@ -531,6 +642,7 @@ export class SabyService {
       );
   }
   afterEdit(previous: Product, next: Product) {
+    this.saveLocalStock(next);
     const source = this.info(previous.id);
     if (!source) return;
     this.store.db
@@ -653,6 +765,7 @@ export class SabyService {
       current = this.config();
     const scope = (c: SabyConfig) => [
       c.catalogueMode,
+      c.inventoryMode,
       c.pointId,
       c.priceListId,
       c.companyId,
@@ -832,6 +945,7 @@ export class SabyService {
     const now = Date.now();
     try {
       if (
+        c.inventoryMode === 'warehouse' &&
         c.updateStock &&
         now -
           Math.max(
@@ -1198,7 +1312,11 @@ export class SabyService {
           this.queue.pause(meta.id);
           continue;
         }
-        for (let i = 0; i < staged.length; i += 25)
+        for (
+          let i = 0;
+          c.inventoryMode === 'warehouse' && i < staged.length;
+          i += 25
+        )
           this.queue.enqueue(meta.id, 'stock', `balance-${i}`, {
             ids: staged
               .slice(i, i + 25)
@@ -1226,12 +1344,13 @@ export class SabyService {
               : c.groupRule
                 ? `source:${rule(item, c.groupRule) ?? row.external_id}`
                 : `external:${row.external_id}`;
-            const quantity = this.store.setting(
-              `saby_balance_${meta.id}_${item.id}`,
-            );
+            const quantity =
+              c.inventoryMode === 'catalogue'
+                ? 'unknown'
+                : this.store.setting(`saby_balance_${meta.id}_${item.id}`);
             if (quantity === '')
               throw new SabyError('contract_balances_incomplete');
-            if (quantity === 'unknown') {
+            if (quantity === 'unknown' && c.inventoryMode === 'warehouse') {
               if (old) {
                 this.store.db
                   .prepare(
@@ -1246,7 +1365,12 @@ export class SabyService {
               }
               continue;
             }
-            if (!old && Number(quantity) <= 0 && !c.importZeroStockDrafts)
+            if (
+              c.inventoryMode === 'warehouse' &&
+              !old &&
+              Number(quantity) <= 0 &&
+              !c.importZeroStockDrafts
+            )
               continue;
             if (
               meta.intent === 'test' &&
@@ -1263,7 +1387,13 @@ export class SabyService {
               .prepare(
                 'INSERT INTO saby_items(external_id,group_key,data,quantity,seen_run) VALUES(?,?,?,?,?) ON CONFLICT(external_id) DO UPDATE SET group_key=excluded.group_key,data=excluded.data,quantity=excluded.quantity,seen_run=excluded.seen_run',
               )
-              .run(row.external_id, group, row.data, Number(quantity), meta.id);
+              .run(
+                row.external_id,
+                group,
+                row.data,
+                quantity === 'unknown' ? null : Number(quantity),
+                meta.id,
+              );
           }
           const selected = [...groups];
           if (meta.intent === 'full') {
@@ -1308,7 +1438,11 @@ export class SabyService {
               .prepare('UPDATE saby_meta SET error=? WHERE id=?')
               .run('products_require_review', meta.id);
         } else if (meta.phase === 'apply') {
-          if (c.updateStock && !this.hasBlockedProducts())
+          if (
+            c.inventoryMode === 'warehouse' &&
+            c.updateStock &&
+            !this.hasBlockedProducts()
+          )
             this.store.setSetting('saby_last_stock', String(Date.now()));
           this.store.setSetting('saby_last_catalogue', String(Date.now()));
           if (meta.intent === 'full')
@@ -1405,14 +1539,18 @@ export class SabyService {
         : (this.store.db
             .prepare('SELECT name FROM saby_folders WHERE id=?')
             .get(first.hierarchicalParent) as { name: string } | undefined);
-    if (!folder) {
-      issue('category_unresolved');
-      return;
-    }
+    const uncategorized =
+      !folder &&
+      !(
+        group.local_presentation &&
+        previous &&
+        previous.category !== 'Без категории'
+      );
     if (
       items.some(
         (item) =>
-          item.hierarchicalParent !== first.hierarchicalParent || item.isKit,
+          item.hierarchicalParent !== first.hierarchicalParent ||
+          (item.isKit && c.inventoryMode === 'warehouse'),
       )
     ) {
       issue('group_or_kit_review');
@@ -1430,7 +1568,9 @@ export class SabyService {
       const item = items[i];
       const rawSize = rule(item, c.sizeRule);
       const size =
-        noSize || !rawSize || rawSize.includes(',') ? NO_SIZE : rawSize;
+        noSize || !rawSize || rawSize.includes(',') || rawSize.length > 24
+          ? NO_SIZE
+          : rawSize;
       if (!size || size.length > 24 || Object.hasOwn(stock, size)) {
         issue('variant_mapping_review');
         return;
@@ -1450,11 +1590,11 @@ export class SabyService {
         priceReview = true;
       }
       price = cost;
-      if (records[i].quantity === null) {
+      if (records[i].quantity === null && c.inventoryMode === 'warehouse') {
         issue('stock_unknown');
         return;
       }
-      stock[size] = records[i].quantity!;
+      stock[size] = c.inventoryMode === 'catalogue' ? 0 : records[i].quantity!;
     }
     if (previous && (priceReview || !c.updatePrices)) price = previous.price;
     const images: string[] = [];
@@ -1468,6 +1608,10 @@ export class SabyService {
         url = imageUrl(fragment);
       } catch {
         issue('image_path');
+        if (c.inventoryMode === 'catalogue') {
+          pending = true;
+          continue;
+        }
         return;
       }
       this.store.db
@@ -1519,10 +1663,7 @@ export class SabyService {
     if (group.local_images && previous)
       images.splice(0, images.length, ...previous.images);
     if (!images.length && previous) images.push(...previous.images);
-    if (!images.length || (pending && !previous)) {
-      issue(pending ? 'photos_pending' : 'photos_missing');
-      return;
-    }
+
     const name =
       group.local_presentation && previous ? previous.name : first.name;
     const brand =
@@ -1530,7 +1671,9 @@ export class SabyService {
         ? previous.brand
         : (rule(first, c.brandRule) ?? 'Не указан');
     const category =
-      group.local_presentation && previous ? previous.category : folder.name;
+      group.local_presentation && previous
+        ? previous.category
+        : (folder?.name ?? 'Без категории');
     const unlicensedImages =
       !this.ml.publicationAllowed &&
       images.some((image) =>
@@ -1538,7 +1681,21 @@ export class SabyService {
           .prepare('SELECT 1 FROM image_variants WHERE path=?')
           .get(image),
       );
+    const local =
+      previous && c.inventoryMode === 'catalogue'
+        ? (JSON.parse(
+            this.store.setting('saby_local_' + previous.id, 'null'),
+          ) as {
+            stock: Record<string, number>;
+            hasSizes: boolean;
+            stockConfirmed: boolean;
+          } | null)
+        : null;
     const input = {
+      stockConfirmed:
+        c.inventoryMode === 'catalogue'
+          ? (local?.stockConfirmed ?? previous?.stockConfirmed === true)
+          : true,
       name,
       ...(rule(first, c.colorRule) ? { color: rule(first, c.colorRule)! } : {}),
       ...(rule(first, c.sizeRule)?.includes(',')
@@ -1555,19 +1712,35 @@ export class SabyService {
       ...(previous?.oldPrice && previous.oldPrice > price!
         ? { oldPrice: previous.oldPrice }
         : {}),
-      hasSizes:
-        previous && !c.updateStock
+      hasSizes: local
+        ? local.hasSizes
+        : previous && (c.inventoryMode === 'catalogue' || !c.updateStock)
           ? previous.hasSizes
           : !Object.hasOwn(stock, NO_SIZE),
-      stock: previous && !c.updateStock ? previous.stock : stock,
-      images: images.length ? images : previous!.images,
+      stock:
+        local?.stock ??
+        (previous && (c.inventoryMode === 'catalogue' || !c.updateStock)
+          ? previous.stock
+          : stock),
+      images: images.length ? images : (previous?.images ?? []),
       published:
+        images.length > 0 &&
+        !uncategorized &&
+        (c.inventoryMode !== 'catalogue' ||
+          (previous !== undefined &&
+            (local?.stockConfirmed ?? previous.stockConfirmed) === true)) &&
         !unlicensedImages &&
         !group.hidden &&
         !group.archived &&
         !pending &&
         (previous?.published === true ||
-          (records.some((row) => row.quantity !== null && row.quantity > 0) &&
+          ((c.inventoryMode === 'catalogue'
+            ? Object.values(local?.stock ?? previous?.stock ?? {}).some(
+                (n) => n > 0,
+              )
+            : records.some(
+                (row) => row.quantity !== null && row.quantity > 0,
+              )) &&
             c.autoPublish &&
             this.config().autoPublish)),
       isDemo: false,
@@ -1588,13 +1761,17 @@ export class SabyService {
         .prepare('UPDATE saby_groups SET product_id=?,issue=? WHERE key=?')
         .run(
           product.id,
-          unlicensedImages
-            ? 'ml_license_review'
-            : priceReview
-              ? 'price_review'
-              : pending
-                ? 'photos_pending'
-                : null,
+          uncategorized
+            ? 'category_unresolved'
+            : !images.length
+              ? 'photos_missing'
+              : unlicensedImages
+                ? 'ml_license_review'
+                : priceReview
+                  ? 'price_review'
+                  : pending
+                    ? 'photos_pending'
+                    : null,
           key,
         );
       this.store.db.exec('COMMIT');

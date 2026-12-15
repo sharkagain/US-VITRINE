@@ -779,3 +779,156 @@ it('recognizes normalized terminal empty objects in administrative API checks', 
     contractReady: true,
   });
 });
+it('catalogue-only imports unknown stock, missing categories/photos as drafts and preserves sold local stock on sync', async () => {
+  const t = await setup(3);
+  t.service.saveConfig({
+    ...t.service.config(),
+    inventoryMode: 'catalogue',
+    autoPublish: true,
+  });
+  t.setItems([
+    { ...item(1), hierarchicalParent: null, images: [] },
+    item(2),
+    { ...item(3), isKit: true },
+  ]);
+  const get = vi.spyOn(t.client, 'get');
+  t.service.begin('full', true);
+  await t.drain();
+  expect(t.store.list()).toHaveLength(3);
+  expect(get.mock.calls.some(([endpoint]) => endpoint === 'balances')).toBe(
+    false,
+  );
+  const missing = t.store.list().find((p) => p.name === item(1).name)!;
+  expect(missing).toMatchObject({
+    category: 'Без категории',
+    images: [],
+    published: false,
+    stockConfirmed: false,
+    availability: 'sold_out',
+  });
+  let p = t.store.list().find((p) => p.name === item(2).name)!;
+  expect(() => t.service.guardEdit(p, { ...p, published: true })).toThrow();
+  t.service.localAvailability([{ id: p.id, version: p.version }], 'confirm');
+  p = t.store.get(p.id)!;
+  expect(p.stock[NO_SIZE]).toBe(1);
+  t.service.begin('prices');
+  await t.drain();
+  p = t.store.get(p.id)!;
+  expect(p.stock[NO_SIZE]).toBe(1);
+  expect(p.published).toBe(true);
+  t.service.localAvailability([{ id: p.id, version: p.version }], 'sold');
+  const sku = p.sku;
+  t.setItems([
+    { ...item(1), hierarchicalParent: null, images: [] },
+    { ...item(2), cost: 7777 },
+    { ...item(3), isKit: true },
+  ]);
+  t.service.begin('full', true);
+  await t.drain();
+  p = t.store.get(p.id)!;
+  expect(p).toMatchObject({
+    sku,
+    price: 7777,
+    stockConfirmed: true,
+    availability: 'sold_out',
+  });
+  expect(p.stock[NO_SIZE]).toBe(0);
+  t.service.saveConfig({ ...t.service.config(), inventoryMode: 'warehouse' });
+  t.service.begin('full', true);
+  await t.drain();
+  expect(t.store.get(p.id)?.stock[NO_SIZE]).toBe(2);
+  t.service.saveConfig({ ...t.service.config(), inventoryMode: 'catalogue' });
+  t.service.begin('full', true);
+  await t.drain();
+  expect(t.store.get(p.id)?.stock[NO_SIZE]).toBe(0);
+  expect(t.store.get(p.id)?.sku).toBe(sku);
+});
+it('adopts completed cached data idempotently without replacing manual products or redownloading photos', async () => {
+  const { adoptSavedCatalogue } = await import('./adopt');
+  const source = await setup(3);
+  source.service.saveConfig({
+    ...source.service.config(),
+    companyId: 259,
+    warehouseId: 291,
+  });
+  source.service.begin('full', true);
+  await source.drain();
+  const target = await setup(0);
+  const sample = source.store.list()[0];
+  const manual = target.store.write({
+    ...sample,
+    name: 'Manual',
+    images: ['/images/shoe-1.jpg'],
+  });
+  const get = vi.spyOn(target.client, 'get');
+  const first = await adoptSavedCatalogue(
+    target.service,
+    source.dir,
+    path.join(target.dir, 'backups'),
+  );
+  expect(first.records).toBe(3);
+  expect(first.copiedFiles).toBeGreaterThan(0);
+  await target.drain();
+  expect(target.store.list()).toHaveLength(4);
+  expect(target.store.get(manual.id)?.name).toBe('Manual');
+  expect(get).not.toHaveBeenCalled();
+  expect(target.photoCalls).toBe(0);
+  let p = target.store.list().find((p) => target.service.info(p.id))!;
+  target.service.localAvailability(
+    [{ id: p.id, version: p.version }],
+    'confirm',
+  );
+  p = target.store.get(p.id)!;
+  target.service.localAvailability([{ id: p.id, version: p.version }], 'sold');
+  const next = await adoptSavedCatalogue(
+    target.service,
+    source.dir,
+    path.join(target.dir, 'backups'),
+  );
+  expect(next.copiedFiles).toBe(0);
+  await target.drain();
+  expect(target.store.list()).toHaveLength(4);
+  expect(target.store.get(p.id)?.stock[NO_SIZE]).toBe(0);
+  expect(target.store.get(p.id)?.sku).toBe(p.sku);
+  expect(target.photoCalls).toBe(0);
+});
+it('rolls back bulk confirmation completely on a stale product version', async () => {
+  const t = await setup(2);
+  t.service.saveConfig({ ...t.service.config(), inventoryMode: 'catalogue' });
+  t.service.begin('full', true);
+  await t.drain();
+  const [a, b] = t.store.list();
+  expect(() =>
+    t.service.localAvailability(
+      [
+        { id: a.id, version: a.version },
+        { id: b.id, version: b.version + 1 },
+      ],
+      'confirm',
+    ),
+  ).toThrow();
+  expect(t.store.get(a.id)).toEqual(a);
+  expect(t.store.setting('saby_local_' + a.id)).toBe('');
+});
+it('fences a warehouse reply when switching to catalogue mode before marking an item sold', async () => {
+  const t = await setup(1);
+  t.service.begin('full', true);
+  await t.drain();
+  let resolve!: (value: unknown) => void;
+  vi.spyOn(t.client, 'get').mockImplementation(
+    () =>
+      new Promise((r) => {
+        resolve = r;
+      }),
+  );
+  t.service.begin('stock');
+  const pending = t.service.tick();
+  await Promise.resolve();
+  t.service.saveConfig({ ...t.service.config(), inventoryMode: 'catalogue' });
+  const p = t.store.list()[0];
+  t.service.localAvailability([{ id: p.id, version: p.version }], 'sold');
+  resolve({ syntheticRows: [{ nomenclature: 1, balance: 9 }] });
+  await pending;
+  expect(t.store.get(p.id)?.stock[NO_SIZE]).toBe(0);
+  expect(t.store.get(p.id)?.stockConfirmed).toBe(true);
+});

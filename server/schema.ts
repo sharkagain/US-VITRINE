@@ -18,6 +18,7 @@ export const productInput = z
     category: text(80),
     price: z.number().finite().min(1).max(100000000),
     oldPrice: z.number().finite().min(1).max(100000000).optional(),
+    stockConfirmed: z.boolean().optional(),
     hasSizes: z.boolean().default(true),
     images: z
       .array(
@@ -25,7 +26,6 @@ export const productInput = z
           .string()
           .regex(/^\/(uploads\/[a-f0-9-]+\.webp|images\/[a-zA-Z0-9._-]+)$/),
       )
-      .min(1)
       .max(8),
     stock: z
       .record(
@@ -48,6 +48,10 @@ export const productInput = z
   })
   .strict()
   .refine(
+    (v) => !v.published || (v.images.length > 0 && v.stockConfirmed !== false),
+    'Перед публикацией нужны фото и подтверждённое наличие',
+  )
+  .refine(
     (v) =>
       v.hasSizes
         ? !Object.hasOwn(v.stock, NO_SIZE)
@@ -67,7 +71,7 @@ export const quoteInput = z
             id: text(80),
             size: text(24),
             quantity: z.number().int().min(1).max(99),
-            expectedPrice: z.number().int().min(0).optional(),
+            expectedPrice: z.number().finite().min(0).optional(),
           })
           .strict(),
       )

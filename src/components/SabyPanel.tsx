@@ -31,6 +31,8 @@ const labels: Record<string, string> = {
 const failureText = (message: string) => {
   const code = message.replace(/^СБИС:\s*/, '');
   const messages: Record<string, string> = {
+    local_stock_mode:
+      'В режиме «Только каталог» наличие изменяется в разделе «Наличие».',
     ml_original_fallback:
       'ИИ не обработал фото. Импорт оригиналов продолжается; повторная попытка модели — позднее.',
     ml_unavailable:
@@ -375,8 +377,33 @@ export function SabyPanel() {
       </div>
       <div className="admin-card">
         <h3>Источник ассортимента</h3>
-        {selection('companyId', 'companies', 'Организация')}
-        {selection('warehouseId', 'warehouses', 'Склад')}
+        <label>
+          Учёт наличия
+          <select
+            value={draft.inventoryMode}
+            onChange={(e) =>
+              change(
+                'inventoryMode',
+                e.target.value as SabyConfig['inventoryMode'],
+              )
+            }
+          >
+            <option value="catalogue">
+              Только каталог — локальное наличие
+            </option>
+            <option value="warehouse">Каталог + складской учёт</option>
+          </select>
+        </label>
+        <p>
+          При смене режима карточки сохраняются и скрываются до проверки
+          наличия. Локальные остатки сохраняются для возврата в режим каталога.
+        </p>
+        {draft.inventoryMode === 'warehouse' && (
+          <>
+            {selection('companyId', 'companies', 'Организация')}
+            {selection('warehouseId', 'warehouses', 'Склад')}
+          </>
+        )}
         <details>
           <summary>Расширенные настройки специалиста</summary>{' '}
           <label>
@@ -628,7 +655,8 @@ export function SabyPanel() {
         {toggle('enabled', 'Интеграция включена')}
         {toggle('autoImport', 'Добавлять новые товары')}
         {toggle('updatePrices', 'Обновлять цены')}
-        {toggle('updateStock', 'Обновлять остатки')}
+        {draft.inventoryMode === 'warehouse' &&
+          toggle('updateStock', 'Обновлять остатки')}
         {toggle(
           'importZeroStockDrafts',
           'Импортировать подтверждённые нулевые остатки как черновики',
@@ -702,8 +730,12 @@ export function SabyPanel() {
           карточек, цены, размеры и фотографии.
         </p>
         <div className="saby-actions">
-          {(['preview', 'test', 'full', 'stock', 'prices'] as const).map(
-            (intent) => (
+          {(['preview', 'test', 'full', 'stock', 'prices'] as const)
+            .filter(
+              (intent) =>
+                intent !== 'stock' || draft.inventoryMode === 'warehouse',
+            )
+            .map((intent) => (
               <button
                 key={intent}
                 disabled={busy || !status.configured}
@@ -723,8 +755,7 @@ export function SabyPanel() {
               >
                 {labels[intent]}
               </button>
-            ),
-          )}
+            ))}
         </div>
       </div>
       <details className="admin-card">
@@ -806,7 +837,13 @@ export function SabyPanel() {
                 {JSON.stringify(r.failure.hasMore)}
               </p>
             )}
-            {r.analysis.stock && (
+            {r.inventoryMode === 'catalogue' && (
+              <p>
+                Только каталог: наличие управляется локально в разделе
+                «Наличие».
+              </p>
+            )}
+            {r.inventoryMode !== 'catalogue' && r.analysis.stock && (
               <p>
                 Остатки: положительные — {r.analysis.stock.positive}, нулевые —{' '}
                 {r.analysis.stock.zero}, неподтверждённые —{' '}

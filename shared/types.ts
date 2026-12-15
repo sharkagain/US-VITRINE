@@ -11,6 +11,7 @@ export type Product = {
   color?: string;
   sizes: string[];
   stock: Record<string, number>;
+  stockConfirmed?: boolean;
   hasSizes: boolean;
   images: string[];
   published: boolean;

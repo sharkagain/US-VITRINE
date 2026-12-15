@@ -15,6 +15,30 @@ export function registerSaby(
     audit(req, 'saby-config', 'settings');
     res.json(value);
   });
+  app.post(`${base}/availability`, (req, res) => {
+    const input = z
+      .object({
+        items: z
+          .array(
+            z
+              .object({
+                id: z.string().min(1),
+                version: z.number().int().positive(),
+              })
+              .strict(),
+          )
+          .min(1)
+          .max(500),
+        action: z.enum(['confirm', 'sold']),
+      })
+      .strict()
+      .parse(req.body);
+    if (new Set(input.items.map((i) => i.id)).size !== input.items.length)
+      throw new SabyError('mapping_limit');
+    const result = saby.localAvailability(input.items, input.action);
+    audit(req, 'saby-local-' + input.action, 'availability');
+    res.json(result);
+  });
   app.post(`${base}/confirm`, (req, res) => {
     const c = saby.confirmImport();
     audit(req, 'saby-confirm-import', 'settings');

@@ -12,7 +12,13 @@ type AdminData = {
   photoWarnings?: Record<string, string[]>;
   sources?: Record<
     string,
-    { source: 'saby'; hidden: number; archived: number; issue: string | null }
+    {
+      source: 'saby';
+      localStock?: boolean;
+      hidden: number;
+      archived: number;
+      issue: string | null;
+    }
   >;
   brands: string[];
   categories: string[];
@@ -597,7 +603,9 @@ export function AdminPanel({
           </label>
           <button
             className="primary"
-            disabled={loading || uploading || !draft.images.length}
+            disabled={
+              loading || uploading || (draft.published && !draft.images.length)
+            }
           >
             {loading ? 'Сохраняем…' : 'Сохранить товар'}
           </button>
@@ -650,13 +658,82 @@ export function AdminPanel({
                   Добавить товар
                 </button>
               )}
+              {tab === 'Наличие' &&
+                list.some(
+                  (p) =>
+                    data.sources?.[p.id]?.localStock &&
+                    p.stockConfirmed === false,
+                ) && (
+                  <button
+                    disabled={loading}
+                    onClick={() =>
+                      void run(
+                        () =>
+                          api('/api/admin/saby/availability', {
+                            method: 'POST',
+                            body: JSON.stringify({
+                              action: 'confirm',
+                              items: list
+                                .filter(
+                                  (p) =>
+                                    data.sources?.[p.id]?.localStock &&
+                                    p.stockConfirmed === false,
+                                )
+                                .slice(0, 500)
+                                .map((p) => ({ id: p.id, version: p.version })),
+                            }),
+                          }),
+                        'Наличие показанных товаров подтверждено',
+                      )
+                    }
+                  >
+                    Подтвердить наличие показанных товаров (по 1 шт.)
+                  </button>
+                )}
               {list.map((p) =>
                 tab === 'Наличие' ? (
                   <StockCard
                     key={`${p.id}-${p.version}`}
                     product={p}
-                    priceControl={priceControl(p)}
-                    disabled={loading || Boolean(data.sources?.[p.id])}
+                    priceControl={
+                      <>
+                        {priceControl(p)}
+                        {data.sources?.[p.id]?.localStock && (
+                          <>
+                            <p>
+                              {p.stockConfirmed === false
+                                ? 'Наличие не подтверждено'
+                                : 'Локальное наличие'}
+                            </p>
+                            <button
+                              disabled={loading}
+                              onClick={() =>
+                                void run(
+                                  () =>
+                                    api('/api/admin/saby/availability', {
+                                      method: 'POST',
+                                      body: JSON.stringify({
+                                        action: 'sold',
+                                        items: [
+                                          { id: p.id, version: p.version },
+                                        ],
+                                      }),
+                                    }),
+                                  'Отмечено: продано',
+                                )
+                              }
+                            >
+                              Продано
+                            </button>
+                          </>
+                        )}
+                      </>
+                    }
+                    disabled={
+                      loading ||
+                      (Boolean(data.sources?.[p.id]) &&
+                        !data.sources?.[p.id]?.localStock)
+                    }
                     onSave={(stock) =>
                       run(
                         () =>

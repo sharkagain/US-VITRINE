@@ -138,9 +138,12 @@ export class Store {
       id,
       sku: old?.sku ?? seedSku ?? this.allocateSku(),
       sizes: input.hasSizes ? Object.keys(input.stock) : [],
-      availability: Object.values(input.stock).some((n) => n > 0)
-        ? 'available'
-        : 'sold_out',
+      stockConfirmed: input.stockConfirmed ?? old?.stockConfirmed,
+      availability:
+        (input.stockConfirmed ?? old?.stockConfirmed) !== false &&
+        Object.values(input.stock).some((n) => n > 0)
+          ? 'available'
+          : 'sold_out',
       createdAt: old?.createdAt ?? now,
       updatedAt: now,
       version: (old?.version ?? 0) + 1,

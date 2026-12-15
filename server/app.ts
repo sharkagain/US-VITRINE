@@ -530,12 +530,24 @@ export function createApp(config: Config) {
       version: oldVersion,
       ...input
     } = p;
-    saby.guardEdit(p, productInput.parse({ ...input, stock }));
+    saby.guardEdit(
+      p,
+      productInput.parse({
+        ...input,
+        stock,
+        ...(saby.info(p.id)?.localStock ? { stockConfirmed: true } : {}),
+      }),
+    );
     const value = store.write(
-      productInput.parse({ ...input, stock }),
+      productInput.parse({
+        ...input,
+        stock,
+        ...(saby.info(p.id)?.localStock ? { stockConfirmed: true } : {}),
+      }),
       p.id,
       version,
     );
+    saby.saveLocalStock(value);
     store.audit(req.identity!.user, 'stock', p.id);
     res.json(value);
   });
