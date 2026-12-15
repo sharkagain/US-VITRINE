@@ -1,0 +1,136 @@
+"""Real temporary git history + mocked Docker/curl. Never starts/deploys containers."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+spec=importlib.util.spec_from_file_location('release',Path(__file__).with_name('release.py'))
+release=importlib.util.module_from_spec(spec);spec.loader.exec_module(release)
+ORIGINAL_RUN=release.run
+SOURCE=Path(release.__file__).resolve().read_text()
+
+class ReleaseTests(unittest.TestCase):
+    def setUp(self):
+        self.old_cwd=Path.cwd();self.temporary=tempfile.TemporaryDirectory();self.root=Path(self.temporary.name);os.chdir(self.root)
+        for args in [('init','-b','work'),('config','user.email','fixture@example.test'),('config','user.name','Fixture')]:
+            subprocess.run(['git',*args],check=True,capture_output=True)
+        (self.root/'compose.yaml').write_text('services: {app: {image: old}}\n')
+        (self.root/'Caddyfile').write_text('unchanged TLS config\n')
+        (self.root/'.gitignore').write_text('.env\nai/models/\n')
+        (self.root/'.env').write_text('TELEGRAM_BOT_TOKEN=unchanged-fixture\n')
+        subprocess.run(['git','add','.'],check=True);subprocess.run(['git','commit','-qm','old'],check=True)
+        self.old=ORIGINAL_RUN('git','rev-parse','HEAD')
+        (self.root/'scripts').mkdir();(self.root/'scripts/release.py').write_text(SOURCE);
+        (self.root/'ai').mkdir();(self.root/'ai/download-model.py').write_text("from pathlib import Path\np=Path('ai/models/u2netp.onnx');p.parent.mkdir(exist_ok=True);p.write_bytes(b'test-only')\n")
+        (self.root/'compose.ai.yaml').write_text('services: {background: {image: ai}}\n')
+        subprocess.run(['git','add','.'],check=True);subprocess.run(['git','commit','-qm','new'],check=True)
+        self.target=ORIGINAL_RUN('git','rev-parse','HEAD');ORIGINAL_RUN('git','switch','--detach',self.old)
+        self.events=[];self.fail=None;self.app_new=False;self.background=False;self.gate=None
+        self.fake_mounts=[{'Destination':'/data','Type':'volume','Name':'existing_data'},{'Destination':'/backups','Type':'volume','Name':'existing_backups'}]
+        self.patches=[patch.object(release,'run',side_effect=self.command),patch.object(release.shutil,'disk_usage',return_value=type('Disk',(),{'free':30*1024**3})())]
+        for item in self.patches:item.start()
+        self.updater=release.Release()
+    def tearDown(self):
+        self.updater.lock.close()
+        for item in reversed(self.patches):item.stop()
+        os.chdir(self.old_cwd);self.temporary.cleanup()
+    def command(self,*args,**kwargs):
+        args=list(map(str,args));self.events.append(args)
+        if args[0]=='git' or args[0]==release.sys.executable:return ORIGINAL_RUN(*args,**kwargs)
+        if args[0]=='curl':
+            if self.fail=='public':return '{"ok":false}'
+            return '{"ok":true}'
+        self.assertEqual(args[0],'docker')
+        if args[1]=='inspect':
+            bg=args[-1]=='bg';new=self.app_new and not bg
+            return json.dumps([{'Image':'sha256:background' if bg else 'sha256:new' if new else 'sha256:old',
+                'Config':{'Labels':{'com.docker.compose.project.working_dir':str(self.root),'com.docker.compose.project':'existing_project','com.docker.compose.project.config_files':str(self.root/'compose.yaml')},'Env':['AI_SERVICE_URL=','AI_USAGE_MODE=off','TELEGRAM_BOT_TOKEN=never-stored']},
+                'Mounts':self.fake_mounts,'State':{'Running':True,'Status':'running','Health':{'Status':'healthy'}}}])
+        if args[1]=='ps':
+            service=next((x for x in args if 'compose.service=' in x),'')
+            if 'background' in service:return 'bg' if self.background else ''
+            return 'app'
+        if args[1]=='exec':
+            if 'du' in args:return '1024\t/data'
+            if 'test' in args:return ''
+            if 'scripts/backup.ts' in args:return '/backups/20261215-test'
+            if '-e' in args:
+                code=args[args.index('-e')+1]
+                if 'PRAGMA user_version' in code:return '3'
+                if 'statfsSync' in code:return str(30*1024**3)
+                if code==release.GATE_JS:
+                    if args[-1]=='read':return json.dumps(self.gate)
+                    self.gate=None if args[-1]=='restore-null' else args[-1];return ''
+                if 'PUBLIC_URL' in code:return 'https://existing.example.test'
+                return ''
+        if args[1]=='compose':
+            if 'build' in args and self.fail=='build':raise release.ReleaseError('simulated build failure')
+            if 'check_limits.py' in ' '.join(args) and self.fail=='limits':raise release.ReleaseError('strict cgroup failed')
+            if 'up' in args:
+                if args[-1]=='background':self.background=True
+                if args[-1]=='app':
+                    override=json.loads(self.updater.override.read_text());self.app_new=override['services']['app']['image']!='sha256:old'
+            return ''
+        if args[1]=='stop':self.background=False
+        return ''
+    def test_update_disable_without_app_restart_and_manual_rollback(self):
+        self.updater.update(self.target)
+        self.assertTrue(self.app_new);self.assertEqual(self.gate,'1')
+        state=json.loads(self.updater.state_path.read_text())
+        self.assertEqual(state['status'],'active');self.assertNotIn('never-stored',json.dumps(state))
+        backup=next(i for i,e in enumerate(self.events) if 'scripts/backup.ts' in e)
+        checkout=next(i for i,e in enumerate(self.events) if e[:3]==['git','switch','--detach'] and self.target in e)
+        self.assertLess(backup,checkout)
+        before=sum('up' in e and e[-1]=='app' for e in self.events)
+        self.updater.disable();self.assertEqual(self.gate,'0');self.assertFalse(self.background)
+        self.assertEqual(before,sum('up' in e and e[-1]=='app' for e in self.events))
+        self.updater.enable();self.assertEqual(self.gate,'1');self.assertTrue(self.background)
+        self.assertEqual(before,sum('up' in e and e[-1]=='app' for e in self.events))
+        self.updater.restore();self.assertFalse(self.app_new);self.assertIsNone(self.gate)
+        self.assertEqual(ORIGINAL_RUN('git','rev-parse','HEAD'),self.old)
+        self.assertEqual((self.root/'.env').read_text(),'TELEGRAM_BOT_TOKEN=unchanged-fixture\n')
+        self.assertTrue((self.updater.directory/'operator.py').exists())
+        self.assertFalse((self.root/'scripts/release.py').exists())
+        self.assertFalse(any('down' in e or ('volume' in e and 'rm' in e) for e in self.events))
+    def test_dirty_configuration_aborts_without_backup_or_activation(self):
+        (self.root/'Caddyfile').write_text('local production changes')
+        with self.assertRaises(release.ReleaseError):self.updater.update(self.target)
+        self.assertFalse(any('scripts/backup.ts' in e or 'up' in e for e in self.events))
+        self.assertEqual((self.root/'Caddyfile').read_text(),'local production changes')
+
+    def test_real_node_gate_changes_only_its_setting(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as root:
+            db=sqlite3.connect(str(Path(root)/'store.sqlite'))
+            db.execute('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)')
+            db.execute("INSERT INTO settings VALUES('manager','unchanged_manager')");db.commit()
+            def gate(value):
+                return subprocess.check_output(['node','-e',release.GATE_JS,value],env={**os.environ,'DATA_DIR':root},text=True,stderr=subprocess.DEVNULL).strip()
+            self.assertEqual(gate('read'),'null')
+            gate('1');self.assertEqual(gate('read'),'"1"')
+            gate('0');self.assertEqual(gate('read'),'"0"')
+            gate('restore-null');self.assertEqual(gate('read'),'null')
+            self.assertEqual(db.execute('SELECT key,value FROM settings').fetchall(),[('manager','unchanged_manager')]);db.close()
+
+    def test_bad_limits_roll_back_before_app_replacement(self):
+        self.fail='limits'
+        with self.assertRaises(release.ReleaseError):self.updater.update(self.target)
+        self.assertFalse(self.app_new);self.assertFalse(self.background);self.assertIsNone(self.gate)
+        self.assertEqual(ORIGINAL_RUN('git','rev-parse','HEAD'),self.old)
+        self.assertEqual(json.loads(self.updater.state_path.read_text())['status'],'rolled_back')
+    def test_bad_public_health_rolls_back_running_image(self):
+        self.fail='public'
+        with self.assertRaises(release.ReleaseError):self.updater.update(self.target)
+        self.assertFalse(self.app_new);self.assertFalse(self.background)
+        self.assertEqual(ORIGINAL_RUN('git','rev-parse','HEAD'),self.old)
+    def test_failed_build_preserves_running_shop(self):
+        self.fail='build'
+        with self.assertRaises(release.ReleaseError):self.updater.update(self.target)
+        self.assertFalse(self.app_new);self.assertFalse(self.background)
+        self.assertFalse(any('stop' in e for e in self.events))
+
+if __name__=='__main__':unittest.main()

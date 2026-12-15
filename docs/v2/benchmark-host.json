@@ -1,0 +1,96 @@
+{
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "model_sha256": "309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8",
+  "onnx_threads": 1,
+  "results": [
+    {
+      "input": "public/images/shoe-white1.png",
+      "pixels": [2400, 3200],
+      "mode": "white",
+      "samples": [
+        {
+          "seconds": 1.561,
+          "cpu_seconds": 1.557
+        },
+        {
+          "seconds": 1.286,
+          "cpu_seconds": 1.285
+        },
+        {
+          "seconds": 1.315,
+          "cpu_seconds": 1.314
+        }
+      ],
+      "alpha_range": null,
+      "output_bytes": 214904,
+      "process_peak_mib": 411.8
+    },
+    {
+      "input": "public/images/shoe-white1.png",
+      "pixels": [2400, 3200],
+      "mode": "transparent",
+      "samples": [
+        {
+          "seconds": 1.795,
+          "cpu_seconds": 1.794
+        },
+        {
+          "seconds": 1.798,
+          "cpu_seconds": 1.797
+        },
+        {
+          "seconds": 2.042,
+          "cpu_seconds": 2.036
+        }
+      ],
+      "alpha_range": [0, 255],
+      "output_bytes": 299622,
+      "process_peak_mib": 470.7
+    },
+    {
+      "input": "public/images/coat.jpg",
+      "pixels": [2400, 3200],
+      "mode": "white",
+      "samples": [
+        {
+          "seconds": 1.366,
+          "cpu_seconds": 1.365
+        },
+        {
+          "seconds": 1.555,
+          "cpu_seconds": 1.553
+        },
+        {
+          "seconds": 1.385,
+          "cpu_seconds": 1.383
+        }
+      ],
+      "alpha_range": null,
+      "output_bytes": 300756,
+      "process_peak_mib": 471.4
+    },
+    {
+      "input": "public/images/coat.jpg",
+      "pixels": [2400, 3200],
+      "mode": "transparent",
+      "samples": [
+        {
+          "seconds": 1.963,
+          "cpu_seconds": 1.963
+        },
+        {
+          "seconds": 2.015,
+          "cpu_seconds": 2.014
+        },
+        {
+          "seconds": 2.072,
+          "cpu_seconds": 2.07
+        }
+      ],
+      "alpha_range": [0, 255],
+      "output_bytes": 405542,
+      "process_peak_mib": 471.6
+    }
+  ],
+  "note": "Host process measurements, not Docker CPU/memory enforcement or production VPS certification."
+}

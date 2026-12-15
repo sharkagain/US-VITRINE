@@ -12,6 +12,9 @@ const { app, store } = createApp({
   manager:
     process.env.TELEGRAM_MANAGER?.trim().replace(/^@/, '') || 'usmanagerus',
   botUsername: process.env.TELEGRAM_BOT_USERNAME || undefined,
+  aiServiceUrl: process.env.AI_SERVICE_URL || undefined,
+  aiUsageMode:
+    process.env.AI_USAGE_MODE === 'internal-test' ? 'internal-test' : undefined,
   allowDemo: process.env.ALLOW_DEMO === '1',
   production: process.env.NODE_ENV === 'production',
   seed: process.env.SEED_DEMO === '1' ? demoProducts : undefined,

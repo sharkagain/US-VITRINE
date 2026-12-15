@@ -816,3 +816,238 @@ describe('публичные заявки и прямой диалог мене�
       .expect(429);
   });
 });
+
+describe('изолированная обработка фотографий', () => {
+  it('не допускает гостя и сохраняет оригинал при выключенном ИИ', async () => {
+    const { app, agent, csrf } = await setup();
+    const uploaded = await upload(agent, csrf);
+    await request(app)
+      .post('/api/admin/images/process')
+      .send({ image: uploaded.body.url, background: 'white' })
+      .expect(401);
+    await agent
+      .post('/api/admin/images/process')
+      .send({ image: uploaded.body.url, background: 'white' })
+      .expect(403);
+    await agent
+      .post('/api/admin/images/process')
+      .set('X-CSRF-Token', csrf)
+      .send({ image: uploaded.body.url, background: 'white' })
+      .expect(503);
+    const source = (
+      await agent
+        .get('/api/admin/images/source')
+        .query({ image: uploaded.body.url })
+        .expect(200)
+    ).body;
+    expect(source).toEqual({
+      source: uploaded.body.url,
+      enabled: false,
+      usageMode: 'internal-test',
+    });
+    await request(app).get(uploaded.body.url).expect(200);
+    await agent
+      .post('/api/admin/images/process')
+      .set('X-CSRF-Token', csrf)
+      .send({ image: '/etc/passwd', background: 'white' })
+      .expect(400);
+  });
+  it('сохраняет alpha и связь с оригиналом, включая backup/restore; при недоступности сервиса не меняет товар', async () => {
+    // Deterministic transport fixture, not a model-quality or memory benchmark.
+    const { createServer } = await import('node:http');
+    const transparent = await sharp({
+      create: {
+        width: 64,
+        height: 64,
+        channels: 4,
+        background: { r: 20, g: 40, b: 60, alpha: 0.5 },
+      },
+    })
+      .webp()
+      .toBuffer();
+    let hold = false;
+    let releaseReply: () => void = () => {};
+    let arrived: () => void = () => {};
+    const processor = createServer((req, res) => {
+      req.resume();
+      req.on('end', () => {
+        const reply = () => {
+          res.writeHead(200, { 'Content-Type': 'image/webp' });
+          res.end(transparent);
+        };
+        if (hold) {
+          releaseReply = reply;
+          arrived();
+        } else reply();
+      });
+    });
+    await new Promise<void>((resolve) =>
+      processor.listen(0, '127.0.0.1', resolve),
+    );
+    cleanups.push(
+      () => new Promise<void>((resolve) => processor.close(() => resolve())),
+    );
+    const { agent, csrf, config, directory } = await setup();
+    const connected = createApp({
+      ...config,
+      aiUsageMode: 'internal-test',
+      aiServiceUrl: `http://127.0.0.1:${(processor.address() as { port: number }).port}`,
+    });
+    cleanups.push(() => connected.store.close());
+    const uploadResult = await upload(agent, csrf);
+    const authenticated = request.agent(connected.app);
+    const auth = (
+      await authenticated
+        .post('/api/auth/telegram')
+        .send({ initData: signInitData() })
+        .expect(200)
+    ).body;
+    const result = (
+      await authenticated
+        .post('/api/admin/images/process')
+        .set('X-CSRF-Token', auth.csrfToken)
+        .send({ image: uploadResult.body.url, background: 'transparent' })
+        .expect(201)
+    ).body;
+    expect(result.source).toBe(uploadResult.body.url);
+    const bytes = await readFile(
+      path.join(config.dataDir, result.url.slice(1)),
+    );
+    expect((await sharp(bytes).metadata()).hasAlpha).toBe(true);
+    expect(
+      (
+        await authenticated
+          .get('/api/admin/images/source')
+          .query({ image: result.url })
+      ).body.source,
+    ).toBe(uploadResult.body.url);
+    await authenticated
+      .post('/api/admin/products')
+      .set('X-CSRF-Token', auth.csrfToken)
+      .send(input(result.url))
+      .expect(409);
+    const draft = (
+      await authenticated
+        .post('/api/admin/products')
+        .set('X-CSRF-Token', auth.csrfToken)
+        .send({ ...input(result.url), published: false })
+        .expect(201)
+    ).body;
+    await authenticated
+      .put(`/api/admin/products/${draft.id}`)
+      .set('X-CSRF-Token', auth.csrfToken)
+      .send({ ...input(result.source), version: draft.version })
+      .expect(200);
+    connected.store.setSetting('ai_internal_enabled', '0');
+    expect(
+      (
+        await authenticated
+          .get('/api/admin/images/source')
+          .query({ image: result.url })
+      ).body.enabled,
+    ).toBe(false);
+    await authenticated
+      .post('/api/admin/images/process')
+      .set('X-CSRF-Token', auth.csrfToken)
+      .send({ image: result.source, background: 'white' })
+      .expect(503);
+    connected.store.setSetting('ai_internal_enabled', '1');
+    const noMode = createApp({
+      ...config,
+      aiServiceUrl: 'http://127.0.0.1:9000',
+    });
+    cleanups.push(() => noMode.store.close());
+    expect(
+      (
+        await request(noMode.app)
+          .get('/api/admin/images/source')
+          .set('Authorization', `Bearer ${auth.sessionToken}`)
+          .query({ image: result.url })
+      ).body.enabled,
+    ).toBe(false);
+    hold = true;
+    const reached = new Promise<void>((resolve) => {
+      arrived = resolve;
+    });
+    const first = authenticated
+      .post('/api/admin/images/process')
+      .set('X-CSRF-Token', auth.csrfToken)
+      .send({ image: result.source, background: 'white' })
+      .then((response) => response);
+    await reached;
+    await authenticated
+      .post('/api/admin/images/process')
+      .set('X-CSRF-Token', auth.csrfToken)
+      .send({ image: result.source, background: 'white' })
+      .expect(429);
+    releaseReply();
+    expect((await first).status).toBe(201);
+    hold = false;
+    const p = connected.store.write({ ...input(result.url), published: false });
+    const backup = await makeBackup(
+      config.dataDir,
+      path.join(directory, 'ai-backup'),
+    );
+    const target = path.join(directory, 'ai-restored');
+    await restoreBackup(backup, target);
+    const restored = new Store(target);
+    cleanups.push(() => restored.close());
+    expect(restored.get(p.id)?.images).toEqual([result.url]);
+    expect(await readFile(path.join(target, result.source.slice(1)))).toEqual(
+      await readFile(path.join(config.dataDir, result.source.slice(1))),
+    );
+    expect(
+      restored.db
+        .prepare('SELECT source FROM image_variants WHERE path=?')
+        .get(result.url),
+    ).toMatchObject({ source: result.source });
+    await new Promise<void>((resolve) => processor.close(() => resolve()));
+    await authenticated
+      .post('/api/admin/images/process')
+      .set('X-CSRF-Token', auth.csrfToken)
+      .send({ image: result.url, background: 'white' })
+      .expect(503);
+    expect(connected.store.get(p.id)?.images).toEqual([result.url]);
+  });
+});
+
+it('дополняет существующую SQLite v3 без изменения товаров и настроек и без повышения версии', async () => {
+  const directory = await mkdtemp(
+    path.join(os.tmpdir(), 'vitrina-v3-extension-'),
+  );
+  cleanups.push(() => rm(directory, { recursive: true, force: true }));
+  const db = new DatabaseSync(path.join(directory, 'store.sqlite'));
+  db.exec(
+    'CREATE TABLE products(id TEXT PRIMARY KEY,sku TEXT UNIQUE NOT NULL,data TEXT NOT NULL);CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);PRAGMA user_version=3;',
+  );
+  const p = {
+    ...demoProducts[0],
+    id: 'existing-commercial',
+    sku: 'EXISTING-123',
+    isDemo: false,
+    price: 76543,
+    stock: { '42': 7 },
+  };
+  db.prepare('INSERT INTO products(id,sku,data) VALUES(?,?,?)').run(
+    p.id,
+    p.sku,
+    JSON.stringify(p),
+  );
+  db.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(
+    'manager',
+    'existing_manager',
+  );
+  db.close();
+  const extended = new Store(directory);
+  cleanups.push(() => extended.close());
+  expect(extended.get(p.id)).toEqual(p);
+  expect(extended.setting('manager')).toBe('existing_manager');
+  expect(extended.db.prepare('PRAGMA user_version').get()).toMatchObject({
+    user_version: 3,
+  });
+  expect(
+    extended.db
+      .prepare("SELECT name FROM sqlite_master WHERE name='image_variants'")
+      .get(),
+  ).toBeTruthy();
+});

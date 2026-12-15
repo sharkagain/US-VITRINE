@@ -11,3 +11,5 @@ docs/screenshots
 
 tests
 **/*.test.ts
+ai/models
+ai/__pycache__

@@ -31,7 +31,7 @@ test('сотрудник добавляет, редактирует товар, 
   });
   expect(auth.ok()).toBe(true);
   const session = await auth.json();
-  const directory = path.resolve('docs/screenshots');
+  const directory = path.resolve('docs/screenshots/v2');
   await mkdir(directory, { recursive: true });
   const capture = async (name: string) => {
     const png = await page.screenshot({
@@ -194,4 +194,102 @@ test('сотрудник добавляет, редактирует товар, 
   await expect(page.getByText('Товар удалён', { exact: true })).toBeVisible();
   await expect(page.locator('.admin-card')).toHaveCount(0);
   // Leave isolated API clean for the Telegram checkout scenario.
+});
+
+test('локальный ИИ: сравнение, подтверждение, alpha, возврат оригинала и отмена', async ({
+  page,
+}) => {
+  test.skip(
+    !process.env.AI_SERVICE_URL ||
+      process.env.AI_USAGE_MODE !== 'internal-test',
+    'Нужен запущенный настоящий CPU-сервис; не подменяем модель',
+  );
+  const auth = await page.request.post('/api/auth/telegram', {
+    data: { initData: testInitData() },
+  });
+  expect(auth.ok()).toBe(true);
+  await page.goto('/#admin');
+  await page
+    .getByRole('button', { name: 'Добавить товар', exact: true })
+    .click();
+  await page
+    .getByLabel('Фотографии товара', { exact: true })
+    .setInputFiles('public/images/shoe-white1.png');
+  await expect(page.locator('.photo-list img')).toHaveCount(1);
+  const source = await page.locator('.photo-list img').getAttribute('src');
+  await page.getByRole('button', { name: 'Обработать фото 1' }).click();
+  const panel = page.getByRole('dialog', { name: 'Обработка фотографии' });
+  await expect(panel).toBeVisible();
+  await expect(
+    panel.getByRole('button', { name: 'Удалить фон — белый', exact: true }),
+  ).toBeEnabled();
+  await page.screenshot({
+    path: 'docs/screenshots/v2/photo-processing.png',
+    animations: 'disabled',
+  });
+  await panel
+    .getByRole('button', { name: 'Удалить фон — прозрачный', exact: true })
+    .click();
+  await expect(panel.getByAltText('Результат обработки')).toHaveAttribute(
+    'src',
+    /-a2\.webp$/,
+    { timeout: 45000 },
+  );
+  const variant = await panel
+    .getByAltText('Результат обработки')
+    .getAttribute('src');
+  await page.screenshot({
+    path: 'docs/screenshots/v2/photo-comparison.png',
+    animations: 'disabled',
+  });
+  // The product form keeps its source until explicit confirmation.
+  await expect(page.locator('.photo-list img')).toHaveAttribute('src', source!);
+  await panel
+    .getByRole('button', { name: 'Применить фотографию', exact: true })
+    .click();
+  await expect(page.locator('.photo-list img')).toHaveAttribute(
+    'src',
+    variant!,
+  );
+  await page.getByRole('button', { name: 'Обработать фото 1' }).click();
+  await expect(panel.getByAltText('Оригинал фотографии')).toHaveAttribute(
+    'src',
+    source!,
+  );
+  await panel.getByRole('button', { name: 'Оригинал', exact: true }).click();
+  await panel
+    .getByRole('button', { name: 'Применить фотографию', exact: true })
+    .click();
+  await expect(page.locator('.photo-list img')).toHaveAttribute('src', source!);
+  await page.getByRole('button', { name: 'Обработать фото 1' }).click();
+  await panel
+    .getByRole('button', { name: 'Удалить фон — белый', exact: true })
+    .click();
+  await expect(panel.getByAltText('Результат обработки')).toHaveAttribute(
+    'src',
+    /-a1\.webp$/,
+    { timeout: 45000 },
+  );
+  await panel.getByRole('button', { name: 'Отмена', exact: true }).click();
+  await expect(page.locator('.photo-list img')).toHaveAttribute('src', source!);
+  expect((await page.request.get(source!)).ok()).toBe(true);
+  await page.route('**/api/admin/images/process', (r) =>
+    r.fulfill({
+      status: 503,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'ИИ временно недоступен' }),
+    }),
+  );
+  await page.getByRole('button', { name: 'Обработать фото 1' }).click();
+  await panel
+    .getByRole('button', { name: 'Удалить фон — белый', exact: true })
+    .click();
+  await expect(panel.getByRole('alert')).toHaveText('ИИ временно недоступен');
+  await expect(
+    panel.getByRole('button', { name: 'Оригинал', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(panel.getByAltText('Результат обработки')).toHaveAttribute(
+    'src',
+    source!,
+  );
 });

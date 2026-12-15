@@ -118,7 +118,7 @@ test('три входа под заказ, кодирование запроса
     ).searchParams.get('text'),
   ).toContain('Поисковый запрос: модель & + #42 🖤');
   await page.screenshot({
-    path: 'docs/screenshots/search-empty.png',
+    path: 'docs/screenshots/v2/search-empty.png',
     fullPage: false,
     animations: 'disabled',
   });
@@ -140,9 +140,14 @@ test('три входа под заказ, кодирование запроса
     .getByRole('navigation')
     .getByRole('button', { name: /Корзина/ })
     .click();
+  for (const control of await page.locator('.quantity button').all()) {
+    const bounds = await control.boundingBox();
+    expect(bounds!.width).toBeGreaterThanOrEqual(44);
+    expect(bounds!.height).toBeGreaterThanOrEqual(44);
+  }
   await page.locator('.toast').waitFor({ state: 'hidden' });
   await page.screenshot({
-    path: 'docs/screenshots/cart.png',
+    path: 'docs/screenshots/v2/cart.png',
     fullPage: false,
     animations: 'disabled',
   });
@@ -186,7 +191,7 @@ test('три входа под заказ, кодирование запроса
     device.locator('.snapshot-item').locator('button,input'),
   ).toHaveCount(0);
   await device.screenshot({
-    path: 'docs/screenshots/order.png',
+    path: 'docs/screenshots/v2/order.png',
     fullPage: false,
     animations: 'disabled',
   });

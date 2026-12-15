@@ -1,0 +1,33 @@
+# Explicit opt-in; production compose.yaml remains unchanged.
+services:
+  app:
+    environment:
+      AI_SERVICE_URL: http://background:9000
+      AI_USAGE_MODE: internal-test
+    networks:
+      - default
+      - ai_internal
+  background:
+    profiles: [ai]
+    build:
+      context: .
+      dockerfile: ai/Dockerfile
+    restart: unless-stopped
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 0.5
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 32
+    environment:
+      MODEL_PATH: /models/u2netp.onnx
+    volumes:
+      - ./ai/models:/models:ro
+    tmpfs:
+      - /tmp:size=32m
+    networks:
+      - ai_internal
+networks:
+  ai_internal:
+    internal: true

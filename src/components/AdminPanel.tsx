@@ -3,6 +3,7 @@ import { NO_SIZE, type Product, type Session } from '../../shared/types';
 import { api } from '../api';
 import { money } from '../catalog';
 import { ProductImage } from './ProductImage';
+import { PhotoProcessor } from './PhotoProcessor';
 
 type AdminData = {
   products: Product[];
@@ -43,6 +44,10 @@ export function AdminPanel({
   session: Session;
   onClose: () => void;
 }) {
+  const [processingPhoto, setProcessingPhoto] = useState<{
+    image: string;
+    index: number;
+  } | null>(null);
   const [data, setData] = useState<AdminData>({
       products: [],
       brands: [],
@@ -234,6 +239,20 @@ export function AdminPanel({
   );
   return (
     <section className="admin">
+      {processingPhoto && (
+        <PhotoProcessor
+          image={processingPhoto.image}
+          onClose={() => setProcessingPhoto(null)}
+          onApply={(url) =>
+            setDraft((d) => ({
+              ...d,
+              images: d.images.map((image, index) =>
+                index === processingPhoto.index ? url : image,
+              ),
+            }))
+          }
+        />
+      )}
       <div className="row">
         <h2>
           {editing !== undefined
@@ -298,6 +317,13 @@ export function AdminPanel({
             {draft.images.map((image, index) => (
               <div key={image}>
                 <ProductImage src={image} alt={`Фото ${index + 1}`} />
+                <button
+                  type="button"
+                  onClick={() => setProcessingPhoto({ image, index })}
+                  aria-label={`Обработать фото ${index + 1}`}
+                >
+                  Обработать
+                </button>
                 <button
                   type="button"
                   aria-label={`Удалить фото ${index + 1}`}
