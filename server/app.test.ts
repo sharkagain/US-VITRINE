@@ -843,7 +843,7 @@ describe('изолированная обработка фотографий', (
     expect(source).toEqual({
       source: uploaded.body.url,
       enabled: false,
-      usageMode: 'internal-test',
+      usageMode: 'local',
     });
     await request(app).get(uploaded.body.url).expect(200);
     await agent
@@ -925,7 +925,7 @@ describe('изолированная обработка фотографий', (
       .post('/api/admin/products')
       .set('X-CSRF-Token', auth.csrfToken)
       .send(input(result.url))
-      .expect(409);
+      .expect(201);
     const draft = (
       await authenticated
         .post('/api/admin/products')
@@ -936,8 +936,10 @@ describe('изолированная обработка фотографий', (
     await authenticated
       .put(`/api/admin/products/${draft.id}`)
       .set('X-CSRF-Token', auth.csrfToken)
-      .send({ ...input(result.source), version: draft.version })
+      .send({ ...input(result.url), version: draft.version })
       .expect(200);
+    expect(connected.store.get(draft.id)?.published).toBe(true);
+    expect(connected.store.get(draft.id)?.images).toEqual([result.url]);
     connected.store.setSetting('ai_internal_enabled', '0');
     expect(
       (

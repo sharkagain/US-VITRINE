@@ -258,7 +258,7 @@ it('size attributes and variant grouping require explicit mapping; modifiers nev
   expect(t.store.list()).toHaveLength(1);
   expect(t.store.list()[0].stock).toEqual({ M: 2, L: 2 });
 });
-it('unlicensed AI results remain internal and are never published; outage preserves originals and API state', async () => {
+it('AI outage preserves originals and API state', async () => {
   const t = await setup(1);
   t.service.saveConfig({
     ...t.service.config(),
@@ -269,7 +269,7 @@ it('unlicensed AI results remain internal and are never published; outage preser
   for (let i = 0; i < 20; i++) await t.service.tick();
   expect(t.store.list()).toHaveLength(1);
   expect(t.store.list()[0].images[0]).not.toMatch(/-a1\.webp$/);
-  expect(t.service.status().ml.commercial).toBe(false);
+  expect(t.service.status().ml.commercial).toBe(true);
   expect(
     t.service.status().runs.some((r) => r.error === 'ml_original_fallback'),
   ).toBe(true);
@@ -304,12 +304,12 @@ it('resumes persisted scan after restart without duplicating products and includ
     restored.close();
   }
 });
-it('successful internal inference is stored separately and never used by a commercial product', async () => {
+it('successful inference is published while the original is preserved', async () => {
   const t = await setup(1);
   const output = await sharp(t.source).webp().toBuffer();
   const fakeML = {
-    id: 'synthetic-internal',
-    commercialLicense: null,
+    id: 'synthetic-local',
+    publicationAllowed: true,
     process: async () => output,
   };
   const service = new SabyService(t.store, t.client, fakeML);
@@ -326,7 +326,8 @@ it('successful internal inference is stored separately and never used by a comme
     ai_path: string;
   };
   expect(media.ai_path).toMatch(/a1\.webp$/);
-  expect(t.store.list()[0].images).toEqual([media.optimized]);
+  expect(t.store.list()[0].images).toEqual([media.ai_path]);
+  expect(t.store.list()[0].published).toBe(true);
   expect(await readFile(path.join(t.dir, media.original.slice(1)))).toEqual(
     t.source,
   );
@@ -388,7 +389,7 @@ it('still blocks the sold last item when a new source price is missing; preserve
   expect(next.stock[NO_SIZE]).toBe(0);
   expect(t.service.info(p.id)?.issue).toBe('price_review');
 });
-it('cannot publish a local internal-AI photo through source synchronization, even when it came from a demo draft', async () => {
+it('source synchronization preserves a locally selected AI photo', async () => {
   const t = await setup(1);
   t.service.begin('test');
   await t.drain();
@@ -417,8 +418,8 @@ it('cannot publish a local internal-AI photo through source synchronization, eve
   const synced = t.store.get(p.id)!;
   expect(synced.images).toEqual([variant]);
   expect(synced.isDemo).toBe(false);
-  expect(synced.published).toBe(false);
-  expect(t.service.info(p.id)?.issue).toBe('ml_license_review');
+  expect(synced.published).toBe(true);
+  expect(t.service.info(p.id)?.issue).toBeNull();
 });
 it('retries with a corrected response adapter but refuses changing the source or currency halfway through a run', async () => {
   const t = await setup(1);
