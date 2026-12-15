@@ -25,7 +25,7 @@ export const catalogueRecord = z.object({
   name: z.string().max(1000),
   article: z.string().max(256).nullish(),
   nomNumber: z.string().max(256).optional(),
-  cost: z.number().finite().nonnegative().optional(),
+  cost: z.number().finite().nonnegative().nullish(),
   balance: z.string().max(80).optional(),
   images: z.array(z.string().max(4096)).max(50).optional(),
   attributes: z
@@ -48,6 +48,15 @@ export const catalogueRecord = z.object({
   modifiers: z.array(z.unknown()).max(100).optional(),
 });
 export type SourceItem = z.infer<typeof catalogueRecord>;
+// Both production and VPS diagnostics use this conversion. Missing is unknown,
+// including in kopeck mode: never let JavaScript coerce null / 100 to zero.
+export function cataloguePrice(
+  cost: SourceItem['cost'],
+  unit: 'rubles' | 'kopecks' | null,
+) {
+  if (cost == null || unit === null) return null;
+  return unit === 'kopecks' ? cost / 100 : cost;
+}
 export type Rule = {
   path: string[];
   match?: { field: string; equals: string };

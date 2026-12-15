@@ -21,6 +21,7 @@ import { SabyClient } from './client';
 import {
   at,
   catalogueRecord,
+  cataloguePrice,
   configSchema,
   defaultConfig,
   diagnostic,
@@ -1290,12 +1291,7 @@ export class SabyService {
         issue('variant_mapping_review');
         return;
       }
-      const cost =
-        item.cost === undefined || !c.costUnit
-          ? null
-          : c.costUnit === 'kopecks'
-            ? item.cost / 100
-            : item.cost;
+      const cost = cataloguePrice(item.cost, c.costUnit);
       if (
         cost === null ||
         !Number.isFinite(cost) ||

@@ -3,6 +3,7 @@
 import { SabyClient } from '../server/saby/client';
 import {
   catalogueRecord,
+  cataloguePrice,
   defaultConfig,
   rows,
   hasMore,
@@ -26,6 +27,7 @@ let pages = 0,
   unknown = 0,
   photos = 0,
   photoFailures = 0;
+let missingPrices = 0;
 let minPrice = Infinity,
   maxPrice = 0,
   fractionalPrices = 0,
@@ -91,11 +93,12 @@ try {
         seen.set(item.id, item.externalId);
         external.add(item.externalId);
         ids.push(item.id);
-        if (item.cost !== undefined) {
-          minPrice = Math.min(minPrice, item.cost);
-          maxPrice = Math.max(maxPrice, item.cost);
-          if (!Number.isInteger(item.cost)) fractionalPrices++;
-        }
+        const cost = cataloguePrice(item.cost, config.costUnit);
+        if (cost !== null) {
+          minPrice = Math.min(minPrice, cost);
+          maxPrice = Math.max(maxPrice, cost);
+          if (!Number.isInteger(cost)) fractionalPrices++;
+        } else missingPrices++;
         // Bounded download sample; use the production downloader and its redirect/token protections.
         for (const fragment of (item.images ?? []).slice(0, 2)) {
           if (photos + photoFailures >= 10) break;
@@ -159,6 +162,7 @@ try {
       minCost: minPrice === Infinity ? null : minPrice,
       maxCost: maxPrice,
       fractionalPrices,
+      missingPrices,
       photos,
       photoFailures,
       anonymousPhotos,

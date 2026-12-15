@@ -82,6 +82,7 @@ async function setup(count = 6) {
                   id: 10000,
                   name: 'Аксессуары',
                   isParent: true,
+                  cost: null,
                   hierarchicalId: 10,
                 },
               ]
@@ -381,20 +382,23 @@ it('fences a cancelled catalogue request before persisting returned source data'
     t.store.db.prepare('SELECT COUNT(*) n FROM saby_stage').get(),
   ).toMatchObject({ n: 0 });
 });
-it('still blocks the sold last item when a new source price is missing; preserves last confirmed price and marks review', async () => {
-  const t = await setup(1);
-  t.service.begin('test');
-  await t.drain();
-  const p = t.store.list()[0];
-  t.setItems([{ ...item(1), cost: undefined }]);
-  t.setStock(0);
-  t.service.begin('full', true);
-  await t.drain();
-  const next = t.store.get(p.id)!;
-  expect(next.price).toBe(p.price);
-  expect(next.stock[NO_SIZE]).toBe(0);
-  expect(t.service.info(p.id)?.issue).toBe('price_review');
-});
+it.each([undefined, null])(
+  'preserves confirmed price and applies zero stock when source cost is %s',
+  async (cost) => {
+    const t = await setup(1);
+    t.service.begin('test');
+    await t.drain();
+    const p = t.store.list()[0];
+    t.setItems([{ ...item(1), cost }]);
+    t.setStock(0);
+    t.service.begin('full', true);
+    await t.drain();
+    const next = t.store.get(p.id)!;
+    expect(next.price).toBe(p.price);
+    expect(next.stock[NO_SIZE]).toBe(0);
+    expect(t.service.info(p.id)?.issue).toBe('price_review');
+  },
+);
 it('source synchronization preserves a locally selected AI photo', async () => {
   const t = await setup(1);
   t.service.begin('test');

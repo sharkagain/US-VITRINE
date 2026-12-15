@@ -1,6 +1,7 @@
 import { it, expect } from 'vitest';
 import {
   catalogueRecord,
+  cataloguePrice,
   defaultConfig,
   rows,
   hasMore,
@@ -48,4 +49,33 @@ it('accepts same-origin image paths without authorizing other domains', () => {
   ])
     expect(imageUrl(fragment)).toBe('https://api.sbis.ru/retail/images/a.jpg');
   expect(() => imageUrl('https://other.example/retail/images/a.jpg')).toThrow();
+});
+
+it('accepts a real folder with null cost in the parser used by import and diagnostics', () => {
+  const folder = {
+    id: 10000,
+    name: 'Обувь',
+    isParent: true,
+    cost: null,
+    article: null,
+    published: null,
+    hierarchicalId: 10,
+  };
+  const page = { nomenclatures: [folder], outcome: { hasMore: false } };
+  const parsed = rows(page, 'catalogue', defaultConfig()).map((v) =>
+    catalogueRecord.parse(v),
+  );
+  expect(parsed[0]).toMatchObject(folder);
+  expect(catalogueRecord.safeParse(folder).success).toBe(true);
+  expect(parsed[0].cost).toBeNull();
+});
+it.each([null, undefined])(
+  'keeps absent cost %s unknown in both currency modes',
+  (cost) => {
+    expect(cataloguePrice(cost, 'rubles')).toBeNull();
+    expect(cataloguePrice(cost, 'kopecks')).toBeNull();
+  },
+);
+it('preserves real fractional ruble prices', () => {
+  expect(cataloguePrice(10990.99, 'rubles')).toBe(10990.99);
 });
