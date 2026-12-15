@@ -137,10 +137,10 @@ async function setup(count = 6) {
   async function drain(n = 3000) {
     for (let i = 0; i < n; i++) {
       await service.tick();
-      const active = service
-        .status()
-        .runs.filter((r) => r.status === 'running');
-      if (!active.length) return;
+      const active = store.db
+        .prepare("SELECT 1 FROM saby_runs WHERE status='running' LIMIT 1")
+        .get();
+      if (!active) return;
     }
     throw Error('Queue did not settle');
   }

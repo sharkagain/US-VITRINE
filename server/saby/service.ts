@@ -441,8 +441,9 @@ export class SabyService {
       imported: counts(
         'SELECT COUNT(*) n FROM saby_groups WHERE product_id IS NOT NULL',
       ),
-      published: this.store.list().filter((p) => p.published && this.info(p.id))
-        .length,
+      published: counts(
+        "SELECT COUNT(*) n FROM products p JOIN saby_groups g ON g.product_id=p.id WHERE json_extract(p.data,'$.published')=1",
+      ),
       photos: counts('SELECT COUNT(*) n FROM saby_media'),
       processed: counts(
         'SELECT COUNT(*) n FROM saby_media WHERE ai_path IS NOT NULL',
