@@ -1,3 +1,4 @@
+import { SabyError } from './contracts';
 import { lookup } from 'node:dns/promises';
 import { BlockList, isIP } from 'node:net';
 import { request, type RequestOptions } from 'node:https';
@@ -74,6 +75,7 @@ export class PhotoDownloader {
   async get(
     value: string,
     options: {
+      accessToken?: string;
       etag?: string;
       lastModified?: string;
       signal?: AbortSignal;
@@ -108,10 +110,18 @@ export class PhotoDownloader {
           Accept:
             'image/jpeg,image/png,image/webp,image/avif,image/heif,image/heic',
         };
+        if (options.accessToken) {
+          if (
+            url.origin !== 'https://api.sbis.ru' ||
+            !url.pathname.startsWith('/retail/')
+          )
+            return reject(new Error('Photo authentication origin rejected'));
+          headers['X-SBISAccessToken'] = options.accessToken;
+        }
         if (options.etag) headers['If-None-Match'] = options.etag;
         if (options.lastModified)
           headers['If-Modified-Since'] = options.lastModified;
-        // Never forwards SBIS tokens/cookies, including across redirects. Only
+        // SBIS token is opt-in, exact-origin only, with all redirects rejected. No cookies. Only
         // image URLs actually documented by Saby may enter the caller's allowlist.
         const req = this.transport(
           url,
@@ -137,6 +147,12 @@ export class PhotoDownloader {
           (response) => {
             const status = response.statusCode ?? 0;
             if ([301, 302, 303, 307, 308].includes(status)) {
+              if (options.accessToken) {
+                response.destroy();
+                return reject(
+                  new Error('Authenticated photo redirect rejected'),
+                );
+              }
               const location = response.headers.location;
               response.destroy();
               if (!location)
@@ -150,6 +166,27 @@ export class PhotoDownloader {
               return resolve({
                 response: { status: 304, bytes: Buffer.alloc(0) },
               });
+            }
+            if (status === 401 || status === 403 || status === 429) {
+              response.destroy();
+              const retry = String(response.headers['retry-after'] ?? '60');
+              const ms = /^\d+$/.test(retry)
+                ? Number(retry) * 1000
+                : Date.parse(retry) - Date.now();
+              return reject(
+                new SabyError(
+                  status === 401
+                    ? 'unauthorized'
+                    : status === 403
+                      ? 'permission'
+                      : 'rate_limit',
+                  status === 429
+                    ? Number.isFinite(ms)
+                      ? Math.min(86400000, Math.max(1000, ms))
+                      : 60000
+                    : 0,
+                ),
+              );
             }
             const length = Number(response.headers['content-length'] ?? 0);
             if (

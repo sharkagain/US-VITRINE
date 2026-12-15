@@ -1,0 +1,422 @@
+// SYNTHETIC adapter fixtures, not a recording or confirmation of a real Saby account.
+import { it, expect, afterEach, vi } from 'vitest';
+import { mkdtemp, writeFile, rm, readFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import sharp from 'sharp';
+import { Store } from '../database';
+import { SabyClient } from './client';
+import { SabyService } from './service';
+import { defaultConfig, digest, type SourceItem } from './contracts';
+import { NO_SIZE } from '../../shared/types';
+const cleanups: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const fn of cleanups.splice(0).reverse()) await fn();
+});
+const uuid = (i: number) =>
+  `10000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+const item = (i: number): SourceItem => ({
+  id: i,
+  externalId: uuid(i),
+  name: `Синтетический товар ${i}`,
+  article: `SOURCE-${i}`,
+  cost: 1000 + i,
+  images: ['images/synthetic.jpg'],
+  hierarchicalParent: 10,
+  isParent: false,
+  published: true,
+  attributes: [],
+  modifiers: [{ size: 'DO NOT USE' }],
+});
+async function setup(count = 6) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'saby-service-'));
+  cleanups.push(() => rm(dir, { recursive: true, force: true }));
+  const store = new Store(dir);
+  cleanups.push(() => store.close());
+  let items = Array.from({ length: count }, (_, i) => item(i + 1)),
+    stock = 2,
+    broken = false;
+  let photoCalls = 0;
+  const source = await sharp({
+    create: { width: 64, height: 64, channels: 3, background: 'white' },
+  })
+    .jpeg()
+    .toBuffer();
+  const file = path.join(dir, 'credentials');
+  await writeFile(
+    file,
+    JSON.stringify({
+      app_client_id: 'synthetic',
+      app_secret: 'synthetic',
+      secret_key: 'synthetic',
+    }),
+    { mode: 0o600 },
+  );
+  const client = new SabyClient(
+    file,
+    async (url) => {
+      const u = new URL(url);
+      if (u.pathname.includes('oauth'))
+        return new Response(JSON.stringify({ token: 'synthetic-token' }));
+      if (u.pathname.endsWith('/balances')) {
+        const ids = JSON.parse(
+          u.searchParams.get('nomenclatures')!,
+        ) as number[];
+        return new Response(
+          JSON.stringify({
+            syntheticRows: ids
+              .slice(broken ? 1 : 0)
+              .map((id) => ({ nomenclature: id, balance: stock })),
+          }),
+        );
+      }
+      if (u.pathname.endsWith('/list')) {
+        const page = Number(u.searchParams.get('page')),
+          folder = u.searchParams.get('folder');
+        const data =
+          folder === null
+            ? [
+                {
+                  id: 10000,
+                  name: 'Аксессуары',
+                  isParent: true,
+                  hierarchicalId: 10,
+                },
+              ]
+            : items.slice(page * 25, (page + 1) * 25);
+        return new Response(
+          JSON.stringify({
+            syntheticRows: data,
+            outcome: folder === null ? false : (page + 1) * 25 < items.length,
+          }),
+        );
+      }
+      throw Error('Unmocked official endpoint');
+    },
+    0,
+  );
+  vi.spyOn(client, 'photo').mockImplementation(
+    async (_url, _config, validators) => {
+      photoCalls++;
+      return validators?.etag
+        ? { status: 304 as const, bytes: Buffer.alloc(0) }
+        : { status: 200 as const, bytes: source, etag: 'synthetic-etag' };
+    },
+  );
+  const service = new SabyService(store, client);
+  service.saveConfig({
+    ...defaultConfig(),
+    pointId: 1,
+    priceListId: 2,
+    companyId: 3,
+    warehouseId: 4,
+    firstPage: 0,
+    arrayEncoding: 'json',
+    costUnit: 'rubles',
+    imageAuth: 'none',
+    arrayPaths: { catalogue: ['syntheticRows'], balances: ['syntheticRows'] },
+    noSizeCategories: [10],
+    autoPublish: true,
+  });
+  async function drain(n = 3000) {
+    for (let i = 0; i < n; i++) {
+      await service.tick();
+      const active = service
+        .status()
+        .runs.filter((r) => r.status === 'running');
+      if (!active.length) return;
+    }
+    throw Error('Queue did not settle');
+  }
+  return {
+    dir,
+    store,
+    service,
+    client,
+    drain,
+    source,
+    get photoCalls() {
+      return photoCalls;
+    },
+    setItems: (value: SourceItem[]) => {
+      items = value;
+    },
+    setStock: (n: number) => {
+      stock = n;
+    },
+    setBroken: () => {
+      broken = true;
+    },
+  };
+}
+it('previews nested paginated catalogue, test-imports five only, then idempotently imports 300; preserves SKU and original', async () => {
+  const t = await setup(300);
+  const version = t.store.db.prepare('PRAGMA user_version').get();
+  t.service.begin('preview');
+  await t.drain();
+  expect(t.store.list()).toHaveLength(0);
+  expect(t.service.status().runs[0].found).toBe(300);
+  t.service.begin('test');
+  await t.drain();
+  expect(t.store.list()).toHaveLength(5);
+  expect(t.service.status().found).toBe(5);
+  const first = t.store.list()[0];
+  expect(first.stock[NO_SIZE]).toBe(2);
+  expect(first.sizes).toEqual([]);
+  expect(t.photoCalls).toBe(1);
+  t.service.begin('full', true);
+  await t.drain();
+  expect(t.store.list()).toHaveLength(300);
+  expect(t.store.get(first.id)?.sku).toBe(first.sku);
+  expect(t.photoCalls).toBe(2);
+  const media = t.store.db.prepare('SELECT original FROM saby_media').get() as {
+    original: string;
+  };
+  expect(await readFile(path.join(t.dir, media.original.slice(1)))).toEqual(
+    t.source,
+  );
+  expect(t.store.db.prepare('PRAGMA user_version').get()).toEqual(version);
+  t.service.begin('full', true);
+  await t.drain();
+  expect(t.store.list()).toHaveLength(300);
+  expect(t.store.get(first.id)?.sku).toBe(first.sku);
+}, 30000);
+it('updates authoritative price/stock, zero prevents sale, restock restores, local hidden and images survive', async () => {
+  const t = await setup(1);
+  t.service.begin('test');
+  await t.drain();
+  let p = t.store.list()[0];
+  const sku = p.sku;
+  t.service.hide(p);
+  t.setStock(0);
+  t.setItems([{ ...item(1), cost: 7777 }]);
+  t.service.begin('full', true);
+  await t.drain();
+  p = t.store.list()[0];
+  expect(p.price).toBe(7777);
+  expect(p.stock[NO_SIZE]).toBe(0);
+  expect(p.published).toBe(false);
+  expect(p.sku).toBe(sku);
+  t.setStock(3);
+  t.service.begin('stock');
+  await t.drain();
+  expect(t.store.get(p.id)?.stock[NO_SIZE]).toBe(3);
+  expect(t.store.get(p.id)?.published).toBe(false);
+  expect(() => t.service.guardEdit(p, { ...p, price: 8 })).toThrow('СБИС');
+});
+it('never treats incomplete balances as zero or archives products on failed/incomplete scan', async () => {
+  const t = await setup(2);
+  t.service.begin('test');
+  await t.drain();
+  const previous = t.store.list();
+  t.setBroken();
+  const run = t.service.begin('stock');
+  await t.service.tick();
+  expect(t.store.list()).toEqual(previous);
+  expect(t.service.status().runs.find((r) => r.id === run)?.error).toBe(
+    'contract_balances_incomplete',
+  );
+  t.service.queue.cancel(run);
+});
+it('size attributes and variant grouping require explicit mapping; modifiers never infer sizes', async () => {
+  const t = await setup(2);
+  t.setItems([
+    {
+      ...item(1),
+      cost: 1000,
+      attributes: [
+        { label: 'Размер', value: 'M' },
+        { label: 'Модель', value: 'A' },
+      ],
+    },
+    {
+      ...item(2),
+      cost: 1000,
+      attributes: [
+        { label: 'Размер', value: 'L' },
+        { label: 'Модель', value: 'A' },
+      ],
+    },
+  ]);
+  const c = t.service.config();
+  t.service.saveConfig({
+    ...c,
+    noSizeCategories: [],
+    sizeRule: {
+      path: ['attributes'],
+      match: { field: 'label', equals: 'Размер' },
+      valuePath: ['value'],
+    },
+    groupRule: {
+      path: ['attributes'],
+      match: { field: 'label', equals: 'Модель' },
+      valuePath: ['value'],
+    },
+  });
+  t.service.begin('test');
+  await t.drain();
+  expect(t.store.list()).toHaveLength(1);
+  expect(t.store.list()[0].stock).toEqual({ M: 2, L: 2 });
+});
+it('unlicensed AI results remain internal and are never published; outage preserves originals and API state', async () => {
+  const t = await setup(1);
+  t.service.saveConfig({
+    ...t.service.config(),
+    autoAI: true,
+    mlFallback: 'original',
+  });
+  t.service.begin('test');
+  for (let i = 0; i < 20; i++) await t.service.tick();
+  expect(t.store.list()).toHaveLength(1);
+  expect(t.store.list()[0].images[0]).not.toMatch(/-a1\.webp$/);
+  expect(t.service.status().ml.commercial).toBe(false);
+  expect(
+    t.service.status().runs.some((r) => r.error === 'ml_unavailable'),
+  ).toBe(true);
+});
+it('resumes persisted scan after restart without duplicating products and includes raw originals in backup', async () => {
+  const t = await setup(30);
+  const run = t.service.begin('test');
+  await t.service.tick();
+  await t.service.tick();
+  const restarted = new SabyService(t.store, t.client);
+  for (let n = 0; n < 200; n++) await restarted.tick();
+  expect(t.store.list()).toHaveLength(5);
+  expect(restarted.status().runs.find((r) => r.id === run)?.status).toBe(
+    'completed',
+  );
+  const { makeBackup } = await import('../../scripts/backup');
+  const { restoreBackup } = await import('../../scripts/restore');
+  const backup = await makeBackup(t.dir, path.join(t.dir, 'backups'));
+  const destination = path.join(t.dir, 'restored');
+  await restoreBackup(backup, destination);
+  const restored = new Store(destination);
+  try {
+    const service = new SabyService(restored, t.client);
+    expect(service.status().imported).toBe(5);
+    const media = restored.db
+      .prepare('SELECT original FROM saby_media')
+      .get() as { original: string };
+    expect(
+      await readFile(path.join(destination, media.original.slice(1))),
+    ).toEqual(t.source);
+  } finally {
+    restored.close();
+  }
+});
+it('successful internal inference is stored separately and never used by a commercial product', async () => {
+  const t = await setup(1);
+  const output = await sharp(t.source).webp().toBuffer();
+  const fakeML = {
+    id: 'synthetic-internal',
+    commercialLicense: null,
+    process: async () => output,
+  };
+  const service = new SabyService(t.store, t.client, fakeML);
+  service.saveConfig({
+    ...service.config(),
+    autoAI: true,
+    mlFallback: 'original',
+  });
+  service.begin('test');
+  for (let i = 0; i < 60; i++) await service.tick();
+  const media = t.store.db.prepare('SELECT * FROM saby_media').get() as {
+    original: string;
+    optimized: string;
+    ai_path: string;
+  };
+  expect(media.ai_path).toMatch(/a1\.webp$/);
+  expect(t.store.list()[0].images).toEqual([media.optimized]);
+  expect(await readFile(path.join(t.dir, media.original.slice(1)))).toEqual(
+    t.source,
+  );
+});
+it('price-only polling cannot silently import products when automatic import is off', async () => {
+  const t = await setup(2);
+  t.service.begin('test');
+  await t.drain();
+  t.setItems([item(1), item(2), item(3)]);
+  t.service.begin('prices');
+  await t.drain();
+  expect(t.store.list()).toHaveLength(2);
+  expect(t.service.status().found).toBe(2);
+});
+it('reclaims a crash after a committed page but before job completion without false repeated-page failure', async () => {
+  const t = await setup(5);
+  const run = t.service.begin('test');
+  vi.spyOn(t.service.queue, 'complete').mockImplementationOnce(() => false);
+  await t.service.tick();
+  t.store.db.exec(
+    "UPDATE saby_jobs SET lease_until=0 WHERE status='running'; UPDATE saby_worker_lease SET expires=0;",
+  );
+  const restarted = new SabyService(t.store, t.client);
+  for (let n = 0; n < 100; n++) await restarted.tick();
+  expect(t.store.list()).toHaveLength(5);
+  expect(restarted.status().runs.find((r) => r.id === run)?.status).toBe(
+    'completed',
+  );
+});
+it('fences a cancelled catalogue request before persisting returned source data', async () => {
+  const t = await setup();
+  let release!: (v: unknown) => void;
+  const pending = new Promise<unknown>((r) => {
+    release = r;
+  });
+  vi.spyOn(t.client, 'get').mockImplementationOnce(() => pending);
+  const run = t.service.begin('test');
+  const ticking = t.service.tick();
+  await Promise.resolve();
+  t.service.queue.cancel(run);
+  release({ syntheticRows: [item(1)], outcome: false });
+  await ticking;
+  expect(t.store.list()).toHaveLength(0);
+  expect(
+    t.store.db.prepare('SELECT COUNT(*) n FROM saby_stage').get(),
+  ).toMatchObject({ n: 0 });
+});
+it('still blocks the sold last item when a new source price is missing; preserves last confirmed price and marks review', async () => {
+  const t = await setup(1);
+  t.service.begin('test');
+  await t.drain();
+  const p = t.store.list()[0];
+  t.setItems([{ ...item(1), cost: undefined }]);
+  t.setStock(0);
+  t.service.begin('full', true);
+  await t.drain();
+  const next = t.store.get(p.id)!;
+  expect(next.price).toBe(p.price);
+  expect(next.stock[NO_SIZE]).toBe(0);
+  expect(t.service.info(p.id)?.issue).toBe('price_review');
+});
+it('cannot publish a local internal-AI photo through source synchronization, even when it came from a demo draft', async () => {
+  const t = await setup(1);
+  t.service.begin('test');
+  await t.drain();
+  const p = t.store.list()[0],
+    variant = `/uploads/${uuid(999)}-a1.webp`;
+  await writeFile(
+    path.join(t.dir, variant.slice(1)),
+    await sharp(t.source).webp().toBuffer(),
+  );
+  t.store.db
+    .prepare('INSERT INTO media(path,createdAt) VALUES(?,?)')
+    .run(variant, new Date().toISOString());
+  t.store.db
+    .prepare(
+      "INSERT INTO image_variants(path,source,background) VALUES(?,?,'white')",
+    )
+    .run(variant, p.images[0]);
+  const local = t.store.write(
+    { ...p, images: [variant], isDemo: true, published: true },
+    p.id,
+    p.version,
+  );
+  t.service.afterEdit(p, local);
+  t.service.begin('stock');
+  await t.drain();
+  const synced = t.store.get(p.id)!;
+  expect(synced.images).toEqual([variant]);
+  expect(synced.isDemo).toBe(false);
+  expect(synced.published).toBe(false);
+  expect(t.service.info(p.id)?.issue).toBe('ml_license_review');
+});

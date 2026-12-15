@@ -9,7 +9,10 @@ export async function restoreBackup(source: string, target: string) {
   if (!manifest.hashes || !manifest.hashes['store.sqlite'])
     throw new Error('Манифест резервной копии повреждён');
   for (const [file, hash] of Object.entries(manifest.hashes)) {
-    if (file !== 'store.sqlite' && !/^uploads\/[a-f0-9-]+\.webp$/.test(file))
+    if (
+      file !== 'store.sqlite' &&
+      !/^uploads\/(?:[a-f0-9-]+\.webp|[a-f0-9]{64}-source\.bin)$/.test(file)
+    )
       throw new Error('Недопустимый путь в резервной копии');
     const actual = createHash('sha256')
       .update(await readFile(path.join(source, file)))

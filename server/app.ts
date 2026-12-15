@@ -20,6 +20,10 @@ import path from 'node:path';
 import { z, ZodError } from 'zod';
 import { Store } from './database';
 import { registerBackground } from './background';
+import { SabyClient } from './saby/client';
+import { InternalU2net, SabyService } from './saby/service';
+import { registerSaby } from './saby/routes';
+import { SabyError } from './saby/contracts';
 import { managerLink, resourceLink, orderMessage } from './links';
 import type { OrderSnapshot } from '../shared/types';
 import { verifyInitData } from './auth';
@@ -33,6 +37,7 @@ export type Config = {
   publicUrl: string;
   manager: string;
   botUsername?: string;
+  sabyCredentialFile?: string;
   aiServiceUrl?: string;
   aiUsageMode?: 'internal-test';
   allowDemo: boolean;
@@ -47,6 +52,14 @@ type AuthRequest = Request & {
 export function createApp(config: Config) {
   const store = new Store(config.dataDir),
     app = express();
+  const saby = new SabyService(
+    store,
+    new SabyClient(config.sabyCredentialFile),
+    new InternalU2net(
+      config.aiUsageMode === 'internal-test' ? config.aiServiceUrl : undefined,
+      () => store.setting('ai_internal_enabled', '1') === '1',
+    ),
+  );
   const base = config.publicUrl.replace(/\/$/, '');
   if (config.production && !base.startsWith('https://'))
     throw new Error('Production PUBLIC_URL должен использовать HTTPS');
@@ -422,6 +435,9 @@ export function createApp(config: Config) {
     });
   });
   app.use('/api/admin', staff);
+  registerSaby(app, saby, (req, action, id) =>
+    store.audit((req as AuthRequest).identity!.user, action, id),
+  );
   registerBackground(
     app,
     store,
@@ -431,6 +447,11 @@ export function createApp(config: Config) {
   app.get('/api/admin/products', (_req, res) =>
     res.json({
       products: store.list(),
+      sources: Object.fromEntries(
+        store
+          .list()
+          .flatMap((p) => (saby.info(p.id) ? [[p.id, saby.info(p.id)]] : [])),
+      ),
       brands: store.tags('brands'),
       categories: store.tags('categories'),
       manager: store.setting('manager', config.manager),
@@ -485,7 +506,10 @@ export function createApp(config: Config) {
       .parse(req.body);
     const input = productInput.parse(raw);
     validateImages(input);
+    const previous = store.get(String(req.params.id));
+    if (previous) saby.guardEdit(previous, input);
     const p = store.write(input, String(req.params.id), version);
+    if (previous) saby.afterEdit(previous, p);
     store.audit(req.identity!.user, 'update', p.id);
     res.json(p);
   });
@@ -512,6 +536,7 @@ export function createApp(config: Config) {
       version: oldVersion,
       ...input
     } = p;
+    saby.guardEdit(p, productInput.parse({ ...input, stock }));
     const value = store.write(
       productInput.parse({ ...input, stock }),
       p.id,
@@ -541,6 +566,11 @@ export function createApp(config: Config) {
       version,
       ...input
     } = p;
+    if (saby.info(p.id))
+      throw Object.assign(
+        new Error('Цена связанного товара управляется СБИС'),
+        { status: 409 },
+      );
     const value = store.write(
       productInput.parse({
         ...input,
@@ -564,7 +594,8 @@ export function createApp(config: Config) {
     if (!p) return res.sendStatus(404);
     if (p.version !== version)
       return res.status(409).json({ error: 'Товар изменён. Обновите список.' });
-    store.db.prepare('DELETE FROM products WHERE id=?').run(p.id);
+    if (!saby.hide(p))
+      store.db.prepare('DELETE FROM products WHERE id=?').run(p.id);
     store.audit(req.identity!.user, 'delete', p.id);
     res.json({ ok: true });
   });
@@ -672,6 +703,11 @@ export function createApp(config: Config) {
           store.db
             .prepare('UPDATE products SET data=? WHERE id=?')
             .run(JSON.stringify(updated), p.id);
+          store.db
+            .prepare(
+              'UPDATE saby_groups SET local_presentation=1 WHERE product_id=?',
+            )
+            .run(p.id);
         }
       }
       store.db
@@ -719,6 +755,8 @@ export function createApp(config: Config) {
     res.sendFile(path.resolve('dist/index.html'));
   });
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof SabyError)
+      return res.status(409).json({ error: err.message, code: err.code });
     if (err instanceof SyntaxError)
       return res
         .status(400)
@@ -754,5 +792,5 @@ export function createApp(config: Config) {
             : 'Некорректный запрос',
     });
   });
-  return { app, store };
+  return { app, store, saby };
 }

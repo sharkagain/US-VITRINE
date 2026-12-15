@@ -186,3 +186,36 @@ it('отмена прекращает ожидание зависшего DNS, �
   controller.abort();
   await expect(work).rejects.toThrow('DNS aborted');
 });
+it('передаёт токен только подтверждённому API origin и запрещает все authenticated redirects', async () => {
+  const t = fake([{ status: 200 }]);
+  const loader = new PhotoDownloader(
+    new Set(['api.sbis.ru', 'photos.example.test']),
+    async () => [{ address: '8.8.8.8', family: 4 }],
+    t.transport,
+  );
+  await loader.get('https://api.sbis.ru/retail/images/a', {
+    accessToken: 'synthetic-token',
+  });
+  expect(
+    (t.seen[0].options.headers as Record<string, string>)['X-SBISAccessToken'],
+  ).toBe('synthetic-token');
+  await expect(
+    loader.get('https://photos.example.test/a', {
+      accessToken: 'synthetic-token',
+    }),
+  ).rejects.toThrow('origin');
+  const r = fake([
+    { status: 302, location: 'https://api.sbis.ru/retail/images/b' },
+  ]);
+  const redirected = new PhotoDownloader(
+    new Set(['api.sbis.ru']),
+    async () => [{ address: '8.8.8.8', family: 4 }],
+    r.transport,
+  );
+  await expect(
+    redirected.get('https://api.sbis.ru/retail/images/a', {
+      accessToken: 'synthetic-token',
+    }),
+  ).rejects.toThrow('redirect');
+  expect(r.seen).toHaveLength(1);
+});
