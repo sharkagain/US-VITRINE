@@ -96,6 +96,29 @@ class ReleaseTests(unittest.TestCase):
         self.assertTrue((self.updater.directory/'operator.py').exists())
         self.assertFalse((self.root/'scripts/release.py').exists())
         self.assertFalse(any('down' in e or ('volume' in e and 'rm' in e) for e in self.events))
+    def test_update_app_only_does_not_download_or_start_ai(self):
+        self.updater.update(self.target,with_ai=False)
+        self.assertTrue(self.app_new);self.assertFalse(self.background)
+        self.assertFalse(any('ai/download-model.py' in e for e in self.events))
+        self.assertFalse(any('build' in e and 'background' in e for e in self.events))
+        self.assertEqual((self.root/'.env').read_text(),'TELEGRAM_BOT_TOKEN=unchanged-fixture\n')
+        self.updater.restore();self.assertFalse(self.app_new)
+
+    def test_saby_gate_pauses_only_saby_and_preserves_settings(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as root:
+            db=sqlite3.connect(str(Path(root)/'store.sqlite'))
+            db.execute('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)')
+            db.execute('CREATE TABLE saby_runs(id TEXT,status TEXT)')
+            db.execute("INSERT INTO saby_runs VALUES('test','running')")
+            db.execute("INSERT INTO settings VALUES('manager','unchanged')")
+            db.execute("INSERT INTO settings VALUES('ai_internal_enabled','1')");db.commit()
+            subprocess.check_call(['node','-e',release.SABY_GATE_JS],env={**os.environ,'DATA_DIR':root},stderr=subprocess.DEVNULL)
+            c=json.loads(db.execute("SELECT value FROM settings WHERE key='saby_config'").fetchone()[0]);self.assertFalse(c['enabled']);self.assertTrue(c['paused'])
+            self.assertEqual(db.execute("SELECT status FROM saby_runs").fetchone()[0],'paused')
+            self.assertEqual(db.execute("SELECT value FROM settings WHERE key='ai_internal_enabled'").fetchone()[0],'1')
+            self.assertEqual(db.execute("SELECT value FROM settings WHERE key='manager'").fetchone()[0],'unchanged');db.close()
+
     def test_dirty_configuration_aborts_without_backup_or_activation(self):
         (self.root/'Caddyfile').write_text('local production changes')
         with self.assertRaises(release.ReleaseError):self.updater.update(self.target)

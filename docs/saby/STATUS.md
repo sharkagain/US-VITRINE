@@ -1,46 +1,31 @@
-# Saby integration — blocked contract verification
+# СБИС / Saby Retail · V2.1 review
 
-Branch: `review/vitrina-saby-integration`, base `47f99ae`. **This is not a completed Saby integration or a V2.1 release. Do not deploy it as one.** No merge to work or production deployment was performed.
+Ветка `review/vitrina-saby-integration`, продолжение `ec48ab7`. Work и production не изменялись. Это реализация адаптера с синтетическим тестированием, **не подтверждённое подключение настоящего аккаунта СБИС**. Установка — только владельцем после проверки ветки.
 
-## Completed independent code
+## Реализовано
 
-- `server/saby/queue.ts`: additive SQLite run/job/lease tables, per-scope duplicate-run prevention, global worker fencing across SQLite connections, priority for stock/prices, unique job keys, heartbeat, crash recovery, bounded retries/backoff/Retry-After delay, pause/resume/cancel, manual retry, progress and completion checks. Credentials and raw vendor error messages must not enter payloads/history.
-- `server/saby/photo-download.ts`: bounded HTTPS GET transport with an explicit host allowlist, validated/pinned public DNS answers, TLS hostname verification, no SBIS credentials/cookies, per-hop redirect checks, transfer/byte/time limits, cancellation and HTTP conditional validators. This layer does **not** certify image format or publish downloaded bytes; decoder/storage/ML integration is not implemented yet.
-- 13 new unit tests verify these internal contracts, including 300 **queue jobs**, not 300 imported Saby products. They are not claimed to be official API response fixtures.
-- Queue construction adds only namespaced tables and leaves SQLite user_version=3, products, SKUs and settings untouched. Backup/restore of an unfinished queue with a preserved manual product was tested. Old v3 code ignores extra tables.
+- Сервисная авторизация, RAM-кэш токена, однократное обновление после 401, чтение серверного файла 0600. Только подтверждённый auth POST и read-only GET. Токены не попадают в SQLite, историю, клиент или логи.
+- Официальные точки продаж, прайсы с actualDate, организации/склады, каталог, карточка по externalId и остатки. Неизвестные обёртки, первый номер страницы, единицы cost, кодирование массивов, attributes, cursor и авторизация фото изолированы в настройках адаптера. Без настройки импорт останавливается, не угадывает данные.
+- Каталог по 25 записей, вложенные папки, page/настраиваемый position, контроль повторов, пустой продолжающейся страницы, лимиты обхода. Только законченный обход допускает сверку исчезнувших товаров. Массовое исчезновение более половины карточек требует проверки сотрудником.
+- Постоянная очередь SQLite: анализ без публикации, тест первых пяти **групп** со всеми их вариантами, полный импорт, цены, остатки, пауза/возобновление/отмена/повтор ошибок, lease и crash recovery, stock priority. Polling по умолчанию 60 / 300 / 86400 секунд; включается отдельно после проверки и подтверждения первого импорта. Запросы ограничены примерно одним в секунду; это консервативная настройка, не заявление об известной квоте Saby. Есть backoff/Retry-After, пять попыток, история 30 дней.
+- Отдельные externalId, source article/nomNumber, штрихкоды, характеристики, цвета через правило, группы вариантов и связь с внутренним ID. Нет объединения по названию, нет интерпретации modifiers как размеров. Ручные карточки не связываются автоматически. Внутренние ID/SKU сохраняются. Источник управляет ценой/остатками; локальное скрытие, фотографии и оформление защищены от перезаписи. Неоднозначные размеры, категории, цены, дробные/неполные остатки отправляются на проверку.
+- Защищённая загрузка только с `api.sbis.ru`, DNS pinning / SSRF-защита, лимит 16 MiB, таймауты, условные запросы ETag/Last-Modified и суточная проверка изменённых фото. Авторизованные редиректы запрещены полностью. Для карточки сохраняется действующий предел 8 фотографий. Оригиналы неизменяемы, формат проверяется декодером; WebP 3200 px / quality 92, HEIC/HEIF сохраняют существующий pipeline. Запас диска до загрузки — 576 MiB.
+- Постоянная очередь фоновой сегментации и заменяемый MLAdapter. U²-Net Small остаётся **internal-test**; его результат хранится отдельно и автоматически не присваивается коммерческому товару. Можно публиковать проверенный оригинал либо задерживать карточку для проверки. Магазин работает без Saby и ИИ.
+- Мобильная админка V2: статус, выбор источников, диагностические структуры без значений, анализ, импорт, реальные настройки, очереди, ошибки, локальная группировка вариантов. Все операции защищены существующими Telegram staff/CSRF/Origin middleware.
+- Дополнительные таблицы без изменения `user_version=3`. Backup/restore включают исходники и очередь. Обновляющий скрипт поддерживает app-only update, отдельное подключение файла учётных данных и независимое отключение СБИС. Base Compose, домен, токен, админы и volumes не изменялись.
 
-Neither module is wired into the production entrypoint or admin UI. No external API client, token exchange, scheduler, Saby product importer, variant mapper, publication, or automatic ML processing is presented as working. No decorative integration switches were added. Existing V2, authentication, manager flow, AI restrictions, release.py and frontend are unchanged.
+## Что ещё блокирует приёмку настоящего подключения
 
-## Why implementation stopped
+1. Владелец создаёт внешнее приложение Saby и предоставляет ему доступ на чтение выбранной организации/точки/прайса/склада. Три значения устанавливаются **только на VPS**, не в чате.
+2. На первом подключении надо подтвердить реальные JSON-обёртки, первый номер страницы, единицы cost, сериализацию массивов, расположение outcome/position и правила attributes/вариантов. Диагностический экран выдаёт типы и селекторы массивов без коммерческих значений. Извлечение таблиц документации не подтверждает эти детали.
+3. Проверить способ авторизации фотографий на настоящем аккаунте. Никаких токенов на сторонние домены; если Saby требует внешний CDN или редирект, адаптер намеренно остановит загрузку до отдельной проверки официального контракта.
+4. Уточнить у Saby нужный тариф/лицензию, доступность Retail API и реальные квоты. Названия платных опций, цены и названия прав документацией в этой сессии не подтверждены.
+5. Проверить пять реальных товаров (размеры, стоимость, остатки, фото, затем повторная продажа/поступление) и подтвердить результат в админке. Только затем включать автоматический массовый импорт/публикацию.
+6. Коммерческие права на конкретные веса `u2netp.onnx` по-прежнему не подтверждены. Коммерческая публикация AI-результатов заблокирована; снятие запрета потребует отдельно проверенного адаптера/лицензии, не переключателя в браузере.
+7. Реальный iPhone/Telegram и нагрузка одновременного импорта + API + ONNX на production VPS требуют внутреннего теста владельца. Mock/браузерные тесты не заменяют эту проверку.
 
-The required official docs cannot be reached from this Cloud environment. The actual request to
-`https://saby.ru/help/integration/api/app_sale/sale_delyvery/catalog`
-failed **before reaching the origin**, with `CONNECT tunnel failed, response 403` from the enforced Cloud proxy. The current allowlist contains package-manager hosts but none of `saby.ru`, `api.sbis.ru`, `online.sbis.ru`.
+## Проверки и изображения
 
-A scoped network-change request preserving package_managers and adding exactly those three hosts returned: **“The confirmation did not complete. No settings changed.”** Rechecking environment status confirmed no added hosts. No attempt was made to bypass this policy via alternate proxies, IPs or mirrors.
+Результаты финального прогона и CI фиксируются в [PROJECT_STATUS.md](../../PROJECT_STATUS.md). [Установка и откат](INSTALL.md). [Контракты и калибровка](CONTRACTS.md).
 
-The owner-provided endpoint addresses are recorded below, but addresses alone do not specify query parameters, OAuth response fields/expiry, pagination, folder traversal, variants, stock dimensions, image link authorization or rate limits. Those contracts will not be invented or inferred from unofficial SDKs.
-
-| Method | Owner-confirmed address                                | Still requires official schema                     |
-| ------ | ------------------------------------------------------ | -------------------------------------------------- |
-| POST   | `https://online.sbis.ru/oauth/service/`                | token fields, lifetime and error semantics         |
-| GET    | `https://api.sbis.ru/retail/v2/nomenclature/list`      | selectors, folders, pages/cursors, completeness    |
-| GET    | `https://api.sbis.ru/retail/nomenclature/price-list`   | selectors and price representation                 |
-| GET    | `https://api.sbis.ru/retail/nomenclature/{externalId}` | characteristics, size/model linkage, image records |
-| GET    | `https://api.sbis.ru/retail/nomenclature/balances`     | organisation/warehouse and per-variant quantities  |
-| GET    | `https://api.sbis.ru/retail/company/list`              | organisation and sales-point identifiers           |
-| GET    | `https://api.sbis.ru/retail/company/warehouses`        | selection parameters and warehouse identifiers     |
-
-## Required next step
-
-Allow `saby.ru`, `api.sbis.ru`, `online.sbis.ru` in the selected Cloud environment's network settings, keeping existing grants. If the running environment cannot extend its published policy, its configuration owner must update that policy. Alternatively provide an export of the exact official documentation, including request/response examples and limitations. Do not provide secret values in chat.
-
-Then read all owner-supplied pages, freeze verified transport contracts and realistic fixtures, implement the read-only OAuth/API adapter, persistent import/sync and identity mapping, image storage/ML adapter and staff controls, and run integration/regression/Docker tests. Confirm actual Saby permissions/tariffs from those sources; no tariff or commercial-account compatibility is asserted now. Real connection acceptance requires server-side credentials configured on the VPS later.
-
-Until then there is no verified initial five-product import, no bulk import, no Saby admin screenshot and no honest V1→V2.1 installation command to provide. The existing V2 updater is left unchanged. SBIS and YES US data/settings were never accessed or modified.
-
-## Verification
-
-- `npm test`: 48 tests passed (35 existing + 13 independent queue/transport tests).
-- `npm run build`: TypeScript and production Vite build passed; frontend bundle unchanged.
-- Existing GitHub Actions will also run Python release tests, browser regressions and Docker builds on this review branch. Their results must be checked before being reported as passed.
+Скриншоты `docs/screenshots/saby/*-393.png` имеют размер 393 × 852. `disconnected` показывает реальную локальную админку без учётных данных. Остальные явно **синтетические**: они проверяют дизайн, переключатели и историю, не изображают подключение коммерческого аккаунта. Демо в production не включалось.
