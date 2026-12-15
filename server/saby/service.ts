@@ -587,6 +587,46 @@ export class SabyService {
     this.enqueueApply(key, this.config());
     return key;
   }
+  retryRun(id: string) {
+    const meta = this.meta(id);
+    if (!meta) throw new SabyError('run_missing');
+    const previous = configSchema.parse(JSON.parse(meta.config)),
+      current = this.config();
+    const scope = (c: SabyConfig) => [
+      c.pointId,
+      c.priceListId,
+      c.companyId,
+      c.warehouseId,
+      c.folder,
+      c.firstPage,
+      c.pagination,
+      c.cursorRule,
+      c.costUnit,
+      c.sizeRule,
+      c.groupRule,
+      c.noSizeCategories,
+    ];
+    if (digest(scope(previous)) !== digest(scope(current)))
+      throw new SabyError('configuration_new_run_required');
+    // Refresh only transport/shape and publication policy. Never switch source identities
+    // or reinterpret already staged quantities/currency/variants halfway through a run.
+    const config = {
+      ...previous,
+      arrayPaths: current.arrayPaths,
+      outcomePath: current.outcomePath,
+      arrayEncoding: current.arrayEncoding,
+      imageAuth: current.imageAuth,
+      importPhotos: current.importPhotos,
+      autoAI: current.autoAI,
+      autoPublish: current.autoPublish,
+      mlFallback: current.mlFallback,
+    };
+    this.store.db
+      .prepare('UPDATE saby_meta SET config=? WHERE id=?')
+      .run(JSON.stringify(config), id);
+    this.queue.retryFailures(id);
+    this.queue.resume(id);
+  }
   start() {
     if (!this.stopped) return;
     this.stopped = false;

@@ -420,3 +420,27 @@ it('cannot publish a local internal-AI photo through source synchronization, eve
   expect(synced.published).toBe(false);
   expect(t.service.info(p.id)?.issue).toBe('ml_license_review');
 });
+it('retries with a corrected response adapter but refuses changing the source or currency halfway through a run', async () => {
+  const t = await setup(1);
+  const c = t.service.config();
+  t.service.saveConfig({
+    ...c,
+    arrayPaths: { ...c.arrayPaths, catalogue: ['unconfirmed-wrapper'] },
+  });
+  const run = t.service.begin('test');
+  await t.service.tick();
+  expect(t.service.status().runs.find((r) => r.id === run)?.error).toBe(
+    'contract_catalogue_array',
+  );
+  t.service.saveConfig(c);
+  t.service.retryRun(run);
+  t.store.db.prepare('UPDATE saby_jobs SET next_at=0 WHERE run_id=?').run(run);
+  await t.drain();
+  expect(t.store.list()).toHaveLength(1);
+  const second = t.service.begin('stock');
+  t.service.saveConfig({ ...t.service.config(), warehouseId: 999 });
+  expect(() => t.service.retryRun(second)).toThrow(
+    'configuration_new_run_required',
+  );
+  t.service.queue.cancel(second);
+});

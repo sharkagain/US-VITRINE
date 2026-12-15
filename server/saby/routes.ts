@@ -126,8 +126,7 @@ export function registerSaby(
           saby.queue.cancel(run.id);
     }
     if (action === 'retry') {
-      saby.queue.retryFailures(id);
-      saby.queue.resume(id);
+      saby.retryRun(id);
     }
     audit(req, `saby-${action}`, id);
     res.json({ ok: true });
