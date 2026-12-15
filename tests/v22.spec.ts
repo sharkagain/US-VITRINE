@@ -1,0 +1,175 @@
+import { test, expect } from '@playwright/test';
+import { mkdir } from 'node:fs/promises';
+import { testInitData } from './telegram-fixture';
+// UI transport fixture uses recorded ONNX results from repository demo photos.
+// This does not claim quality on the owner's Stone Island/iPhone photographs.
+test('US STONE, мобильная админка и кисти редактора на шести ширинах', async ({
+  page,
+}) => {
+  const dir = 'docs/screenshots/v2.2';
+  await mkdir(dir, { recursive: true });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.route('https://telegram.org/js/telegram-web-app.js', (r) =>
+    r.fulfill({
+      contentType: 'application/javascript',
+      body: `window.events={};window.Telegram={WebApp:{initData:${JSON.stringify(testInitData())},ready(){},expand(){},safeAreaInset:{top:47,bottom:34,left:0,right:0},contentSafeAreaInset:{top:56,bottom:0,left:0,right:0},viewportHeight:852,viewportStableHeight:852,onEvent(n,f){window.events[n]=f},offEvent(){},openTelegramLink(){}}};`,
+    }),
+  );
+  await page.route('**/api/catalog?*', async (r) => {
+    const response = await r.fetch(),
+      data = await response.json();
+    const pairs = [
+      ['shoe-white1', 'Кроссовки Court Low'],
+      ['coat', 'Пальто прямого кроя'],
+      ['jacket', 'Куртка'],
+      ['shirt', 'Рубашка'],
+    ];
+    data.products = data.products.map((p: any, i: number) =>
+      i < 4
+        ? {
+            ...p,
+            name: pairs[i][1],
+            images: [
+              `/docs/screenshots/v2.2/quality/${pairs[i][0]}-after-a3.webp`,
+            ],
+          }
+        : p,
+    );
+    await r.fulfill({ json: data });
+  });
+  await page.goto('/');
+  await expect(page.locator('.product-card')).toHaveCount(8);
+  await expect(page.locator('.product-card img').first()).toHaveClass(
+    /surface-stone/,
+  );
+  await page
+    .locator('.product-card img')
+    .first()
+    .evaluate(async (el) => {
+      await (el as HTMLImageElement).decode();
+    });
+  await page.locator('.product-card img').evaluateAll(async (images) => {
+    await Promise.all(
+      images.slice(0, 4).map((el) => (el as HTMLImageElement).decode()),
+    );
+  });
+  await page.screenshot({
+    path: `${dir}/catalog-393.png`,
+    animations: 'disabled',
+  });
+  await page
+    .getByRole('button', { name: 'Открыть Кроссовки Court Low', exact: true })
+    .click();
+  await expect(page.locator('dialog[open] img')).toHaveClass(/surface-stone/);
+  await page.screenshot({
+    path: `${dir}/product-393.png`,
+    animations: 'disabled',
+  });
+  await page.getByLabel('Закрыть товар').click();
+  await page.goto('/#admin');
+  await expect(
+    page.getByRole('heading', { name: 'Управление', exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('navigation', { name: 'Основная навигация' }),
+  ).toHaveCount(0);
+  for (const width of [320, 375, 390, 393, 402, 430]) {
+    await page.setViewportSize({ width, height: 852 });
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(width);
+    await page.evaluate(() => window.scrollTo(0, 320));
+    expect(
+      (await page.locator('.admin-chrome').boundingBox())!.y,
+    ).toBeGreaterThanOrEqual(102.99);
+    const search = page.getByLabel('Поиск в админ-панели');
+    await search.scrollIntoViewIfNeeded();
+    const box = await search.boundingBox();
+    expect(box!.width).toBeGreaterThan(width * 0.6);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    if (width === 320)
+      await page.screenshot({
+        path: `${dir}/admin-320.png`,
+        animations: 'disabled',
+      });
+  }
+  await page.setViewportSize({ width: 393, height: 852 });
+  await page.screenshot({
+    path: `${dir}/admin-393.png`,
+    animations: 'disabled',
+  });
+  await page
+    .getByRole('button', { name: 'Добавить товар', exact: true })
+    .click();
+  await page
+    .getByLabel('Фотографии товара', { exact: true })
+    .setInputFiles('docs/screenshots/v2.2/quality/coat-original.webp');
+  await expect(page.locator('.photo-list img')).toHaveCount(1);
+  await page.route('**/api/admin/images/source?*', async (r) => {
+    const v = await (await r.fetch()).json();
+    await r.fulfill({ json: { ...v, enabled: true } });
+  });
+  await page.route('**/api/admin/images/process', (r) =>
+    r.fulfill({
+      status: 201,
+      json: {
+        url: '/docs/screenshots/v2.2/quality/coat-after-a3.webp',
+        warnings: ['interior_repaired'],
+      },
+    }),
+  );
+  await page.getByRole('button', { name: 'Обработать фото 1' }).click();
+  const panel = page.getByRole('dialog', { name: 'Обработка фотографии' });
+  await panel.getByRole('button', { name: 'US STONE', exact: true }).click();
+  const canvas = panel.getByRole('img', { name: 'Редактируемая маска товара' });
+  await expect(canvas).toBeVisible();
+  await expect
+    .poll(async () => canvas.evaluate((c) => (c as HTMLCanvasElement).width))
+    .toBeGreaterThan(300);
+  await panel
+    .getByRole('button', { name: 'Восстановить', exact: true })
+    .click();
+  await canvas.scrollIntoViewIfNeeded();
+  const bounds = (await canvas.boundingBox())!;
+  await page.mouse.move(
+    bounds.x + bounds.width * 0.5,
+    bounds.y + bounds.height * 0.4,
+  );
+  await page.mouse.down();
+  await page.mouse.move(
+    bounds.x + bounds.width * 0.55,
+    bounds.y + bounds.height * 0.44,
+    { steps: 5 },
+  );
+  await page.mouse.up();
+  await expect(
+    panel.getByRole('button', { name: 'Отменить штрих' }),
+  ).toBeEnabled();
+  await panel.getByRole('button', { name: 'Отменить штрих' }).click();
+  await expect(
+    panel.getByRole('button', { name: 'Отменить штрих' }),
+  ).toBeDisabled();
+  await panel.getByLabel('Интенсивность очистки краёв').fill('0.6');
+  await panel
+    .getByRole('button', { name: 'Сравнить оригинал и результат' })
+    .click();
+  await panel.evaluate((el) => el.scrollTo(0, 0));
+  await page.screenshot({
+    path: `${dir}/editor-393.png`,
+    animations: 'disabled',
+  });
+  await panel.getByRole('button', { name: 'Оригинал', exact: true }).click();
+  await panel.getByRole('button', { name: 'Применить фотографию' }).click();
+  await expect(panel).not.toBeVisible();
+  // Actual model outputs from repo demo photographs, not customer quality validation.
+  await page.setContent(
+    `<html lang="ru"><head><style>body{margin:0;padding:24px 12px;background:#090909;color:white;font:14px system-ui}h1{font-size:21px}p{color:#aaa}section{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:20px 0}figure{margin:0}img{width:100%;aspect-ratio:3/4;object-fit:contain;border-radius:16px;background:#E2E0DA url('/us-stone.svg') center/cover}figcaption{text-align:center;margin-top:8px;font-size:12px}</style></head><body><h1>U²-Net Small / V2.2</h1><p>Демо-фотографии из репозитория.<br>Исходник → V2.1 → V2.2</p>${['coat', 'shoe-white1', 'shirt'].map((n) => `<section>${['original', 'before-a3', 'after-a3'].map((v, i) => `<figure><img src="/docs/screenshots/v2.2/quality/${n}-${v}.webp"><figcaption>${['Оригинал', 'V2.1', 'V2.2'][i]}</figcaption></figure>`).join('')}</section>`).join('')}<p>Пропорции сохранены. Реальные патчи и светлая вязка требуют проверки на фотографиях магазина.</p></body></html>`,
+  );
+  await page.locator('img').evaluateAll(async (images) => {
+    await Promise.all(images.map((el) => (el as HTMLImageElement).decode()));
+  });
+  await page.screenshot({
+    path: `${dir}/quality-comparison-393.png`,
+    animations: 'disabled',
+  });
+});

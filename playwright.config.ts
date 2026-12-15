@@ -18,6 +18,7 @@ export default defineConfig({
         '**/checkout.spec.ts',
         '**/admin.spec.ts',
         '**/saby.spec.ts',
+        '**/v22.spec.ts',
       ],
       use: {
         viewport: { width: 393, height: 852 },
@@ -31,12 +32,18 @@ export default defineConfig({
         '**/checkout.spec.ts',
         '**/admin.spec.ts',
         '**/saby.spec.ts',
+        '**/v22.spec.ts',
       ],
       use: { viewport: { width: 1440, height: 1000 } },
     },
     {
       name: 'telegram',
-      testMatch: ['**/checkout.spec.ts', '**/admin.spec.ts', '**/saby.spec.ts'],
+      testMatch: [
+        '**/checkout.spec.ts',
+        '**/admin.spec.ts',
+        '**/saby.spec.ts',
+        '**/v22.spec.ts',
+      ],
       use: {
         baseURL: 'http://127.0.0.1:5174',
         viewport: { width: 393, height: 852 },

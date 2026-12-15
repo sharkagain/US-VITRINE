@@ -13,6 +13,7 @@ import { existsSync } from 'node:fs';
 import { z } from 'zod';
 import type { Store } from '../database';
 import { optimizeImage } from '../images';
+import sharp from 'sharp';
 import { productInput } from '../schema';
 import { NO_SIZE, type Product } from '../../shared/types';
 import { SabyQueue, type Job, type FailureCode } from './queue';
@@ -72,11 +73,13 @@ export interface MLAdapter {
   readonly id: string;
   // Publication policy is not a representation of third-party license clearance.
   readonly publicationAllowed: boolean;
+  readonly qualityWarnings?: string[];
   process(source: Buffer): Promise<Buffer>;
 }
 export class InternalU2net implements MLAdapter {
   readonly id = 'u2netp-internal';
   readonly publicationAllowed = true;
+  qualityWarnings: string[] = [];
   constructor(
     private url: string | undefined,
     private enabled: () => boolean,
@@ -85,7 +88,7 @@ export class InternalU2net implements MLAdapter {
     if (!this.url || !this.enabled()) throw new SabyError('ml_unavailable');
     let response: Response;
     try {
-      response = await fetch(`${this.url}/process/white`, {
+      response = await fetch(`${this.url}/process/transparent`, {
         method: 'POST',
         headers: { 'Content-Type': 'image/webp' },
         body: new Uint8Array(source),
@@ -94,6 +97,10 @@ export class InternalU2net implements MLAdapter {
     } catch {
       throw new SabyError('ml_unavailable');
     }
+    this.qualityWarnings = (response.headers.get('X-Mask-Warnings') ?? '')
+      .split(',')
+      .filter((v) => /^[a-z_]{1,60}$/.test(v))
+      .slice(0, 8);
     if (!response.ok || !response.body) throw new SabyError('ml_unavailable');
     const chunks: Uint8Array[] = [];
     let size = 0;
@@ -1513,20 +1520,31 @@ export class SabyService {
     const result = await this.ml.process(original);
     let optimized: Buffer;
     try {
-      optimized = await optimizeImage(result);
+      const meta = await sharp(result, {
+        limitInputPixels: 16000000,
+      }).metadata();
+      if (meta.format !== 'webp') throw new Error('Invalid format');
+      optimized = await sharp(result)
+        .webp({ quality: 92, alphaQuality: 100, effort: 4 })
+        .toBuffer();
     } catch {
       throw new SabyError('invalid_image');
     }
-    const target = `/uploads/${randomUUID()}-a1.webp`;
+    const target = `/uploads/${randomUUID()}-a3.webp`;
     await this.atomicMedia(target, optimized);
     this.store.db
       .prepare('INSERT INTO media(path,createdAt) VALUES(?,?)')
       .run(target, new Date().toISOString());
     this.store.db
       .prepare(
-        "INSERT INTO image_variants(path,source,background) VALUES(?,?,'white')",
+        "INSERT INTO image_variants(path,source,background) VALUES(?,?,'stone')",
       )
       .run(target, media.optimized);
+    this.store.db
+      .prepare(
+        'INSERT INTO photo_processing(path,cleanup,warnings) VALUES(?,?,?)',
+      )
+      .run(target, 0.4, JSON.stringify(this.ml.qualityWarnings ?? []));
     this.store.db
       .prepare('UPDATE saby_media SET ai_path=? WHERE key=?')
       .run(target, key);

@@ -186,6 +186,7 @@ test('сотрудник добавляет, редактирует товар, 
     .click();
   await page.getByRole('button', { name: 'Управление магазином' }).click();
   await page.getByLabel('Поиск в админ-панели').fill(sku);
+  await page.getByLabel('Дополнительные действия: Комплект одежды').click();
   page.once('dialog', (dialog) => dialog.dismiss());
   await page.getByRole('button', { name: 'Удалить', exact: true }).click();
   await expect(page.locator('.admin-card')).toHaveCount(1);
@@ -230,14 +231,12 @@ test('локальный ИИ: сравнение, подтверждение, a
   await panel
     .getByRole('button', { name: 'Удалить фон — прозрачный', exact: true })
     .click();
-  await expect(panel.getByAltText('Результат обработки')).toHaveAttribute(
-    'src',
+  await expect(panel.locator('canvas')).toHaveAttribute(
+    'data-mask-url',
     /-a2\.webp$/,
     { timeout: 45000 },
   );
-  const variant = await panel
-    .getByAltText('Результат обработки')
-    .getAttribute('src');
+  const variant = await panel.locator('canvas').getAttribute('data-mask-url');
   await page.screenshot({
     path: 'docs/screenshots/v2/photo-comparison.png',
     animations: 'disabled',
@@ -249,9 +248,12 @@ test('локальный ИИ: сравнение, подтверждение, a
     .click();
   await expect(page.locator('.photo-list img')).toHaveAttribute(
     'src',
-    variant!,
+    /-a2\.webp$/,
   );
   await page.getByRole('button', { name: 'Обработать фото 1' }).click();
+  await panel
+    .getByRole('button', { name: 'Сравнить оригинал и результат' })
+    .click();
   await expect(panel.getByAltText('Оригинал фотографии')).toHaveAttribute(
     'src',
     source!,
@@ -265,9 +267,9 @@ test('локальный ИИ: сравнение, подтверждение, a
   await panel
     .getByRole('button', { name: 'Удалить фон — белый', exact: true })
     .click();
-  await expect(panel.getByAltText('Результат обработки')).toHaveAttribute(
-    'src',
-    /-a1\.webp$/,
+  await expect(panel.locator('canvas')).toHaveAttribute(
+    'data-mask-url',
+    /-a4\.webp$/,
     { timeout: 45000 },
   );
   await panel.getByRole('button', { name: 'Отмена', exact: true }).click();
@@ -286,7 +288,7 @@ test('локальный ИИ: сравнение, подтверждение, a
     .click();
   await expect(panel.getByRole('alert')).toHaveText('ИИ временно недоступен');
   await expect(
-    panel.getByRole('button', { name: 'Оригинал', exact: true }),
+    panel.getByRole('button', { name: 'Удалить фон — белый', exact: true }),
   ).toHaveAttribute('aria-pressed', 'true');
   await expect(panel.getByAltText('Результат обработки')).toHaveAttribute(
     'src',

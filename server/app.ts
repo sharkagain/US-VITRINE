@@ -447,6 +447,13 @@ export function createApp(config: Config) {
   app.get('/api/admin/products', (_req, res) =>
     res.json({
       products: store.list(),
+      photoWarnings: Object.fromEntries(
+        (
+          store.db
+            .prepare('SELECT path,warnings FROM photo_processing')
+            .all() as { path: string; warnings: string }[]
+        ).map((row) => [row.path, JSON.parse(row.warnings)]),
+      ),
       sources: Object.fromEntries(
         store
           .list()

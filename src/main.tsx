@@ -394,24 +394,32 @@ function App() {
   });
   return (
     <>
-      <header>
-        <button className="wordmark" onClick={() => navigate('Каталог')}>
-          <Wordmark />
-        </button>
+      {view !== 'Управление' && (
+        <header>
+          <button className="wordmark" onClick={() => navigate('Каталог')}>
+            <Wordmark />
+          </button>
 
-        <div className="header-actions">
-          <button aria-label="Избранное" onClick={() => navigate('Избранное')}>
-            <Heart size={20} />
-          </button>
-          <button aria-label="Корзина" onClick={() => navigate('Корзина')}>
-            <ShoppingBag size={20} />
-            <span className="counter" key={count}>
-              {count}
-            </span>
-          </button>
-        </div>
-      </header>
-      <main key={view}>
+          <div className="header-actions">
+            <button
+              aria-label="Избранное"
+              onClick={() => navigate('Избранное')}
+            >
+              <Heart size={20} />
+            </button>
+            <button aria-label="Корзина" onClick={() => navigate('Корзина')}>
+              <ShoppingBag size={20} />
+              <span className="counter" key={count}>
+                {count}
+              </span>
+            </button>
+          </div>
+        </header>
+      )}
+      <main
+        key={view}
+        className={view === 'Управление' ? 'admin-screen' : undefined}
+      >
         {(view === 'Каталог' || view === 'Избранное') && (
           <section id="collection" className="collection">
             <h1 className="sr-only">
@@ -916,29 +924,31 @@ function App() {
           <AdminPanel session={session} onClose={() => navigate('Каталог')} />
         )}
       </main>
-      <nav className="bottom-nav" aria-label="Основная навигация">
-        {(
-          [
-            ['Каталог', Grid2X2],
-            ['Избранное', Heart],
-            ['Корзина', ShoppingBag],
-            ['Профиль', User],
-          ] as const
-        ).map(([v, Icon]) => (
-          <button
-            key={v}
-            aria-current={view === v ? 'page' : undefined}
-            className={view === v ? 'active' : ''}
-            onClick={() => navigate(v)}
-          >
-            <span>
-              <Icon size={20} />
-              {v === 'Корзина' && count > 0 && <b key={count}>{count}</b>}
-            </span>
-            {v}
-          </button>
-        ))}
-      </nav>
+      {view !== 'Управление' && (
+        <nav className="bottom-nav" aria-label="Основная навигация">
+          {(
+            [
+              ['Каталог', Grid2X2],
+              ['Избранное', Heart],
+              ['Корзина', ShoppingBag],
+              ['Профиль', User],
+            ] as const
+          ).map(([v, Icon]) => (
+            <button
+              key={v}
+              aria-current={view === v ? 'page' : undefined}
+              className={view === v ? 'active' : ''}
+              onClick={() => navigate(v)}
+            >
+              <span>
+                <Icon size={20} />
+                {v === 'Корзина' && count > 0 && <b key={count}>{count}</b>}
+              </span>
+              {v}
+            </button>
+          ))}
+        </nav>
+      )}
       <dialog
         aria-labelledby="product-title"
         ref={dialog}

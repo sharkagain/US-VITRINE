@@ -93,10 +93,10 @@ export function useTelegram() {
       );
       for (const edge of ['top', 'bottom', 'left', 'right'] as const)
         root.style.setProperty(`--telegram-safe-${edge}`, `${insets[edge]}px`);
-      const viewport =
-        instance?.viewportHeight ||
-        window.visualViewport?.height ||
-        window.innerHeight;
+      const viewport = Math.min(
+        instance?.viewportHeight || window.innerHeight,
+        window.visualViewport?.height || window.innerHeight,
+      );
       const stable = instance?.viewportStableHeight || window.innerHeight;
       if (viewport > 0)
         root.style.setProperty('--telegram-viewport', `${viewport}px`);
@@ -129,7 +129,10 @@ export function useTelegram() {
       viewportChanged: sync,
       fullscreenChanged: sync,
       fullscreenFailed: failed,
-      activated: visibility,
+      activated: () => {
+        visibility();
+        sync();
+      },
       deactivated: deactivate,
     };
     const initialize = () => {
@@ -158,10 +161,12 @@ export function useTelegram() {
     script?.addEventListener('load', initialize);
     document.addEventListener('visibilitychange', visibility);
     window.visualViewport?.addEventListener('resize', sync);
+    window.addEventListener('resize', sync);
     return () => {
       script?.removeEventListener('load', initialize);
       document.removeEventListener('visibilitychange', visibility);
       window.visualViewport?.removeEventListener('resize', sync);
+      window.removeEventListener('resize', sync);
       for (const [event, handler] of Object.entries(events))
         instance?.offEvent?.(event, handler);
     };
