@@ -23,12 +23,14 @@ export const catalogueRecord = z.object({
   id,
   externalId: z.string().uuid().optional(),
   name: z.string().max(1000),
-  article: z.string().max(256).optional(),
+  article: z.string().max(256).nullish(),
   nomNumber: z.string().max(256).optional(),
-  cost: id.optional(),
+  cost: z.number().finite().nonnegative().optional(),
   balance: z.string().max(80).optional(),
   images: z.array(z.string().max(4096)).max(50).optional(),
-  attributes: z.array(z.unknown()).max(100).optional(),
+  attributes: z
+    .union([z.record(z.string(), z.unknown()), z.array(z.unknown()).max(100)])
+    .optional(),
   barcodes: z
     .array(
       z.object({
@@ -40,8 +42,8 @@ export const catalogueRecord = z.object({
     .optional(),
   hierarchicalId: id.optional(),
   hierarchicalParent: id.optional(),
-  isParent: z.boolean(),
-  published: z.boolean().optional(),
+  isParent: z.boolean().nullish(),
+  published: z.boolean().nullish(),
   isKit: z.boolean().optional(),
   modifiers: z.array(z.unknown()).max(100).optional(),
 });
@@ -69,21 +71,33 @@ export const configSchema = z
     folder: id.nullable().default(null),
     arrayPaths: z
       .record(z.string(), z.array(z.string().max(100)).max(8))
-      .default({ points: ['salesPoints'] }),
+      .default({
+        points: ['salesPoints'],
+        companies: ['companies'],
+        warehouses: ['warehouses'],
+        catalogue: ['nomenclatures'],
+        balances: ['balances'],
+      }),
     pagination: z.enum(['page', 'cursor']).default('page'),
     cursorRule: ruleSchema.nullable().default(null),
-    outcomePath: z.array(z.string().max(100)).max(8).default(['outcome']),
+    outcomePath: z
+      .array(z.string().max(100))
+      .max(8)
+      .default(['outcome', 'hasMore']),
     firstPage: z
       .union([z.literal(0), z.literal(1)])
       .nullable()
-      .default(null),
-    arrayEncoding: z.enum(['json', 'repeat', 'comma']).nullable().default(null),
-    costUnit: z.enum(['rubles', 'kopecks']).nullable().default(null),
+      .default(0),
+    arrayEncoding: z
+      .enum(['json', 'repeat', 'comma'])
+      .nullable()
+      .default('json'),
+    costUnit: z.enum(['rubles', 'kopecks']).nullable().default('rubles'),
     imageAuth: z.enum(['none', 'sbis-token']).nullable().default(null),
-    sizeRule: ruleSchema.nullable().default(null),
+    sizeRule: ruleSchema.nullable().default({ path: ['attributes', 'Размер'] }),
     groupRule: ruleSchema.nullable().default(null),
     brandRule: ruleSchema.nullable().default(null),
-    colorRule: ruleSchema.nullable().default(null),
+    colorRule: ruleSchema.nullable().default({ path: ['attributes', 'Цвет'] }),
     noSizeCategories: z.array(id).max(1000).default([]),
     enabled: z.boolean().default(false),
     autoImport: z.boolean().default(false),
@@ -157,14 +171,13 @@ export function imageUrl(fragment: string) {
   // The confirmed contract is an API-relative images value, not arbitrary URLs.
   if (
     !fragment ||
-    fragment.startsWith('/') ||
-    fragment.includes('://') ||
+    fragment.startsWith('//') ||
     fragment.includes('\\') ||
     fragment.includes('#') ||
     fragment.length > 4096
   )
     throw new SabyError('image_path');
-  const url = new URL(`https://api.sbis.ru/retail/${fragment}`);
+  const url = new URL(fragment, 'https://api.sbis.ru/retail/');
   if (
     url.origin !== 'https://api.sbis.ru' ||
     !url.pathname.startsWith('/retail/') ||

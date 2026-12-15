@@ -98,9 +98,13 @@ it('requires explicit array encoding, bounded responses and owner-only credentia
       : json([]);
   });
   await expect(
-    client.get('balances', { nomenclatures: [1, 2] }, defaultConfig()),
+    client.get(
+      'catalogue',
+      { nomenclatures: [1, 2] },
+      { ...defaultConfig(), arrayEncoding: null },
+    ),
   ).rejects.toMatchObject({ code: 'contract_array_encoding' });
-  const c = { ...defaultConfig(), arrayEncoding: 'json' as const };
+  const c = { ...defaultConfig(), arrayEncoding: 'comma' as const };
   await client.get('balances', { nomenclatures: [1, 2], warehouses: [4] }, c);
   expect(new URL(calls.at(-1)!).searchParams.get('nomenclatures')).toBe(
     '[1,2]',
@@ -129,7 +133,7 @@ it('isolates unknown wrappers and renders diagnostics without commercial values 
         },
       ],
       token: 'PRIVATE TOKEN',
-      outcome: false,
+      outcome: { hasMore: false },
     };
   expect(() => rows(body, 'catalogue', c)).toThrow(SabyError);
   const d = diagnostic(body);

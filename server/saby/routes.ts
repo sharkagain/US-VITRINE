@@ -24,7 +24,7 @@ export function registerSaby(
     res.json(await saby.check()),
   );
   app.post(`${base}/probe`, async (req, res) => {
-    const { endpoint, externalId, page, selector } = z
+    const { endpoint, externalId, page, selector, nomenclatures } = z
       .object({
         endpoint: z.enum([
           'points',
@@ -36,6 +36,11 @@ export function registerSaby(
           'detail',
         ]),
         externalId: z.string().uuid().optional(),
+        nomenclatures: z
+          .array(z.number().int().safe())
+          .min(1)
+          .max(25)
+          .optional(),
         page: z.number().int().min(0).max(10000).optional(),
         selector: z
           .string()
@@ -55,18 +60,17 @@ export function registerSaby(
     }
     if (endpoint === 'points')
       Object.assign(params, { product: 'retail', withPrices: true });
-    if (endpoint === 'prices' || endpoint === 'catalogue') {
+    if (endpoint === 'prices') {
       if (c.pointId === null) throw new SabyError('configuration_point');
       params.pointId = c.pointId;
     }
     if (endpoint === 'prices')
       params.actualDate = new Date().toISOString().slice(0, 10);
     if (endpoint === 'catalogue') {
-      if (c.priceListId === null)
-        throw new SabyError('configuration_price_list');
       Object.assign(params, {
-        priceListId: c.priceListId,
-        withBalance: true,
+        ...(c.pointId !== null && c.priceListId !== null
+          ? { pointId: c.pointId, priceListId: c.priceListId }
+          : {}),
         withBarcode: true,
         order: 'after',
       });
@@ -77,14 +81,14 @@ export function registerSaby(
       params.companyId = c.companyId;
     }
     if (endpoint === 'balances') {
-      if (
-        c.companyId === null ||
-        c.warehouseId === null ||
-        c.priceListId === null
-      )
+      if (c.companyId === null || c.warehouseId === null)
         throw new SabyError('configuration_incomplete');
       Object.assign(params, {
-        priceListIds: [c.priceListId],
+        nomenclatures:
+          nomenclatures ??
+          (() => {
+            throw new SabyError('configuration_nomenclatures');
+          })(),
         companies: [c.companyId],
         warehouses: [c.warehouseId],
       });

@@ -7,6 +7,8 @@ export type Product = {
   category: string;
   price: number;
   oldPrice?: number;
+  sizeNote?: string;
+  color?: string;
   sizes: string[];
   stock: Record<string, number>;
   hasSizes: boolean;

@@ -12,10 +12,12 @@ export const managerSchema = z
 export const productInput = z
   .object({
     name: text(180),
+    sizeNote: text(300).optional(),
+    color: text(150).optional(),
     brand: text(80),
     category: text(80),
-    price: z.number().int().min(1).max(100000000),
-    oldPrice: z.number().int().min(1).max(100000000).optional(),
+    price: z.number().finite().min(1).max(100000000),
+    oldPrice: z.number().finite().min(1).max(100000000).optional(),
     hasSizes: z.boolean().default(true),
     images: z
       .array(

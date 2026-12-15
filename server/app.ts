@@ -543,8 +543,14 @@ export function createApp(config: Config) {
     const change = z
       .object({
         version: z.number().int().positive(),
-        price: z.number().int().min(1).max(100000000),
-        oldPrice: z.number().int().min(1).max(100000000).nullable().optional(),
+        price: z.number().finite().min(1).max(100000000),
+        oldPrice: z
+          .number()
+          .finite()
+          .min(1)
+          .max(100000000)
+          .nullable()
+          .optional(),
       })
       .strict()
       .parse(req.body);

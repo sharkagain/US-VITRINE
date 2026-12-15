@@ -227,12 +227,13 @@ export class SabyService {
       choices: values
         .map((value) => {
           if (!value || typeof value !== 'object') return null;
-          const item = value as Record<string, unknown>;
+          const item = { ...(value as Record<string, unknown>) };
+          if (endpoint === 'companies') item.id = item.companyId;
           return typeof item.id === 'number' && typeof item.name === 'string'
             ? {
                 id: item.id,
                 name: item.name,
-                ...(endpoint === 'points' && typeof item.address === 'string'
+                ...(typeof item.address === 'string'
                   ? { address: item.address }
                   : {}),
               }
@@ -291,12 +292,28 @@ export class SabyService {
   }
   async check() {
     await this.client.authorize(true);
-    return { connected: true };
+    const c = this.config();
+    const known = defaultConfig();
+    this.saveConfig({
+      ...c,
+      arrayPaths: { ...c.arrayPaths, ...known.arrayPaths },
+      firstPage: 0,
+      arrayEncoding: 'json',
+      costUnit: 'rubles',
+      outcomePath: ['outcome', 'hasMore'],
+      sizeRule: known.sizeRule,
+      colorRule: known.colorRule,
+      imageAuth: c.imageAuth ?? 'sbis-token',
+    });
+    return {
+      connected: true,
+      companies: (await this.probe('companies', {})).choices,
+    };
   }
   private ready(c: SabyConfig) {
+    if (c.companyId === null) throw new SabyError('configuration_company');
+    if (c.warehouseId === null) throw new SabyError('configuration_warehouse');
     if (
-      c.pointId === null ||
-      c.priceListId === null ||
       c.companyId === null ||
       c.warehouseId === null ||
       c.firstPage === null ||
@@ -311,11 +328,7 @@ export class SabyService {
   ) {
     const config = this.config();
     if (intent !== 'preview') this.ready(config);
-    if (
-      config.firstPage === null ||
-      config.pointId === null ||
-      config.priceListId === null
-    )
+    if (config.firstPage === null)
       throw new SabyError('configuration_incomplete');
     if (intent === 'full' && !confirm)
       throw new SabyError('bulk_confirmation_required');
@@ -811,9 +824,9 @@ export class SabyService {
       if (!Number.isInteger(page) || page > (c.firstPage ?? 0) + 4000)
         throw new SabyError('contract_page_limit');
       const params: Record<string, string | number | boolean> = {
-        pointId: c.pointId!,
-        priceListId: c.priceListId!,
-        withBalance: true,
+        ...(c.pointId !== null && c.priceListId !== null
+          ? { pointId: c.pointId, priceListId: c.priceListId }
+          : {}),
         withBarcode: true,
         pageSize: PAGE_SIZE,
         page,
@@ -1030,10 +1043,7 @@ export class SabyService {
               ? `source:${rule(item, c.groupRule) ?? row.external_id}`
               : `external:${row.external_id}`);
           const skip =
-            (meta.intent === 'prices' && !c.autoImport && !previous) ||
-            (meta.intent === 'test' &&
-              !selected.has(group) &&
-              selected.size >= 5);
+            (meta.intent === 'prices' && !c.autoImport && !previous) || false;
           if (skip)
             this.store.db
               .prepare(
@@ -1087,12 +1097,20 @@ export class SabyService {
               : c.groupRule
                 ? `source:${rule(item, c.groupRule) ?? row.external_id}`
                 : `external:${row.external_id}`;
-            groups.add(group);
             const quantity = this.store.setting(
               `saby_balance_${meta.id}_${item.id}`,
             );
             if (quantity === '')
               throw new SabyError('contract_balances_incomplete');
+            if (!old && Number(quantity) <= 0) continue;
+            if (
+              meta.intent === 'test' &&
+              !old &&
+              !groups.has(group) &&
+              groups.size >= 5
+            )
+              continue;
+            groups.add(group);
             this.store.db
               .prepare('INSERT OR IGNORE INTO saby_groups(key) VALUES(?)')
               .run(group);
@@ -1104,11 +1122,6 @@ export class SabyService {
           }
           const selected = [...groups];
           if (meta.intent === 'full') {
-            this.store.db
-              .prepare(
-                'UPDATE saby_items SET quantity=0 WHERE seen_run!=? AND group_key IN (SELECT group_key FROM saby_items WHERE seen_run=?)',
-              )
-              .run(meta.id, meta.id);
             this.store.db
               .prepare(
                 'UPDATE saby_groups SET archived=0 WHERE key IN (SELECT group_key FROM saby_items WHERE seen_run=?)',
@@ -1270,7 +1283,9 @@ export class SabyService {
     let priceReview = false;
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
-      const size = noSize ? NO_SIZE : rule(item, c.sizeRule);
+      const rawSize = rule(item, c.sizeRule);
+      const size =
+        noSize || !rawSize || rawSize.includes(',') ? NO_SIZE : rawSize;
       if (!size || size.length > 24 || Object.hasOwn(stock, size)) {
         issue('variant_mapping_review');
         return;
@@ -1283,7 +1298,7 @@ export class SabyService {
             : item.cost;
       if (
         cost === null ||
-        !Number.isInteger(cost) ||
+        !Number.isFinite(cost) ||
         cost < 1 ||
         cost > 100000000 ||
         (price !== null && price !== cost)
@@ -1385,20 +1400,31 @@ export class SabyService {
       );
     const input = {
       name,
+      ...(rule(first, c.colorRule) ? { color: rule(first, c.colorRule)! } : {}),
+      ...(rule(first, c.sizeRule)?.includes(',')
+        ? {
+            sizeNote:
+              'Размеры по данным СБИС: ' +
+              rule(first, c.sizeRule) +
+              '. Наличие размера уточните у менеджера.',
+          }
+        : {}),
       brand,
       category,
       price: previous && !c.updatePrices ? previous.price : price!,
       ...(previous?.oldPrice && previous.oldPrice > price!
         ? { oldPrice: previous.oldPrice }
         : {}),
-      hasSizes: previous && !c.updateStock ? previous.hasSizes : !noSize,
+      hasSizes:
+        previous && !c.updateStock
+          ? previous.hasSizes
+          : !Object.hasOwn(stock, NO_SIZE),
       stock: previous && !c.updateStock ? previous.stock : stock,
       images: images.length ? images : previous!.images,
       published:
         !unlicensedImages &&
         !group.hidden &&
         !group.archived &&
-        items.every((item) => item.published === true) &&
         !pending &&
         (previous?.published === true ||
           (c.autoPublish && this.config().autoPublish)),

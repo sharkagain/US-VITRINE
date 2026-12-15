@@ -35,6 +35,7 @@ async function setup(count = 6) {
   cleanups.push(() => store.close());
   let items = Array.from({ length: count }, (_, i) => item(i + 1)),
     stock = 2,
+    zeroBefore = 0,
     broken = false;
   let photoCalls = 0;
   const source = await sharp({
@@ -64,9 +65,10 @@ async function setup(count = 6) {
         ) as number[];
         return new Response(
           JSON.stringify({
-            syntheticRows: ids
-              .slice(broken ? 1 : 0)
-              .map((id) => ({ nomenclature: id, balance: stock })),
+            syntheticRows: ids.slice(broken ? 1 : 0).map((id) => ({
+              nomenclature: id,
+              balance: id <= zeroBefore ? 0 : stock,
+            })),
           }),
         );
       }
@@ -112,6 +114,7 @@ async function setup(count = 6) {
     warehouseId: 4,
     firstPage: 0,
     arrayEncoding: 'json',
+    outcomePath: ['outcome'],
     costUnit: 'rubles',
     imageAuth: 'none',
     arrayPaths: { catalogue: ['syntheticRows'], balances: ['syntheticRows'] },
@@ -140,6 +143,9 @@ async function setup(count = 6) {
     },
     setItems: (value: SourceItem[]) => {
       items = value;
+    },
+    setZeroBefore: (n: number) => {
+      zeroBefore = n;
     },
     setStock: (n: number) => {
       stock = n;
@@ -470,4 +476,49 @@ it('continues downloading and publishing originals of new products after an opti
     true,
   );
   expect(t.service.status().processed).toBe(0);
+});
+it('imports separate live-shaped windbreakers without articles or source publication permission; keeps cents and shared size stock', async () => {
+  const t = await setup(2);
+  t.service.saveConfig({
+    ...t.service.config(),
+    pointId: null,
+    priceListId: null,
+    noSizeCategories: [],
+  });
+  t.setItems(
+    [1, 2].map((i) => ({
+      ...item(i),
+      name: 'ADIDAS Ветровка б/у',
+      article: null,
+      isParent: null,
+      published: null,
+      cost: 10990.99,
+      attributes: {
+        Размер: i === 1 ? 'L' : '41, 44, 43, 42.5',
+        Цвет: i === 1 ? 'Серый' : 'Зеленый',
+      },
+    })),
+  );
+  t.service.begin('full', true);
+  await t.drain();
+  expect(t.store.list()).toHaveLength(2);
+  for (const p of t.store.list()) {
+    expect(p.price).toBe(10990.99);
+    expect(p.published).toBe(true);
+    expect(Object.values(p.stock).reduce((a, b) => a + b, 0)).toBe(2);
+    expect(p.sku).toMatch(/^US-/);
+  }
+  expect(t.store.list().find((p) => !p.hasSizes)?.sizeNote).toContain(
+    'у менеджера',
+  );
+});
+
+it('finds five positive products beyond a zero-stock first page', async () => {
+  const t = await setup(30);
+  t.setZeroBefore(25);
+  t.service.begin('test');
+  await t.drain();
+  expect(t.store.list()).toHaveLength(5);
+  expect(t.service.status().runs[0].status).toBe('completed');
+  for (const p of t.store.list()) expect(Object.values(p.stock)).toEqual([2]);
 });

@@ -55,6 +55,8 @@ const failureText = (message: string) => {
       'Из прайса исчезло больше половины карточек. Архивирование остановлено для проверки.',
     empty_catalogue_requires_review:
       'Получен пустой каталог. Существующие товары не архивированы.',
+    configuration_company: 'Выберите организацию.',
+    configuration_warehouse: 'Выберите склад.',
     credentials_missing: 'Учётные данные СБИС ещё не установлены на сервере.',
     credentials_invalid:
       'Попросите владельца проверить серверный файл учётных данных и права доступа.',
@@ -232,9 +234,28 @@ export function SabyPanel() {
         {label}
         <select
           value={draft[key] ?? ''}
-          onChange={(e) =>
-            change(key, e.target.value === '' ? null : Number(e.target.value))
-          }
+          onChange={(e) => {
+            const value = e.target.value === '' ? null : Number(e.target.value);
+            change(key, value);
+            if (key === 'companyId') {
+              change('warehouseId', null);
+              setChoices((old) => ({ ...old, warehouses: [] }));
+              void run(async () => {
+                await api('/api/admin/saby/config', {
+                  method: 'PUT',
+                  body: JSON.stringify({
+                    ...draft,
+                    companyId: value,
+                    warehouseId: null,
+                  }),
+                });
+                const result = (await post('probe', {
+                  endpoint: 'warehouses',
+                })) as Probe;
+                setChoices((old) => ({ ...old, warehouses: result.choices }));
+              });
+            }
+          }}
         >
           <option value="">Не выбрано</option>
           {draft[key] !== null &&
@@ -280,10 +301,10 @@ export function SabyPanel() {
         <button
           disabled={busy || !status.configured}
           onClick={() =>
-            void run(
-              () => post('connect'),
-              'Сервисная авторизация выполнена. Данные не импортировались.',
-            )
+            void run(async () => {
+              const result = (await post('connect')) as { companies: Choice[] };
+              setChoices({ companies: result.companies });
+            }, 'Сервисная авторизация выполнена. Данные не импортировались.')
           }
         >
           Проверить подключение <ArrowUpRight size={16} />
@@ -353,33 +374,33 @@ export function SabyPanel() {
       </div>
       <div className="admin-card">
         <h3>Источник ассортимента</h3>
-        <label>
-          Первая страница API
-          <select
-            value={draft.firstPage ?? ''}
-            onChange={(e) =>
-              change(
-                'firstPage',
-                e.target.value === ''
-                  ? null
-                  : (Number(e.target.value) as 0 | 1),
-              )
-            }
-          >
-            <option value="">Требует проверки подключения</option>
-            <option value="0">0</option>
-            <option value="1">1</option>
-          </select>
-        </label>
-        {selection('pointId', 'points', 'Точка продаж')}
         {selection('companyId', 'companies', 'Организация')}
         {selection('warehouseId', 'warehouses', 'Склад')}
-        {selection('priceListId', 'prices', 'Прайс-лист')}
         <details>
-          <summary>Адаптер подтверждённого ответа API</summary>
+          <summary>Расширенные настройки специалиста</summary>{' '}
+          <label>
+            Первая страница API
+            <select
+              value={draft.firstPage ?? ''}
+              onChange={(e) =>
+                change(
+                  'firstPage',
+                  e.target.value === ''
+                    ? null
+                    : (Number(e.target.value) as 0 | 1),
+                )
+              }
+            >
+              <option value="">Требует проверки подключения</option>
+              <option value="0">0</option>
+              <option value="1">1</option>
+            </select>
+          </label>
+          {selection('pointId', 'points', 'Точка продаж')}
+          {selection('priceListId', 'prices', 'Прайс-лист')}
           <p>
             Форматы ниже подтверждает специалист при первом подключении.
-            Значения не определяются автоматически.
+            Известные параметры настраиваются при проверке подключения.
           </p>
           <label>
             Сериализация массивов

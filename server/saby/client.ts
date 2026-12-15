@@ -156,6 +156,7 @@ export class SabyClient {
         : endpoints[endpoint],
       'https://api.sbis.ru',
     );
+    if (endpoint === 'balances') config = { ...config, arrayEncoding: 'json' };
     for (const [key, value] of Object.entries(params))
       if (Array.isArray(value)) {
         if (!config.arrayEncoding)

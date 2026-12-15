@@ -982,6 +982,8 @@ function App() {
                 {active.oldPrice && <del>{money(active.oldPrice)}</del>}
               </div>
               <p>Артикул: {active.sku}</p>
+              {active.color && <p>Цвет: {active.color}</p>}
+              {active.sizeNote && <p>{active.sizeNote}</p>}
               {active.hasSizes && (
                 <>
                   <label>Выберите размер</label>
