@@ -4,6 +4,14 @@ import numpy as np
 from PIL import Image, ImageOps
 
 REFINE_EDGE = 768
+# Match the 3200px normalized uploads sent by both the app and Saby.
+MAX_INPUT_EDGE = 3200
+MAX_INPUT_PIXELS = 10_240_000
+
+def supports_normalized_size(width, height):
+    return (0 < width <= MAX_INPUT_EDGE and 0 < height <= MAX_INPUT_EDGE
+            and width * height <= MAX_INPUT_PIXELS)
+
 NEIGHBORS = ((-1,-1), (-1,0), (-1,1), (0,-1), (0,1), (1,-1), (1,0), (1,1))
 
 def letterbox(image, edge=320):

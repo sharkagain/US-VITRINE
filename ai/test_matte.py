@@ -2,7 +2,7 @@
 import unittest
 import numpy as np
 from PIL import Image
-from ai.matte import letterbox,enclosed_repairs,refine,box_mean,edge_details
+from ai.matte import letterbox,enclosed_repairs,refine,box_mean,edge_details,supports_normalized_size
 class MatteTests(unittest.TestCase):
  def test_letterbox_preserves_portrait_geometry(self):
   image=Image.new('RGB',(100,200),'white');canvas,box=letterbox(image)
@@ -115,9 +115,14 @@ class DetailTests(unittest.TestCase):
         self.assertLessEqual(count, 512)
         self.assertEqual(int(np.count_nonzero(floor)), count)
 
-
-if __name__ == '__main__':
-    unittest.main()
+class InputSizeTests(unittest.TestCase):
+    def test_normalized_image_size_boundary(self):
+        for size in [(3200, 3200), (2400, 3200), (3200, 1)]:
+            with self.subTest(size=size):
+                self.assertTrue(supports_normalized_size(*size))
+        for size in [(3201, 3200), (4000, 4000), (500, 3201), (0, 100)]:
+            with self.subTest(size=size):
+                self.assertFalse(supports_normalized_size(*size))
 
 
 if __name__ == '__main__':

@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 import onnxruntime as ort
 from PIL import Image, ImageOps, ImageChops
-from matte import letterbox, refine
+from matte import letterbox, refine, supports_normalized_size
 
 MODEL_SHA256 = '309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8'
 MAX_BYTES = 16 * 1024 * 1024
@@ -34,8 +34,12 @@ def load_model():
 def process(data, background, cleanup=.4, with_warnings=False):
     gc.collect();ctypes.CDLL(None).malloc_trim(0)
     with Image.open(io.BytesIO(data)) as original:
-        if original.format not in ('JPEG','PNG','WEBP','AVIF') or original.width*original.height>16000000:
+        # Check headers before EXIF transpose or full-resolution decode. Never
+        # resize only the mask: the caller applies it to the unchanged upload.
+        if original.format not in ('JPEG','PNG','WEBP','AVIF'):
             raise ValueError('Unsupported image')
+        if not supports_normalized_size(*original.size):
+            raise ValueError('Expected normalized image up to 3200 pixels per side')
         # Decode a bounded guide first. Full RGBA is decoded only after inference/refinement temporaries die.
         guide=ImageOps.exif_transpose(original)
         guide.thumbnail((768,768),Image.Resampling.LANCZOS)
