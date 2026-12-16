@@ -1148,13 +1148,15 @@ export function AdminPanel({
                         >
                           Опубликовать выбранные
                         </button>
-                        <button
-                          className="admin-danger"
-                          disabled={loading || !picked.length}
-                          onClick={() => prepareBulk('delete', picked)}
-                        >
-                          Удалить выбранные
-                        </button>
+                        {owner && (
+                          <button
+                            className="admin-danger"
+                            disabled={loading || !picked.length}
+                            onClick={() => prepareBulk('delete', picked)}
+                          >
+                            Удалить выбранные
+                          </button>
+                        )}
                         {(['brand', 'category'] as const).map((field) => (
                           <button
                             key={field}
@@ -1460,6 +1462,27 @@ export function AdminPanel({
           {owner && tab === 'Настройки' && (
             <>
               <StoreAdmin session={session} />
+              <button
+                onClick={async () => {
+                  try {
+                    const value = await api('/api/admin/export');
+                    const url = URL.createObjectURL(
+                      new Blob([JSON.stringify(value, null, 2)], {
+                        type: 'application/json',
+                      }),
+                    );
+                    const link = document.createElement('a');
+                    link.href = url;
+                    link.download = 'vitrina-catalogue.json';
+                    link.click();
+                    setTimeout(() => URL.revokeObjectURL(url), 500);
+                  } catch (e) {
+                    setError((e as Error).message);
+                  }
+                }}
+              >
+                Экспорт каталога
+              </button>
               <WinterSettings enabled={data?.winterSnow !== false} save={run} />
               <form
                 onSubmit={(e) => {
