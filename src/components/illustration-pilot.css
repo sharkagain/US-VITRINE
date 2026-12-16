@@ -3,6 +3,7 @@
   gap: 0.75rem;
   min-width: 0;
   margin-block: 1rem;
+  scroll-margin-top: 114px;
 }
 .illustration-pilot p,
 .illustration-pilot figure {
@@ -28,6 +29,7 @@
   background: white;
 }
 .illustration-stage {
+  background: #e2e0da url('/us-stone.svg') center / cover;
   touch-action: pan-y pinch-zoom;
   cursor: grab;
 }

@@ -10,7 +10,12 @@ const ambiguous = new Set([
 ]);
 const roles = ['front', 'back', 'detail'] as const;
 type Role = (typeof roles)[number];
-type Candidate = { role: Role; importUrl: string };
+type Candidate = {
+  role: Role;
+  importUrl: string;
+  sourceUrl?: string;
+  title?: string;
+};
 type UnavailableReason =
   'not-configured' | 'auto-import-off' | 'no-approved-hosts';
 export type PhotoReference = { role: Role; sourceUrl: string; title: string };
@@ -33,6 +38,7 @@ export type AutoPhotoResult = {
   warnings: string[];
   status: 'ready' | 'incomplete' | 'no_match';
   photoAngles?: true;
+  previewPair?: [string, string];
   referencesAvailable?: true;
 };
 export class PhotoPreparationRateLimited extends ApiError {
@@ -63,6 +69,7 @@ const noMatch = (
 type ProcessingOptions = {
   signal?: AbortSignal;
   strictWarnings?: boolean;
+  matchPair?: boolean;
   retry?: <T>(task: () => Promise<T>) => Promise<T>;
 };
 async function processSeries(
@@ -221,6 +228,49 @@ const unavailableText: Record<UnavailableReason, string> = {
     'Поиск подключён, но нет разрешённых источников для загрузки.',
 };
 
+// A trusted search match is a model reference, never proof of condition or unit.
+function orderedSupplierPair(name: string, candidates: Candidate[]) {
+  const tokens = name.match(/\b[A-Z0-9][A-Z0-9/-]{4,63}\b/gi) ?? [];
+  const codes = [
+    ...new Set(
+      tokens
+        .filter(
+          (token) =>
+            /[a-z]/i.test(token) &&
+            /\d.*\d/.test(token) &&
+            !/^(?:US[-/]?\d+|X\d+|(?:19|20)\d{2}(?:AW|SS|FW)?)$/i.test(token),
+        )
+        .map((token) => token.toUpperCase()),
+    ),
+  ];
+  if (codes.length !== 1) return false;
+  const front = candidates.find(({ role }) => role === 'front');
+  const back = candidates.find(({ role }) => role === 'back');
+  if (!front || !back || front.importUrl === back.importUrl) return false;
+  try {
+    const a = new URL(front.sourceUrl ?? ''),
+      b = new URL(back.sourceUrl ?? '');
+    const eachHasCode = [front, back].every((photo) =>
+      Array.from(
+        (photo.title ?? '')
+          .toUpperCase()
+          .matchAll(/\b[A-Z0-9][A-Z0-9/-]{4,63}\b/g),
+        ([code]) => code,
+      ).includes(codes[0]),
+    );
+    return (
+      a.protocol === 'https:' &&
+      a.href === b.href &&
+      !a.username &&
+      !a.password &&
+      a.pathname.split('/').filter(Boolean).length > 1 &&
+      eachHasCode
+    );
+  } catch {
+    return false;
+  }
+}
+
 export async function prepareAutoProductPhotos(
   query: { name: string; color: string },
   { signal, existing = [] }: Options = {},
@@ -332,6 +382,11 @@ export async function prepareAutoProductPhotos(
     };
   const matchPair = fresh[0]?.role === 'front' && fresh[1]?.role === 'back';
   const base = fresh.map(({ image }) => image);
+  const exactReference =
+    matchPair &&
+    allFingerprinted &&
+    orderedSupplierPair(name, automatic.candidates);
+
   const combine = (result: AutoPhotoResult): AutoPhotoResult => ({
     ...result,
     images: [...existing, ...result.images],
@@ -344,6 +399,15 @@ export async function prepareAutoProductPhotos(
       fresh.length < roles.length
         ? 'incomplete'
         : 'ready',
+    ...(exactReference &&
+    !limited &&
+    result.images[0]?.endsWith('-a5.webp') &&
+    result.images[1]?.endsWith('-a5.webp') &&
+    result.images[0] !== result.images[1]
+      ? {
+          previewPair: [result.images[0], result.images[1]] as [string, string],
+        }
+      : {}),
     warnings: failed
       ? [...result.warnings, 'Часть ракурсов не загрузилась.']
       : result.warnings,

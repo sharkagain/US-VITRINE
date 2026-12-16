@@ -38,6 +38,9 @@ import {
 } from '../auto-product-photos';
 import { Spin360Editor } from './Spin360Editor';
 import type { Spin360 } from '../../shared/spin360';
+import type { IllustrationLaunchRequest } from './IllustrationPilot';
+import { chooseChainAction } from '../illustration/chain-decision';
+import { resolvePreviewMaskPair } from '../illustration/chain-mask';
 
 const IllustrationPilot =
   import.meta.env.VITE_ASTRA_ILLUSTRATION_PILOT === '1'
@@ -154,6 +157,13 @@ export function AdminPanel({
   const autoSpinApplied = useRef(false);
   const previousAutoSpin = useRef<Spin360 | null>(null);
   const autoPhotoAbort = useRef<AbortController | null>(null);
+  const launchSequence = useRef(0);
+  const activePhotoIdentity = useRef('');
+  const localPairConfirmations = useRef(new Set<string>());
+  const [illustrationLaunch, setIllustrationLaunch] = useState<
+    IllustrationLaunchRequest & { identity: string }
+  >();
+
   const autoPhotoUrls = useRef(new Set<string>());
   const [autoPhotoRunning, setAutoPhotoRunning] = useState(false);
   const [autoPhotoNotice, setAutoPhotoNotice] = useState('');
@@ -333,6 +343,10 @@ export function AdminPanel({
     );
   const open = (p?: Product) => {
     editorGeneration.current++;
+    autoPhotoAbort.current?.abort();
+    autoPhotoAbort.current = null;
+    setAutoPhotoRunning(false);
+    setIllustrationLaunch(undefined);
     setAutoPhotoNotice('');
     setMayFindReferences(false);
     setPhotoReferences([]);
@@ -563,14 +577,159 @@ export function AdminPanel({
     }
     return generation === editorGeneration.current ? added : [];
   };
+  const apparel = draft.name + ' ' + draft.category;
+  const illustrationEligible =
+    IllustrationPilot !== null &&
+    /свитшот|sweatshirt|crewneck/i.test(apparel) &&
+    !/худи|hood|капюшон/i.test(apparel);
+  const pairIdentity = JSON.stringify([
+    editing?.id,
+    draft.name,
+    draft.brand,
+    draft.color,
+    draft.category,
+  ]);
+  activePhotoIdentity.current = pairIdentity;
+  const firstPair: [string, string] | undefined =
+    draft.images[0] &&
+    draft.images[1] &&
+    draft.images[0] !== draft.images[1] &&
+    draft.images
+      .slice(0, 2)
+      .every((url) => /^\/(?:uploads|images)\/[a-z\d._-]+$/i.test(url))
+      ? [draft.images[0], draft.images[1]]
+      : undefined;
+  const acceptedPairKey = JSON.stringify([pairIdentity, firstPair]);
+  const trustedFirstPair =
+    firstPair !== undefined &&
+    ((draft.photoAngles &&
+      editing?.photoAngles === true &&
+      editing.images[0] === firstPair[0] &&
+      editing.images[1] === firstPair[1] &&
+      editing.name === draft.name &&
+      editing.brand === draft.brand &&
+      (editing.color ?? '') === draft.color &&
+      editing.category === draft.category) ||
+      localPairConfirmations.current.has(acceptedPairKey));
+  const liveIllustrationLaunch =
+    illustrationLaunch?.identity === pairIdentity &&
+    illustrationLaunch.pair.every((url) => draft.images.includes(url))
+      ? illustrationLaunch
+      : undefined;
+  const displayedPair = liveIllustrationLaunch?.pair ?? firstPair;
+  const cancelAutomaticPhotos = () => {
+    autoPhotoAbort.current?.abort();
+    autoPhotoAbort.current = null;
+    setAutoPhotoRunning(false);
+    setUploading(false);
+    setIllustrationLaunch(undefined);
+    setAutoPhotoNotice('Отменено. Исходные фото не изменились.');
+  };
   const findAndProcessPhotos = async () => {
     if (
-      (editing !== null && !localSource) ||
+      (editing !== null && !localSource && !illustrationEligible) ||
       uploading ||
       loading ||
       autoPhotoAbort.current
     )
       return;
+    if (illustrationEligible && draft.spin360) {
+      setIllustrationLaunch(undefined);
+      setAutoPhotoNotice(
+        'В карточке уже есть настоящая серия 360°. Оставили её без изменений.',
+      );
+      return;
+    }
+    if (illustrationEligible && firstPair) {
+      if (!trustedFirstPair) {
+        if (
+          !window.confirm(
+            'Первое фото — перед, второе — спинка этой же вещи? Исходные фото сохранятся.',
+          )
+        ) {
+          setAutoPhotoNotice(
+            'Пара не подтверждена. Исходные фото не изменились.',
+          );
+          return;
+        }
+        localPairConfirmations.current.add(acceptedPairKey);
+      }
+      const decision = chooseChainAction({
+        hasRealSpin: false,
+        images: draft.images,
+        confirmedPair: firstPair,
+      });
+      if (decision.kind !== 'prepare-pair') return;
+      const controller = new AbortController();
+      const generation = editorGeneration.current;
+      autoPhotoAbort.current = controller;
+      setAutoPhotoRunning(true);
+      setUploading(true);
+      setMayFindReferences(false);
+      setPhotoReferences([]);
+      setIllustrationLaunch(undefined);
+      setAutoPhotoNotice(
+        'Подготавливаем свои фото. Поиск в интернете не нужен…',
+      );
+      try {
+        const needsMask = firstPair.some((url) => url.startsWith('/uploads/'));
+        const masks = needsMask
+          ? await resolvePreviewMaskPair(decision.pair, {
+              signal: controller.signal,
+              allowProcess: true,
+            })
+          : undefined;
+        if (
+          controller.signal.aborted ||
+          generation !== editorGeneration.current ||
+          activePhotoIdentity.current !== pairIdentity ||
+          autoPhotoAbort.current !== controller
+        )
+          return;
+        if (masks === null) {
+          setAutoPhotoNotice(
+            'Не нашлось двух надёжных масок. Оставили исходные фото.',
+          );
+          return;
+        }
+        setIllustrationLaunch({
+          identity: pairIdentity,
+          id: ++launchSequence.current,
+          pair: firstPair,
+          evidence: 'seller-confirmed',
+          ...(masks ? { masks } : {}),
+        });
+        setAutoPhotoNotice(
+          'Свои фото подготовлены. 3D-визуализация рассчитывается ниже.',
+        );
+      } catch {
+        if (
+          !controller.signal.aborted &&
+          generation === editorGeneration.current
+        )
+          setAutoPhotoNotice(
+            'Не удалось подготовить маски. Оставили исходные фото.',
+          );
+      } finally {
+        if (autoPhotoAbort.current === controller) {
+          autoPhotoAbort.current = null;
+          if (generation === editorGeneration.current) {
+            setAutoPhotoRunning(false);
+            setUploading(false);
+          }
+        }
+      }
+      return;
+    }
+    if (
+      illustrationEligible &&
+      (draft.images.length >= 2 || (editing !== null && !localSource))
+    ) {
+      setAutoPhotoNotice(
+        'Подтверждённая пара не найдена. Оставили исходные фото.',
+      );
+      return;
+    }
     if (!draft.name.trim() || !draft.color.trim()) {
       setAutoPhotoNotice('Укажите название и цвет.');
       return;
@@ -600,10 +759,15 @@ export function AdminPanel({
     setAutoPhotoRunning(true);
     setMayFindReferences(false);
     setPhotoReferences([]);
+    setIllustrationLaunch(undefined);
     setAutoPhotoNotice('Ищем и обрабатываем фото…');
     setError('');
     const apply = (result: AutoPhotoResult, rateLimited = false) => {
-      if (controller.signal.aborted || generation !== editorGeneration.current)
+      if (
+        controller.signal.aborted ||
+        generation !== editorGeneration.current ||
+        (illustrationEligible && activePhotoIdentity.current !== pairIdentity)
+      )
         return;
       if (result.added > 0) {
         for (const url of result.images.slice(draft.images.length))
@@ -618,8 +782,32 @@ export function AdminPanel({
           images: result.images,
           photoAngles: current.photoAngles || result.photoAngles === true,
         }));
+        const illustration =
+          illustrationEligible && !rateLimited && result.previewPair;
+        if (illustration) {
+          setIllustrationLaunch({
+            identity: JSON.stringify([
+              editing?.id,
+              draft.name,
+              suggestion && (!draft.brand.trim() || draft.brand === 'Не указан')
+                ? suggestion
+                : draft.brand,
+              draft.color,
+              draft.category,
+            ]),
+            id: ++launchSequence.current,
+            pair: illustration,
+            masks: illustration,
+            evidence: 'exact-match-front-back',
+          });
+        }
         setAutoPhotoNotice(
           `В черновике: ${result.added}. Обработано: ${result.processed}.` +
+            (illustration
+              ? ' Ниже рассчитывается 3D-визуализация модели.'
+              : illustrationEligible
+                ? ' Для автоматического обзора нужна точная пара переда и спинки.'
+                : '') +
             (result.originals
               ? ` Оригиналов сохранено: ${result.originals}.`
               : '') +
@@ -653,10 +841,12 @@ export function AdminPanel({
           );
       }
     } finally {
-      if (autoPhotoAbort.current === controller) autoPhotoAbort.current = null;
-      if (!controller.signal.aborted) {
-        setAutoPhotoRunning(false);
-        setUploading(false);
+      if (autoPhotoAbort.current === controller) {
+        autoPhotoAbort.current = null;
+        if (generation === editorGeneration.current) {
+          setAutoPhotoRunning(false);
+          setUploading(false);
+        }
       }
     }
   };
@@ -697,6 +887,7 @@ export function AdminPanel({
     }
   };
   const changePhotoIdentity = (field: 'name' | 'color', value: string) => {
+    setIllustrationLaunch(undefined);
     setPhotoReferences([]);
     setMayFindReferences(false);
     const changed =
@@ -1122,7 +1313,7 @@ export function AdminPanel({
               }
             />
           </label>
-          {(editing === null || localSource) && (
+          {(illustrationEligible || editing === null || localSource) && (
             <>
               <button
                 type="button"
@@ -1131,7 +1322,7 @@ export function AdminPanel({
                   uploading ||
                   loading ||
                   autoPhotoRunning ||
-                  draft.images.length >= 8
+                  (!illustrationEligible && draft.images.length >= 8)
                 }
                 aria-describedby="photo-search-feedback"
                 onClick={() => {
@@ -1139,7 +1330,7 @@ export function AdminPanel({
                     !uploading &&
                     !loading &&
                     !autoPhotoRunning &&
-                    draft.images.length < 8
+                    (illustrationEligible || draft.images.length < 8)
                   )
                     void findAndProcessPhotos();
                 }}
@@ -1154,6 +1345,11 @@ export function AdminPanel({
               >
                 {autoPhotoNotice}
               </p>
+              {autoPhotoRunning && (
+                <button type="button" onClick={cancelAutomaticPhotos}>
+                  Отменить обработку
+                </button>
+              )}
               {mayFindReferences && (
                 <button
                   type="button"
@@ -1287,31 +1483,15 @@ export function AdminPanel({
             ))}
           </div>
           {IllustrationPilot &&
+            illustrationEligible &&
             !draft.spin360 &&
-            draft.images[0] &&
-            draft.images[1] &&
-            draft.images[0] !== draft.images[1] &&
-            /свитшот|sweatshirt|crewneck/i.test(
-              draft.name + ' ' + draft.category,
-            ) &&
-            !/худи|hood|капюшон/i.test(draft.name + ' ' + draft.category) && (
+            displayedPair && (
               <Suspense fallback={null}>
                 <IllustrationPilot
-                  key={JSON.stringify([
-                    editing?.id,
-                    draft.name,
-                    draft.brand,
-                    draft.color,
-                    draft.category,
-                    draft.images.slice(0, 2),
-                  ])}
-                  pair={[draft.images[0], draft.images[1]]}
-                  trusted={
-                    editing?.photoAngles === true &&
-                    draft.photoAngles &&
-                    editing.images[0] === draft.images[0] &&
-                    editing.images[1] === draft.images[1]
-                  }
+                  key={JSON.stringify([pairIdentity, displayedPair])}
+                  pair={displayedPair}
+                  trusted={trustedFirstPair || !!liveIllustrationLaunch}
+                  launchRequest={liveIllustrationLaunch}
                 />
               </Suspense>
             )}

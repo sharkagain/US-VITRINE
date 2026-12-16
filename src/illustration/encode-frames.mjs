@@ -12,7 +12,7 @@ export async function encodePreviewFrames(model) {
   let bytes = 0;
   try {
     for (let i = 0; i < previewFrameCount; i++) {
-      const rgba = model.frame(i * 15);
+      const rgba = model.frame(i * 15, true);
       if (
         !(rgba instanceof Uint8ClampedArray) ||
         rgba.length !== size * size * 4

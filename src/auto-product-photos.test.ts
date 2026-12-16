@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   prepareExistingProductPhotos,
+  prepareAutoProductPhotos,
   PhotoPreparationRateLimited,
 } from './auto-product-photos';
 afterEach(() => vi.unstubAllGlobals());
@@ -58,3 +59,61 @@ it('сохраняет 429 с Retry-After для контроллера пачк
     partial: { images: ['/uploads/abc.webp'] },
   });
 });
+
+it.each([
+  { name: 'Stone Island тестовый свитшот 6215611E4', same: true, pass: true },
+  { name: 'Stone Island тестовый свитшот 6215611E4', same: false, pass: false },
+  { name: 'Stone Island тестовый свитшот US-000392', same: true, pass: false },
+])(
+  'automatic preview requires model-code and same product page: $pass ($same)',
+  async ({ name, same, pass }) => {
+    let index = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.endsWith('/image-search'))
+          return Response.json({
+            automatic: {
+              state: 'ready',
+              partial: true,
+              candidates: ['front', 'back'].map((role, i) => ({
+                role,
+                title: 'Stone Island 6215611E4 grey ' + role,
+                importUrl: 'https://approved.test/view-' + i + '.webp',
+                sourceUrl:
+                  'https://approved.test/products/' + (same ? 'one' : i),
+              })),
+            },
+          });
+        if (url.startsWith('https://approved.test/')) {
+          const file = Buffer.from('RIFF0000WEBP0', 'ascii');
+          file[12] = Number(url.endsWith('1.webp'));
+          return new Response(file, {
+            headers: { 'Content-Type': 'image/webp' },
+          });
+        }
+        if (url.endsWith('/images'))
+          return Response.json({ url: '/uploads/' + ++index + '.webp' });
+        const input = JSON.parse(String(init?.body));
+        if (url.endsWith('/process'))
+          return Response.json({
+            url: input.image.replace('.webp', '-a3.webp'),
+            warnings: [],
+          });
+        if (url.endsWith('/center-series'))
+          return Response.json({
+            results: input.images.map((image: string) => ({
+              image,
+              url: image.replace('-a3.webp', '-a5.webp'),
+            })),
+          });
+        throw new Error('Unexpected mocked endpoint');
+      }),
+    );
+    const r = await prepareAutoProductPhotos({ name, color: 'Серый' });
+    expect(r.images).toEqual(['/uploads/1-a5.webp', '/uploads/2-a5.webp']);
+    expect(r.photoAngles).toBe(true);
+    if (pass) expect(r.previewPair).toEqual(r.images);
+    else expect(r.previewPair).toBeUndefined();
+  },
+);

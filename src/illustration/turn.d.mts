@@ -9,7 +9,7 @@ export function buildSweatshirt(
   back: RgbaPhoto,
   size?: number,
 ): {
-  frame(degrees: number): Uint8ClampedArray;
+  frame(degrees: number, transparent?: boolean): Uint8ClampedArray;
   size: number;
   sections: number;
   paired: number;

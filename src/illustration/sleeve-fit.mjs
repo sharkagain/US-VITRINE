@@ -264,13 +264,14 @@ export function buildFittedSweatshirt(front, back, size = 640) {
   }
   if (mismatch > height * 0.125) err();
   const off = Math.floor((size - height) / 2);
-  function frame(deg) {
+  function frame(deg, transparent = false) {
     if (!Number.isFinite(deg)) err();
     const rad = ((((deg % 360) + 360) % 360) * Math.PI) / 180,
       C = Math.cos(rad),
       S = Math.sin(rad);
-    const out = new Uint8ClampedArray(size * size * 4).fill(255),
+    const out = new Uint8ClampedArray(size * size * 4),
       depth = new Float32Array(size);
+    if (!transparent) out.fill(255);
     for (let y = 0; y < height; y++) {
       depth.fill(-Infinity);
       for (const q of rows[y]) {
@@ -341,6 +342,7 @@ export function buildFittedSweatshirt(front, back, size = 640) {
           for (let c = 0; c < 3; c++)
             out[d + c] =
               (A.data[ka + c] * mix + B.data[kb + c] * (1 - mix)) * shade;
+          out[d + 3] = 255;
           depth[x] = z;
         }
       }

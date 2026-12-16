@@ -178,13 +178,13 @@ export function buildSweatshirt(front, back, size = 640) {
     });
   });
   const imageOffset = Math.floor((size - height) / 2);
-  function frame(deg) {
+  function frame(deg, transparent = false) {
     if (!Number.isFinite(deg)) throw Error('Укажите угол в градусах');
     const rad = (deg * Math.PI) / 180,
       C = Math.cos(rad),
       S = Math.sin(rad);
     const out = new Uint8ClampedArray(size * size * 4);
-    out.fill(255);
+    if (!transparent) out.fill(255);
     const depth = new Float32Array(size);
     for (let y = 0; y < height; y++) {
       depth.fill(-Infinity);
@@ -238,6 +238,7 @@ export function buildSweatshirt(front, back, size = 640) {
             edge * (1 - 0.092 * s + 0.055 * Math.sin((y / height) * Math.PI));
           const d = 4 * ((imageOffset + y) * size + x);
           for (let c = 0; c < 3; c++) out[d + c] = tex.data[k + c] * light;
+          out[d + 3] = 255;
         }
       }
     }

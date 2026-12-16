@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import './illustration-pilot.css';
 
 const wrap = (i: number) => ((i % 24) + 24) % 24;
@@ -14,14 +14,56 @@ function localUrl(value: string) {
   }
 }
 
-export default function IllustrationPilot({
+export default function IllustrationPilot(props: {
+  pair: [string, string];
+  trusted: boolean;
+  launchRequest?: IllustrationLaunchRequest;
+}) {
+  return <Pilot key={JSON.stringify(props.pair)} {...props} />;
+}
+
+export type IllustrationLaunchRequest = {
+  id: number;
+  pair: [string, string];
+  evidence: 'seller-confirmed' | 'exact-match-front-back';
+  masks?: [string, string];
+};
+
+function Pilot({
   pair,
   trusted,
+  launchRequest,
 }: {
   pair: [string, string];
   trusted: boolean;
+  launchRequest?: IllustrationLaunchRequest;
 }) {
-  const sources = pair.map(localUrl);
+  const [front, back] = pair.map(localUrl);
+  const automatic =
+    launchRequest &&
+    (launchRequest.evidence === 'seller-confirmed' ||
+      launchRequest.evidence === 'exact-match-front-back') &&
+    Number.isSafeInteger(launchRequest.id) &&
+    front &&
+    back &&
+    front !== back &&
+    localUrl(launchRequest.pair[0]) === front &&
+    localUrl(launchRequest.pair[1]) === back
+      ? launchRequest
+      : undefined;
+  const [maskFront, maskBack] = automatic?.masks?.map(localUrl) ?? [];
+  const allowedAutomatic =
+    automatic &&
+    (automatic.masks
+      ? maskFront && maskBack && maskFront !== maskBack
+      : automatic.evidence === 'seller-confirmed');
+  const automaticId = allowedAutomatic ? automatic!.id : undefined;
+  const lastAutomaticId = useRef<number | undefined>(undefined);
+  const panel = useRef<HTMLElement>(null);
+  const canRun = trusted || automaticId !== undefined;
+  const fromSupplier =
+    automaticId !== undefined &&
+    automatic?.evidence === 'exact-match-front-back';
   const [confirmed, setConfirmed] = useState(false);
   const [masks, setMasks] = useState<[File | null, File | null]>([null, null]);
   const [frames, setFrames] = useState<string[]>([]);
@@ -41,7 +83,7 @@ export default function IllustrationPilot({
     axis?: 'x' | 'y';
   } | null>(null);
 
-  function release() {
+  const release = useCallback(() => {
     worker.current?.terminate();
     worker.current = null;
     if (timer.current !== null) window.clearTimeout(timer.current);
@@ -49,8 +91,8 @@ export default function IllustrationPilot({
     urls.current.forEach((url) => URL.revokeObjectURL(url));
     urls.current = [];
     gesture.current = null;
-  }
-  useEffect(() => () => release(), []);
+  }, []);
+  useEffect(() => () => release(), [release]);
   useEffect(() => {
     const src = frames[index];
     if (!src || index === visibleFrame) return;
@@ -70,7 +112,7 @@ export default function IllustrationPilot({
     };
   }, [index, visibleFrame, frames]);
 
-  function reset() {
+  const reset = useCallback(() => {
     release();
     setFrames([]);
     setIndex(0);
@@ -78,67 +120,107 @@ export default function IllustrationPilot({
     setMethod(undefined);
     setBusy(false);
     setError('');
-  }
+  }, [release]);
 
-  function run() {
-    if (!trusted && !confirmed) return;
-    reset();
-    if (
-      !sources[0] ||
-      !sources[1] ||
-      !window.Worker ||
-      !window.OffscreenCanvas
-    ) {
-      setError(
-        'На этом устройстве расчёт недоступен. Исходные фото не изменились.',
-      );
-      return;
-    }
-    try {
-      const job = new Worker(
-        new URL('../illustration/pilot.worker.mjs', import.meta.url),
-        { type: 'module' },
-      );
-      worker.current = job;
-      setBusy(true);
-      const finish = (data: {
-        frames?: Blob[];
-        error?: string;
-        method?: string;
-      }) => {
-        if (worker.current !== job) return;
-        job.terminate();
-        worker.current = null;
-        if (timer.current !== null) window.clearTimeout(timer.current);
-        timer.current = null;
+  const run = useCallback(
+    (auto: boolean) => {
+      if (auto ? automaticId === undefined : !canRun && !confirmed) return;
+      reset();
+      if (
+        !front ||
+        !back ||
+        front === back ||
+        !window.Worker ||
+        !window.OffscreenCanvas
+      ) {
+        setError(
+          'На этом устройстве расчёт недоступен. Исходные фото не изменились.',
+        );
+        return;
+      }
+      try {
+        const job = new Worker(
+          new URL('../illustration/pilot.worker.mjs', import.meta.url),
+          { type: 'module' },
+        );
+        worker.current = job;
+        setBusy(true);
+        const finish = (data: {
+          frames?: Blob[];
+          error?: string;
+          method?: string;
+        }) => {
+          if (worker.current !== job) return;
+          job.terminate();
+          worker.current = null;
+          if (timer.current !== null) window.clearTimeout(timer.current);
+          timer.current = null;
+          setBusy(false);
+          if (!data.frames || data.frames.length !== 24) {
+            setError(data.error || 'Расчёт не завершён.');
+            return;
+          }
+          urls.current = data.frames.map((blob) => URL.createObjectURL(blob));
+          setMethod(data.method);
+          setFrames(urls.current);
+        };
+        job.onmessage = ({ data }) => finish(data);
+        job.onerror = () => finish({ error: 'Ошибка локального расчёта.' });
+        timer.current = window.setTimeout(
+          () => finish({ error: 'Расчёт занял слишком много времени.' }),
+          24000,
+        );
+        const originals = [front, back];
+        job.postMessage(
+          auto
+            ? maskFront && maskBack
+              ? [maskFront, maskBack]
+              : originals
+            : masks[0] && masks[1]
+              ? masks
+              : maskFront && maskBack
+                ? [maskFront, maskBack]
+                : originals,
+        );
+      } catch {
+        release();
         setBusy(false);
-        if (!data.frames || data.frames.length !== 24) {
-          setError(data.error || 'Расчёт не завершён.');
-          return;
-        }
-        urls.current = data.frames.map((blob) => URL.createObjectURL(blob));
-        setMethod(data.method);
-        setFrames(urls.current);
-      };
-      job.onmessage = ({ data }) => finish(data);
-      job.onerror = () => finish({ error: 'Ошибка локального расчёта.' });
-      timer.current = window.setTimeout(
-        () => finish({ error: 'Расчёт занял слишком много времени.' }),
-        24000,
-      );
-      job.postMessage(masks[0] && masks[1] ? masks : sources);
-    } catch {
-      release();
-      setBusy(false);
-      setError('Не удалось запустить локальный расчёт.');
-    }
-  }
+        setError('Не удалось запустить локальный расчёт.');
+      }
+    },
+    [
+      automaticId,
+      canRun,
+      confirmed,
+      front,
+      back,
+      maskFront,
+      maskBack,
+      masks,
+      release,
+      reset,
+    ],
+  );
 
-  if (!sources[0] || !sources[1]) return null;
+  useEffect(() => {
+    if (automaticId === undefined || lastAutomaticId.current === automaticId)
+      return;
+    // Defer until after effect setup; Strict Mode replays setup and its cleanup.
+    const start = window.setTimeout(() => {
+      lastAutomaticId.current = automaticId;
+      panel.current?.scrollIntoView?.({ block: 'start' });
+      run(true);
+    }, 0);
+    return () => window.clearTimeout(start);
+  }, [automaticId, run]);
+
+  if (!front || !back || front === back) return null;
+  const sources = [front, back];
 
   return (
     <section
       className="illustration-pilot"
+      ref={panel}
       aria-label="Локальная 3D-визуализация"
     >
       <strong>3D-визуализация · Боковые стороны приблизительные</strong>
@@ -146,14 +228,15 @@ export default function IllustrationPilot({
         Только для проверки. Ничего не сохраняется и не показывается
         покупателям.
       </p>
+      {fromSupplier && <p>Перед и спинка с фото поставщика.</p>}
       <div className="illustration-originals">
         {sources.map((src, i) => (
           <figure key={src}>
             <img
-              src={src!}
+              src={src}
               loading="lazy"
               alt={
-                trusted || confirmed
+                canRun || confirmed
                   ? i
                     ? 'Исходная спинка'
                     : 'Исходный перед'
@@ -161,7 +244,7 @@ export default function IllustrationPilot({
               }
             />
             <figcaption>
-              {trusted || confirmed
+              {canRun || confirmed
                 ? i
                   ? 'Спинка'
                   : 'Перед'
@@ -170,7 +253,7 @@ export default function IllustrationPilot({
           </figure>
         ))}
       </div>
-      {!trusted && (
+      {!canRun && (
         <label className="illustration-confirm">
           <input
             type="checkbox"
@@ -206,9 +289,9 @@ export default function IllustrationPilot({
       </details>
       <button
         type="button"
-        onClick={busy || frames.length ? reset : run}
+        onClick={busy || frames.length ? reset : () => run(false)}
         disabled={
-          (!trusted && !confirmed) ||
+          (!canRun && !confirmed) ||
           (!busy && !frames.length && Boolean(masks[0]) !== Boolean(masks[1]))
         }
       >
@@ -225,12 +308,12 @@ export default function IllustrationPilot({
           <p className="illustration-mode">
             {method === 'estimated-volume'
               ? 'Объём оценён по двум фото; детали сбоку не подтверждены.'
-              : '24 расчётных ракурса по двум исходным фото.'}
+              : '24 расчётных ракурса по двум исходным фото, не съёмка 360°.'}
           </p>
           <img
             className="illustration-stage"
             src={frames[visibleFrame]}
-            alt="Приближённый вид свитшота"
+            alt="Приближённый вид товара"
             draggable={false}
             onPointerDown={(e) => {
               if (!e.isPrimary || e.button !== 0) return;
