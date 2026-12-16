@@ -1,13 +1,13 @@
 /* Scoped to staff UI: neutral navigation, white primary, destructive actions in red. */
-.admin :is(button, .admin-upload-gallery) {
+.admin :is(button:not([role='switch']), .admin-upload-gallery) {
   min-height: 44px;
   max-width: 100%;
   border-radius: 12px;
 }
 .admin
-  button:not(.primary):not(.admin-danger):not([aria-pressed='true']):not(
-    .selected
-  ):not(.admin-photo-preview) {
+  button:not(.primary):not(.admin-danger):not([role='switch']):not(
+    [aria-pressed='true']
+  ):not(.selected):not(.admin-photo-preview) {
   border-color: var(--us-line-strong, #373737);
   color: var(--us-text, #fff);
   background: #1b1b1b;

@@ -161,14 +161,12 @@ test('ряд размеров 40–44 у Court Low не распадается �
 }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/');
-  const shoe = page
-    .locator('.product-card')
-    .filter({
-      has: page.getByRole('heading', {
-        name: 'Кроссовки Court Low',
-        exact: true,
-      }),
-    });
+  const shoe = page.locator('.product-card').filter({
+    has: page.getByRole('heading', {
+      name: 'Кроссовки Court Low',
+      exact: true,
+    }),
+  });
   const sizes = shoe.locator('.sizes');
   await expect(sizes).toHaveText('40 · 41 · 42 · 43 · 44');
   for (const width of [320, 393]) {
