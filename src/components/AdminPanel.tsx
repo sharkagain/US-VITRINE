@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 import { ImagePlus, Maximize2, X } from 'lucide-react';
 import './AdminActions.css';
 import { publicationIssue } from '../../shared/publication';
@@ -31,6 +38,11 @@ import {
 } from '../auto-product-photos';
 import { Spin360Editor } from './Spin360Editor';
 import type { Spin360 } from '../../shared/spin360';
+
+const IllustrationPilot =
+  import.meta.env.VITE_ASTRA_ILLUSTRATION_PILOT === '1'
+    ? lazy(() => import('./IllustrationPilot'))
+    : null;
 
 type AdminData = {
   products: Product[];
@@ -1274,6 +1286,35 @@ export function AdminPanel({
               </div>
             ))}
           </div>
+          {IllustrationPilot &&
+            !draft.spin360 &&
+            draft.images[0] &&
+            draft.images[1] &&
+            draft.images[0] !== draft.images[1] &&
+            /свитшот|sweatshirt|crewneck/i.test(
+              draft.name + ' ' + draft.category,
+            ) &&
+            !/худи|hood|капюшон/i.test(draft.name + ' ' + draft.category) && (
+              <Suspense fallback={null}>
+                <IllustrationPilot
+                  key={JSON.stringify([
+                    editing?.id,
+                    draft.name,
+                    draft.brand,
+                    draft.color,
+                    draft.category,
+                    draft.images.slice(0, 2),
+                  ])}
+                  pair={[draft.images[0], draft.images[1]]}
+                  trusted={
+                    editing?.photoAngles === true &&
+                    draft.photoAngles &&
+                    editing.images[0] === draft.images[0] &&
+                    editing.images[1] === draft.images[1]
+                  }
+                />
+              </Suspense>
+            )}
           <Spin360Editor
             value={draft.spin360}
             disabled={loading || uploading}

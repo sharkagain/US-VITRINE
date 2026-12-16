@@ -1,0 +1,45 @@
+.illustration-pilot {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+  margin-block: 1rem;
+}
+.illustration-pilot p,
+.illustration-pilot figure {
+  margin: 0;
+}
+.illustration-pilot details label {
+  overflow-wrap: anywhere;
+}
+.illustration-pilot input {
+  max-width: 100%;
+}
+.illustration-originals {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.illustration-originals img,
+.illustration-stage {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  background: white;
+}
+.illustration-stage {
+  touch-action: pan-y pinch-zoom;
+  cursor: grab;
+}
+.illustration-stage:active {
+  cursor: grabbing;
+}
+.illustration-pilot .illustration-confirm {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+}
+.illustration-pilot .illustration-confirm input {
+  flex: 0 0 auto;
+  margin-top: 0.12rem;
+}
