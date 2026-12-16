@@ -1489,7 +1489,7 @@ export class SabyService {
     return Boolean(
       this.store.db
         .prepare(
-          "SELECT 1 FROM saby_groups WHERE product_id IS NOT NULL AND archived=0 AND issue IS NOT NULL AND issue NOT IN ('photos_pending','ml_license_review')",
+          "SELECT 1 FROM saby_groups WHERE product_id IS NOT NULL AND archived=0 AND issue IS NOT NULL AND issue NOT IN ('photos_pending','ml_license_review','ml_mask_review')",
         )
         .get(),
     );
@@ -1523,6 +1523,20 @@ export class SabyService {
       .prepare('SELECT group_key FROM saby_media_watch WHERE media_key=?')
       .all(mediaKey) as { group_key: string }[])
       this.enqueueApply(row.group_key, c);
+  }
+  private maskNeedsReview(path: string) {
+    const row = this.store.db
+      .prepare('SELECT warnings FROM photo_processing WHERE path=?')
+      .get(path) as { warnings: string } | undefined;
+    if (!row) return false;
+    try {
+      const warnings: unknown = JSON.parse(row.warnings);
+      return (
+        Array.isArray(warnings) && warnings.includes('mask_review_required')
+      );
+    } catch {
+      return false;
+    }
   }
   private async apply(key: string, c: SabyConfig) {
     const group = this.store.db
@@ -1608,6 +1622,7 @@ export class SabyService {
     if (previous && (priceReview || !c.updatePrices)) price = previous.price;
     const images: string[] = [];
     let pending = false;
+    let maskReview = false;
     const rawImages = [
       ...new Set(items.flatMap((item) => item.images ?? [])),
     ].slice(0, 8);
@@ -1663,11 +1678,17 @@ export class SabyService {
         pending = true;
         issue('ml_license_review');
       }
-      images.push(
-        c.autoAI && media.ai_path && this.ml.publicationAllowed
-          ? media.ai_path
-          : media.optimized,
-      );
+      const candidate =
+        c.autoAI && this.ml.publicationAllowed ? media.ai_path : null;
+      const needsReview =
+        !group.local_images && !!candidate && this.maskNeedsReview(candidate);
+      if (needsReview) {
+        maskReview = true;
+        if (c.mlFallback === 'review') pending = true;
+      }
+      // A cached uncertain result is not put on the storefront. Keeping ai_path
+      // still deduplicates jobs, and the original stays available to the editor.
+      images.push(candidate && !needsReview ? candidate : media.optimized);
     }
     if (group.local_images && previous)
       images.splice(0, images.length, ...previous.images);
@@ -1791,9 +1812,11 @@ export class SabyService {
                 ? 'ml_license_review'
                 : priceReview
                   ? 'price_review'
-                  : pending
-                    ? 'photos_pending'
-                    : null,
+                  : maskReview
+                    ? 'ml_mask_review'
+                    : pending
+                      ? 'photos_pending'
+                      : null,
           key,
         );
       this.store.db.exec('COMMIT');

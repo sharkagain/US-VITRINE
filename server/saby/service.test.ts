@@ -367,6 +367,55 @@ it('successful inference is published while the original is preserved', async ()
     t.source,
   );
 });
+
+it.each([
+  ['original', ['mask_uncertain', 'mask_review_required'], true, true],
+  ['review', ['mask_uncertain', 'mask_review_required'], true, false],
+  ['original', ['mask_uncertain'], false, true],
+] as const)(
+  'keeps new uncertain Saby masks off storefront (%s, %j)',
+  async (mode, warnings, holdMask, published) => {
+    const t = await setup(1);
+    const output = await sharp(t.source).ensureAlpha(0.5).webp().toBuffer();
+    const process = vi.fn(async () => output);
+    const ml = {
+      id: 'synthetic-local',
+      publicationAllowed: true,
+      qualityWarnings: [...warnings],
+      process,
+    };
+    let service = new SabyService(t.store, t.client, ml);
+    service.saveConfig({ ...service.config(), autoAI: true, mlFallback: mode });
+    service.begin('test');
+    for (let i = 0; i < 60; i++) await service.tick();
+    const media = t.store.db.prepare('SELECT * FROM saby_media').get() as {
+      original: string;
+      optimized: string;
+      ai_path: string;
+    };
+    const first = t.store.list()[0];
+    expect(media.ai_path).toMatch(/a3\.webp$/);
+    expect(first.images).toEqual([holdMask ? media.optimized : media.ai_path]);
+    expect(first.published).toBe(published);
+    expect(service.info(first.id)?.issue).toBe(
+      holdMask ? 'ml_mask_review' : null,
+    );
+    const state = t.store.db
+      .prepare('SELECT warnings FROM photo_processing WHERE path=?')
+      .get(media.ai_path);
+    expect(state).toMatchObject({ warnings: JSON.stringify(warnings) });
+    expect(await readFile(path.join(t.dir, media.original.slice(1)))).toEqual(
+      t.source,
+    );
+    service = new SabyService(t.store, t.client, ml);
+    service.begin('full', true);
+    for (let i = 0; i < 60; i++) await service.tick();
+    const second = t.store.get(first.id);
+    expect(second?.images).toEqual(first.images);
+    expect(second?.published).toBe(published);
+    expect(process).toHaveBeenCalledTimes(1);
+  },
+);
 it('price-only polling cannot silently import products when automatic import is off', async () => {
   const t = await setup(2);
   t.service.begin('test');

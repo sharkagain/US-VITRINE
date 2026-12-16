@@ -1,5 +1,5 @@
 import sharp from 'sharp';
-import type { BrushStroke } from '../shared/photo';
+import { photoCleanupLut, type BrushStroke } from '../shared/photo';
 // All edits alter alpha only. RGB always comes from the immutable, pre-segmentation source.
 export async function editAlpha(
   original: Buffer,
@@ -28,11 +28,7 @@ export async function editAlpha(
         data: Buffer.alloc(meta.width * meta.height, 255),
         info: { width: meta.width, height: meta.height },
       };
-  const lut = Buffer.from(
-    Array.from({ length: 256 }, (_, i) =>
-      Math.round(255 * Math.pow(i / 255, 1 + cleanup * 0.45)),
-    ),
-  );
+  const lut = photoCleanupLut(cleanup);
   for (let i = 0; i < data.length; i++) data[i] = lut[data[i]];
   const w = info.width,
     h = info.height,
@@ -54,6 +50,16 @@ export async function editAlpha(
     .greyscale()
     .raw()
     .toBuffer();
+  if (meta.hasAlpha) {
+    // Brush restore can reveal only pixels present in the immutable source.
+    const sourceAlpha = await source
+      .clone()
+      .extractChannel('alpha')
+      .raw()
+      .toBuffer();
+    for (let i = 0; i < alpha.length; i++)
+      alpha[i] = Math.min(alpha[i], sourceAlpha[i]);
+  }
   const rgb = await source.toColourspace('srgb').removeAlpha().raw().toBuffer();
   return sharp(rgb, { raw: { width: w, height: h, channels: 3 } })
     .joinChannel(alpha, { raw: { width: w, height: h, channels: 1 } })

@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import type { BrushStroke, PhotoBackground } from '../../shared/photo';
+import {
+  photoCleanupLut,
+  type BrushStroke,
+  type PhotoBackground,
+} from '../../shared/photo';
 export function MaskCanvas({
   source,
   mask,
@@ -76,9 +80,7 @@ export function MaskCanvas({
     mc.height = h;
     const ctx = mc.getContext('2d', { willReadFrequently: true })!,
       gray = ctx.createImageData(w, h);
-    const lut = Array.from({ length: 256 }, (_, i) =>
-      Math.round(255 * Math.pow(i / 255, 1 + cleanup * 0.45)),
-    );
+    const lut = photoCleanupLut(cleanup);
     for (let i = 0; i < stored.alpha.length; i++) {
       const j = i * 4,
         a = lut[stored.alpha[i]];
@@ -109,7 +111,7 @@ export function MaskCanvas({
     const data = ctx.getImageData(0, 0, w, h).data,
       out = new ImageData(new Uint8ClampedArray(stored.pixels.data), w, h);
     for (let i = 0; i < stored.alpha.length; i++)
-      out.data[i * 4 + 3] = data[i * 4];
+      out.data[i * 4 + 3] = Math.min(data[i * 4], out.data[i * 4 + 3]);
     c.getContext('2d')!.putImageData(out, 0, 0);
   }, [strokes, cleanup, revision]);
   const point = (

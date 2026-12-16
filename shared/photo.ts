@@ -14,3 +14,11 @@ export const photoBackground = (path: string): PhotoBackground =>
         : 'original';
 export const photoSuffix = (mode: Exclude<PhotoBackground, 'original'>) =>
   mode === 'stone' ? 'a3' : mode === 'white' ? 'a4' : 'a2';
+
+// Match the local AI's weak-alpha cleanup: soft spill can fade, while
+// strong textile edges and details are only minimally affected.
+export const photoCleanupLut = (cleanup: number) =>
+  Uint8Array.from({ length: 256 }, (_, value) => {
+    const alpha = value / 255;
+    return Math.round(value * (1 - 0.55 * cleanup * (1 - alpha) ** 2));
+  });
