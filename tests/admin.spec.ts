@@ -536,6 +536,14 @@ for (const width of [320, 393]) {
       'public/images/jacket.jpg',
     ]);
     await expect(page.locator('.admin-photo-tile')).toHaveCount(2);
+    const firstTile = await page
+      .locator('.admin-photo-tile')
+      .first()
+      .boundingBox();
+    const uploaderBox = await drop.boundingBox();
+    expect(
+      firstTile!.y - (uploaderBox!.y + uploaderBox!.height),
+    ).toBeGreaterThanOrEqual(12 - 0.001);
     const preview = page.getByRole('button', { name: 'Увеличить фото 1' });
     const process = page.getByRole('button', { name: 'Обработать фото 1' });
     const remove = page.getByRole('button', { name: 'Удалить фото 1' });
