@@ -150,13 +150,15 @@ test('US WINTER: глобальный переключатель, открыта
       .evaluate((el) => getComputedStyle(el).animationPlayState),
   ).toBe('paused');
   await page.evaluate(() => (window as any).events.activated());
-  await page.evaluate(async () => {
-    await Promise.all(
-      document
-        .getAnimations()
-        .filter((a) => a.effect?.getTiming().iterations !== Infinity)
-        .map((a) => a.finished),
-    );
+  await page.evaluate(() => {
+    // Finish finite UI transitions without waiting on paused headless animations.
+    for (const animation of document.getAnimations()) {
+      if (Number.isFinite(animation.effect?.getComputedTiming().endTime)) {
+        try {
+          animation.finish();
+        } catch {}
+      }
+    }
   });
   await page.screenshot({
     path: 'docs/screenshots/v2.2/winter-catalog-393.png',
@@ -188,13 +190,15 @@ test('US WINTER: глобальный переключатель, открыта
     await expect(toggle).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByTestId('snow-preview')).toHaveCount(1);
     await expect(toggle).toBeEnabled();
-    await page.evaluate(async () => {
-      await Promise.all(
-        document
-          .getAnimations()
-          .filter((a) => a.effect?.getTiming().iterations !== Infinity)
-          .map((a) => a.finished),
-      );
+    await page.evaluate(() => {
+      // Finish finite UI transitions without waiting on paused headless animations.
+      for (const animation of document.getAnimations()) {
+        if (Number.isFinite(animation.effect?.getComputedTiming().endTime)) {
+          try {
+            animation.finish();
+          } catch {}
+        }
+      }
     });
     await expect(toggle).toHaveCSS('background-color', 'rgb(255, 255, 255)');
     await page.screenshot({
