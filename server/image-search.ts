@@ -9,7 +9,38 @@ import {
   type AutomaticSearch,
 } from './photo-auto-match';
 
-const endpoint = 'https://api.search.brave.com/res/v1/images/search';
+const braveEndpoint = 'https://api.search.brave.com/res/v1/images/search';
+const serperEndpoint = 'https://google.serper.dev/images';
+export type PhotoSearchProvider = 'brave' | 'serper';
+const serperPreviewOrigins = [0, 1, 2, 3].map(
+  (n) => `https://encrypted-tbn${n}.gstatic.com`,
+);
+
+export function selectPhotoSearchProvider(config: {
+  photoSearchProvider?: string;
+  braveImageSearchKey?: string;
+  serperApiKey?: string;
+}): { provider: PhotoSearchProvider; key: string } | undefined {
+  const preferred = config.photoSearchProvider?.trim().toLowerCase();
+  const brave = config.braveImageSearchKey?.trim();
+  const serper = config.serperApiKey?.trim();
+  if (preferred === 'brave')
+    return brave ? { provider: 'brave', key: brave } : undefined;
+  if (preferred === 'serper')
+    return serper ? { provider: 'serper', key: serper } : undefined;
+  if (preferred) return undefined;
+  if (brave) return { provider: 'brave', key: brave };
+  if (serper) return { provider: 'serper', key: serper };
+  return undefined;
+}
+
+export function photoSearchPreviewOrigins(provider?: PhotoSearchProvider) {
+  return provider === 'brave'
+    ? [braveImageOrigin]
+    : provider === 'serper'
+      ? serperPreviewOrigins
+      : [];
+}
 export const braveImageOrigin = 'https://imgs.search.brave.com';
 const maxBytes = 256 * 1024;
 const maxGroupsInFlight = 2;
@@ -92,7 +123,7 @@ export function photoImportOrigins(value?: string) {
   return [...valid];
 }
 
-function externalUrl(value: unknown, preview = false) {
+function externalUrl(value: unknown, previewOrigins?: readonly string[]) {
   if (
     typeof value !== 'string' ||
     value.length > 2400 ||
@@ -112,7 +143,8 @@ function externalUrl(value: unknown, preview = false) {
       nonPublicSuffix.test(host)
     )
       return undefined;
-    if (preview && url.origin !== braveImageOrigin) return undefined;
+    if (previewOrigins && !previewOrigins.includes(url.origin))
+      return undefined;
     return url.href;
   } catch {
     return undefined;
@@ -141,51 +173,105 @@ async function smallJson(response: Response): Promise<unknown> {
   }
 }
 
-const upstream = z.object({
+const braveResponse = z.object({
   results: z.array(z.unknown()),
 });
-const candidate = z.object({
+const braveCandidate = z.object({
   title: z.string().optional(),
   url: z.unknown(),
   thumbnail: z.object({ src: z.unknown() }).optional(),
   properties: z.object({ url: z.unknown() }).optional(),
 });
 
+const serperResponse = z.object({ images: z.array(z.unknown()) });
+const serperCandidate = z.object({
+  title: z.string().optional(),
+  link: z.unknown(),
+  imageUrl: z.unknown(),
+  thumbnailUrl: z.unknown(),
+});
+
+function normalizedCandidate(row: unknown, provider: PhotoSearchProvider) {
+  if (provider === 'serper') {
+    const parsed = serperCandidate.safeParse(row);
+    if (!parsed.success) return undefined;
+    const { title, link, imageUrl, thumbnailUrl } = parsed.data;
+    return { title, source: link, original: imageUrl, preview: thumbnailUrl };
+  }
+  const parsed = braveCandidate.safeParse(row);
+  if (!parsed.success) return undefined;
+  const { title, url, properties, thumbnail } = parsed.data;
+  return {
+    title,
+    source: url,
+    original: properties?.url,
+    preview: thumbnail?.src,
+  };
+}
+
 async function lookup(
+  provider: PhotoSearchProvider,
   key: string,
   query: string,
   fetcher: typeof fetch,
   importOrigins: ReadonlySet<string>,
   limit: number,
 ): Promise<Result[]> {
-  const url = new URL(endpoint);
-  url.search = new URLSearchParams({
-    q: query,
-    count: '9',
-    safesearch: 'strict',
-    country: 'ALL',
-    spellcheck: 'false',
-  }).toString();
-  const response = await fetcher(url, {
-    method: 'GET',
-    headers: { Accept: 'application/json', 'X-Subscription-Token': key },
+  const upstreamOptions = {
     redirect: 'error',
     cache: 'no-store',
     signal: AbortSignal.timeout(timeoutMs),
-  });
+  } as const;
+  const response =
+    provider === 'serper'
+      ? await fetcher(serperEndpoint, {
+          ...upstreamOptions,
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            'X-API-KEY': key,
+          },
+          body: JSON.stringify({ q: query, num: 9 }),
+        })
+      : await fetcher(
+          new URL(
+            braveEndpoint +
+              '?' +
+              new URLSearchParams({
+                q: query,
+                count: '9',
+                safesearch: 'strict',
+                country: 'ALL',
+                spellcheck: 'false',
+              }),
+          ),
+          {
+            ...upstreamOptions,
+            method: 'GET',
+            headers: {
+              Accept: 'application/json',
+              'X-Subscription-Token': key,
+            },
+          },
+        );
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined);
     throw Error('Image search upstream unavailable');
   }
-  const { results } = upstream.parse(await smallJson(response));
+  const responseData = await smallJson(response);
+  const results =
+    provider === 'serper'
+      ? serperResponse.parse(responseData).images
+      : braveResponse.parse(responseData).results;
+  const previewOrigins = photoSearchPreviewOrigins(provider);
   const output: Result[] = [];
   const seen = new Set<string>();
   for (const row of results.slice(0, 20)) {
-    const parsed = candidate.safeParse(row);
-    if (!parsed.success) continue;
-    const { data } = parsed;
-    const previewUrl = externalUrl(data.thumbnail?.src, true);
-    const sourceUrl = externalUrl(data.url);
+    const data = normalizedCandidate(row, provider);
+    if (!data) continue;
+    const previewUrl = externalUrl(data.preview, previewOrigins);
+    const sourceUrl = externalUrl(data.source);
     if (!previewUrl || !sourceUrl || seen.has(previewUrl)) continue;
     seen.add(previewUrl);
     const title =
@@ -193,7 +279,7 @@ async function lookup(
         ?.replace(/[\p{Cc}\p{Cf}]/gu, ' ')
         .trim()
         .slice(0, 120) || new URL(sourceUrl).hostname;
-    const original = externalUrl(data.properties?.url);
+    const original = externalUrl(data.original);
     const importUrl =
       original && importOrigins.has(new URL(original).origin)
         ? original
@@ -217,9 +303,11 @@ export function registerImageSearch(
     fetcher?: typeof fetch;
     importOrigins?: readonly string[];
     automaticEnabled?: boolean;
+    provider?: PhotoSearchProvider;
   } = {},
 ) {
   const key = rawKey?.trim();
+  const provider = options.provider ?? 'brave';
   const fetcher = options.fetcher ?? fetch;
   const importOrigins = new Set(options.importOrigins);
   let active = 0;
@@ -275,6 +363,7 @@ export function registerImageSearch(
               return {
                 ...group,
                 results: await lookup(
+                  provider,
                   key,
                   query,
                   fetcher,

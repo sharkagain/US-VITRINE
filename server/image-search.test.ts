@@ -6,7 +6,11 @@ import request from 'supertest';
 import { expect, it, vi } from 'vitest';
 import { testBotToken, testInitData } from '../tests/telegram-fixture';
 import { createApp } from './app';
-import { photoImportOrigins, registerImageSearch } from './image-search';
+import {
+  photoImportOrigins,
+  registerImageSearch,
+  selectPhotoSearchProvider,
+} from './image-search';
 
 const photo = (
   n: number,
@@ -451,4 +455,163 @@ it('does not confuse view keywords in the model name with the actual role, inclu
       { role: 'detail', importUrl: 'https://assets.example.com/coat-3.jpg' },
     ],
   });
+});
+
+it('selects Serper automatically when it is the only key, honors explicit choice, and never swaps credentials', () => {
+  expect(selectPhotoSearchProvider({ serperApiKey: ' s ' })).toEqual({
+    provider: 'serper',
+    key: 's',
+  });
+  expect(
+    selectPhotoSearchProvider({ braveImageSearchKey: 'b', serperApiKey: 's' }),
+  ).toEqual({ provider: 'brave', key: 'b' });
+  expect(
+    selectPhotoSearchProvider({
+      photoSearchProvider: 'serper',
+      braveImageSearchKey: 'b',
+      serperApiKey: 's',
+    }),
+  ).toEqual({ provider: 'serper', key: 's' });
+  expect(
+    selectPhotoSearchProvider({
+      photoSearchProvider: 'serper',
+      braveImageSearchKey: 'b',
+    }),
+  ).toBeUndefined();
+  expect(
+    selectPhotoSearchProvider({
+      photoSearchProvider: 'typo',
+      serperApiKey: 's',
+    }),
+  ).toBeUndefined();
+});
+
+it('runs the authenticated Serper request with bounded thumbnails and unchanged automatic photo matching', async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'vitrina-serper-'));
+  const model = 'Stone Island Ghost Raso Gommato';
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockImplementation(async (url, opts) => {
+      expect(String(url)).toBe('https://google.serper.dev/images');
+      expect(opts).toMatchObject({
+        method: 'POST',
+        redirect: 'error',
+        cache: 'no-store',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'X-API-KEY': 'synthetic-only',
+        },
+      });
+      expect(new Headers(opts?.headers).get('X-Subscription-Token')).toBeNull();
+      expect(opts?.signal).toBeInstanceOf(AbortSignal);
+      const { q, num } = JSON.parse(String(opts?.body));
+      expect(num).toBe(9);
+      expect(q).not.toContain('US-000001');
+      const role = q.endsWith('front view')
+        ? 'front'
+        : q.endsWith('back rear view')
+          ? 'back'
+          : 'detail';
+      const title =
+        model +
+        ' Black ' +
+        (role === 'detail' ? 'Outer Sleeve Badge Patch' : role + ' view');
+      return Response.json({
+        images: [
+          {
+            title,
+            link: 'https://supplier.example.com/catalogue',
+            imageUrl: 'https://supplier.example.com/' + role + '.jpg',
+            thumbnailUrl: 'https://encrypted-tbn2.gstatic.com/images?q=' + role,
+          },
+          {
+            title,
+            link: 'https://supplier.example.com/spoof',
+            imageUrl: 'https://supplier.example.com/spoof.jpg',
+            thumbnailUrl:
+              'https://encrypted-tbn0.gstatic.com.evil.example.com/images?q=' +
+              role,
+          },
+          {
+            title,
+            link: 'https://supplier.example.com/unlicensed',
+            imageUrl: 'https://unlicensed.example.com/not-authorized.jpg',
+            thumbnailUrl: 'https://encrypted-tbn3.gstatic.com/images?q=' + role,
+          },
+          {
+            title,
+            link: 'https://127.0.0.1/admin',
+            imageUrl: 'https://supplier.example.com/local.jpg',
+            thumbnailUrl: 'https://encrypted-tbn0.gstatic.com/images?q=' + role,
+          },
+        ],
+      });
+    });
+  vi.stubGlobal('fetch', fetcher);
+  const target = createApp({
+    dataDir,
+    botToken: testBotToken,
+    adminIds: [1001],
+    publicUrl: 'http://localhost:3000',
+    manager: 'usmanagerus',
+    serperApiKey: 'synthetic-only',
+    photoImportHosts: 'supplier.example.com',
+    photoAutoImport: true,
+    allowDemo: false,
+    production: false,
+  });
+  try {
+    const client = request(target.app);
+    const auth = await client
+      .post('/api/auth/telegram')
+      .send({ initData: testInitData() })
+      .expect(200);
+    const result = await client
+      .post(endpoint)
+      .set('Authorization', 'Bearer ' + auth.body.sessionToken)
+      .set('X-CSRF-Token', auth.body.csrfToken)
+      .send({ name: model, sku: 'US-000001', color: 'Black', automatic: true })
+      .expect(200);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    const csp = result.headers['content-security-policy'] as string;
+    expect(csp).toMatch(/img-src [^;]*https:\/\/encrypted-tbn2\.gstatic\.com/);
+    expect(csp).not.toMatch(/img-src [^;]*https:\/\/imgs\.search\.brave\.com/);
+    expect(csp).not.toMatch(/connect-src [^;]*gstatic\.com/);
+    expect(result.text).not.toContain('synthetic-only');
+    expect(result.body.groups[0].results).toHaveLength(2);
+    expect(result.body.groups[0].results[1]).not.toHaveProperty('importUrl');
+    expect(result.body.automatic).toMatchObject({
+      state: 'ready',
+      partial: false,
+      candidates: ['front', 'back', 'detail'].map((role) => ({
+        role,
+        importUrl: 'https://supplier.example.com/' + role + '.jpg',
+      })),
+    });
+  } finally {
+    vi.unstubAllGlobals();
+    target.store.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+it('Serper bounded-response failures do not hit any arbitrary URL or automatically change providers', async () => {
+  const mockFetch = vi
+    .fn<typeof fetch>()
+    .mockImplementation(async () => new Response('a'.repeat(270 * 1024)));
+  const app = express();
+  app.use(express.json());
+  registerImageSearch(app, 'only-serper', {
+    provider: 'serper',
+    fetcher: mockFetch,
+  });
+  const result = await request(app).post(endpoint).send(payload).expect(503);
+  expect(mockFetch).toHaveBeenCalledTimes(3);
+  expect(
+    mockFetch.mock.calls.every(
+      ([url]) => String(url) === 'https://google.serper.dev/images',
+    ),
+  ).toBe(true);
+  expect(result.text).not.toContain('only-serper');
 });

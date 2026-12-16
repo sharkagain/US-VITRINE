@@ -9,7 +9,8 @@ import cookieParser from 'cookie-parser';
 import multer from 'multer';
 import { optimizeImage } from './images';
 import {
-  braveImageOrigin,
+  photoSearchPreviewOrigins,
+  selectPhotoSearchProvider,
   photoImportOrigins,
   registerImageSearch,
 } from './image-search';
@@ -54,6 +55,8 @@ export type Config = {
   manager: string;
   botUsername?: string;
   braveImageSearchKey?: string;
+  serperApiKey?: string;
+  photoSearchProvider?: string;
   photoImportHosts?: string;
   photoAutoImport?: boolean;
   sabyCredentialFile?: string;
@@ -80,7 +83,8 @@ export function createApp(config: Config) {
       () => store.setting('ai_internal_enabled', '1') === '1',
     ),
   );
-  const importOrigins = config.braveImageSearchKey?.trim()
+  const photoSearch = selectPhotoSearchProvider(config);
+  const importOrigins = photoSearch
     ? photoImportOrigins(config.photoImportHosts)
     : [];
   const base = config.publicUrl.replace(/\/$/, '');
@@ -112,7 +116,7 @@ export function createApp(config: Config) {
             "'self'",
             'data:',
             'blob:',
-            ...(config.braveImageSearchKey?.trim() ? [braveImageOrigin] : []),
+            ...photoSearchPreviewOrigins(photoSearch?.provider),
           ],
           mediaSrc: ["'self'", 'blob:'],
           connectSrc: ["'self'", ...importOrigins],
@@ -507,7 +511,8 @@ export function createApp(config: Config) {
     });
   });
   app.use('/api/admin', staff);
-  registerImageSearch(app, config.braveImageSearchKey, {
+  registerImageSearch(app, photoSearch?.key, {
+    provider: photoSearch?.provider,
     importOrigins,
     automaticEnabled: config.photoAutoImport,
   });
