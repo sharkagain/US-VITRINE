@@ -1528,7 +1528,7 @@ export class SabyService {
     const group = this.store.db
       .prepare('SELECT * FROM saby_groups WHERE key=?')
       .get(key) as GroupRow | undefined;
-    if (!group) return;
+    if (!group || group.hidden === 2) return;
     const records = this.store.db
       .prepare('SELECT * FROM saby_items WHERE group_key=?')
       .all(key) as ItemRow[];
@@ -1761,6 +1761,11 @@ export class SabyService {
     }
     this.store.db.exec('BEGIN IMMEDIATE');
     try {
+      const current = this.store.db.prepare('SELECT hidden,product_id FROM saby_groups WHERE key=?').get(key) as Pick<GroupRow,'hidden'|'product_id'> | undefined;
+      if (!current || current.hidden === 2 || current.hidden !== group.hidden || current.product_id !== group.product_id || (previous && this.store.get(previous.id)?.version !== previous.version)) {
+        this.store.db.exec('COMMIT');
+        return;
+      }
       const product = this.store.write(
         checked.data,
         previous?.id,
