@@ -13,6 +13,8 @@ const { app, store, saby } = createApp({
   manager:
     process.env.TELEGRAM_MANAGER?.trim().replace(/^@/, '') || 'usmanagerus',
   botUsername: process.env.TELEGRAM_BOT_USERNAME || undefined,
+  braveImageSearchKey: process.env.BRAVE_IMAGE_SEARCH_KEY || undefined,
+  photoImportHosts: process.env.PHOTO_IMPORT_HOSTS || undefined,
   aiServiceUrl: process.env.AI_SERVICE_URL || undefined,
   aiUsageMode:
     process.env.AI_USAGE_MODE === 'internal-test' ? 'internal-test' : undefined,

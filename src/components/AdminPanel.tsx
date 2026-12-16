@@ -20,6 +20,8 @@ import { SabyPanel } from './SabyPanel';
 import { WinterSettings } from './WinterSettings';
 import { PhotoProcessor } from './PhotoProcessor';
 import { EditorPhotoBatchButton } from './EditorPhotoBatch';
+import { AdminPhotoSearch } from './AdminPhotoSearch';
+import { downloadApprovedPhoto } from '../admin-photo-import';
 import { Spin360Editor } from './Spin360Editor';
 import type { Spin360 } from '../../shared/spin360';
 
@@ -115,6 +117,7 @@ export function AdminPanel({
   }, [actor]);
   const busy = useRef(false);
   const galleryInput = useRef<HTMLInputElement>(null);
+  const editorGeneration = useRef(0);
   const [queue, setQueue] = useState<string[]>([]);
   const [queueIndex, setQueueIndex] = useState(0);
   const [reviewActive, setReviewActive] = useState(false);
@@ -125,6 +128,10 @@ export function AdminPanel({
     image: string;
     index: number;
   } | null>(null);
+  const [importedBatch, setImportedBatch] = useState<{
+    images: string[];
+    alignPair: boolean;
+  }>();
   const [processingPhoto, setProcessingPhoto] = useState<{
     image: string;
     index: number;
@@ -295,6 +302,8 @@ export function AdminPanel({
       </section>
     );
   const open = (p?: Product) => {
+    editorGeneration.current++;
+    setImportedBatch(undefined);
     const locallyManaged = p && data.sources?.[p.id]?.localStock;
     setServerVersion(null);
     setEditing(p ?? null);
@@ -468,16 +477,24 @@ export function AdminPanel({
       } catch {}
     }
   };
-  const upload = async (files: FileList | null) => {
-    if (!files) return;
+  const upload = async (
+    files: FileList | null,
+    importUrls: readonly string[] = [],
+  ) => {
+    if ((!files && !importUrls.length) || uploading) return [];
+    const generation = editorGeneration.current;
     setUploading(true);
     setError('');
-    const selected = Array.from(files);
+    const selected = [...Array.from(files ?? []), ...importUrls];
     const added: string[] = [];
     try {
       if (draft.images.length + selected.length > 8)
         throw new Error('Не более 8 фотографий');
-      for (const file of selected) {
+      for (const candidate of selected) {
+        const file =
+          typeof candidate === 'string'
+            ? await downloadApprovedPhoto(candidate)
+            : candidate;
         const form = new FormData();
         form.append('image', file);
         const result = await api<{ url: string }>('/api/admin/images', {
@@ -487,11 +504,14 @@ export function AdminPanel({
         added.push(result.url);
       }
     } catch (e) {
-      setError((e as Error).message);
+      if (generation === editorGeneration.current)
+        setError((e as Error).message);
     } finally {
-      setDraft((d) => ({ ...d, images: [...d.images, ...added] }));
+      if (generation === editorGeneration.current)
+        setDraft((d) => ({ ...d, images: [...d.images, ...added] }));
       setUploading(false);
     }
+    return generation === editorGeneration.current ? added : [];
   };
   const priceControl = (p: Product) =>
     data.sources?.[p.id] ? (
@@ -871,10 +891,26 @@ export function AdminPanel({
               }}
             />
           </div>
+          <AdminPhotoSearch
+            key={'photo-search:' + (editing?.id ?? 'new')}
+            brand={draft.brand}
+            name={draft.name}
+            color={editing?.color ?? ''}
+            disabled={uploading || loading}
+            slots={Math.max(0, 8 - draft.images.length)}
+            onImport={async (urls, alignPair) => {
+              const generation = editorGeneration.current;
+              const images = await upload(null, urls);
+              if (images.length && generation === editorGeneration.current)
+                setImportedBatch({ images, alignPair });
+              return images.length;
+            }}
+          />
           {uploading && <p role="status">Обрабатываем фотографии…</p>}
           <EditorPhotoBatchButton
             key={editing?.id ?? 'new'}
             images={draft.images}
+            importedBatch={importedBatch}
             disabled={uploading}
             onApply={(updates) => {
               const replacements = new Map(

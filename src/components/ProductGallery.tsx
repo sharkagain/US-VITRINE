@@ -16,12 +16,16 @@ export function ProductGallery({ product }: { product: Product }) {
   const zoomDialog = useRef<HTMLDialogElement>(null);
   const pinch = useRef(0);
   const swipe = useRef(false);
-  const imageIndex = Math.min(index, Math.max(0, product.images.length - 1));
-  const imageSrc = product.images[imageIndex];
-  const spinFrames =
-    imageIndex === 0 && imageSrc
+  const availableSpin =
+    !spinFailed && product.images[0]
       ? validViewerFrames(product.spin360)
       : undefined;
+  const leadingSpinSlot = Boolean(availableSpin && product.images.length > 1);
+  const slotCount = product.images.length + Number(leadingSpinSlot);
+  const slotIndex = Math.min(index, Math.max(0, slotCount - 1));
+  const imageIndex = Math.max(0, slotIndex - Number(leadingSpinSlot));
+  const imageSrc = product.images[imageIndex];
+  const spinFrames = slotIndex === 0 ? availableSpin : undefined;
   const frameSrc =
     frameIndex === null || spinFailed ? undefined : spinFrames?.[frameIndex];
   const displaySrc = frameSrc ?? imageSrc;
@@ -38,9 +42,9 @@ export function ProductGallery({ product }: { product: Product }) {
   }
   const touch = useRef<{ x: number; y: number } | null>(null);
   const select = (next: number) => {
-    if (product.images.length < 2) return;
+    if (slotCount < 2) return;
     setFrameIndex(null);
-    setIndex((next + product.images.length) % product.images.length);
+    setIndex((next + slotCount) % slotCount);
     haptic();
   };
   return (
@@ -54,11 +58,11 @@ export function ProductGallery({ product }: { product: Product }) {
           if (zoomDialog.current?.open) return;
           if (e.key === 'ArrowRight') {
             e.preventDefault();
-            select(imageIndex + 1);
+            select(slotIndex + 1);
           }
           if (e.key === 'ArrowLeft') {
             e.preventDefault();
-            select(imageIndex - 1);
+            select(slotIndex - 1);
           }
         }}
         onTouchStart={(e) => {
@@ -77,7 +81,7 @@ export function ProductGallery({ product }: { product: Product }) {
               dy = t.clientY - touch.current.y;
             if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
               swipe.current = true;
-              select(imageIndex + (dx < 0 ? 1 : -1));
+              select(slotIndex + (dx < 0 ? 1 : -1));
             }
           }
           touch.current = null;
@@ -163,30 +167,34 @@ export function ProductGallery({ product }: { product: Product }) {
           </div>
         </dialog>
         {product.isDemo && <span className="gallery-disclaimer">Демо</span>}
-        {product.images.length > 1 && (
+        {slotCount > 1 && (
           <div className="gallery-controls">
             <button
               aria-label="Предыдущее фото"
-              onClick={() => select(imageIndex - 1)}
+              onClick={() => select(slotIndex - 1)}
             >
               <ChevronLeft size={18} />
             </button>
             <span aria-live="polite">
-              {imageIndex + 1} / {product.images.length}
+              {slotIndex + 1} / {slotCount}
             </span>
             <div className="gallery-dots">
-              {product.images.map((_, i) => (
+              {Array.from({ length: slotCount }, (_, i) => (
                 <button
                   key={i}
-                  aria-label={`Фото ${i + 1}`}
-                  aria-pressed={i === imageIndex}
+                  aria-label={
+                    leadingSpinSlot && i === 0
+                      ? 'Кадр 360°'
+                      : `Фото ${i + 1 - Number(leadingSpinSlot)}`
+                  }
+                  aria-pressed={i === slotIndex}
                   onClick={() => select(i)}
                 />
               ))}
             </div>
             <button
               aria-label="Следующее фото"
-              onClick={() => select(imageIndex + 1)}
+              onClick={() => select(slotIndex + 1)}
             >
               <ArrowRight size={18} />
             </button>

@@ -21,6 +21,7 @@ export default defineConfig({
         '**/v22.spec.ts',
         '**/spin360-full.spec.ts',
         '**/spin360-video.spec.ts',
+        '**/admin-photo-search.spec.ts',
       ],
       use: {
         viewport: { width: 393, height: 852 },
@@ -37,6 +38,7 @@ export default defineConfig({
         '**/v22.spec.ts',
         '**/spin360-full.spec.ts',
         '**/spin360-video.spec.ts',
+        '**/admin-photo-search.spec.ts',
       ],
       use: { viewport: { width: 1440, height: 1000 } },
     },
@@ -49,6 +51,7 @@ export default defineConfig({
         '**/v22.spec.ts',
         '**/spin360-full.spec.ts',
         '**/spin360-video.spec.ts',
+        '**/admin-photo-search.spec.ts',
       ],
       use: {
         baseURL: 'http://127.0.0.1:5174',

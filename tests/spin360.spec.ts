@@ -15,7 +15,7 @@ async function mountSpin(
     const response = await route.fetch();
     const data = await response.json();
     const item = data.products.find((p: { id: string }) => p.id === 'nk-01');
-    item.images.push('/images/shoe-white2.png');
+    item.images.push('/images/shoe-white2.png', '/images/shoe-3.jpg');
     item.spin360 = { kind: 'frames', frames: frameUrls };
     await route.fulfill({ response, json: data });
   });
@@ -71,18 +71,33 @@ test('360: статичная обложка до движения, тонкий
       animations: 'disabled',
     });
 
-  await gallery
-    .getByRole('button', { name: 'Следующее фото', exact: true })
-    .click();
+  await expect(gallery.getByText('1 / 4')).toBeVisible();
+  const next = gallery.getByRole('button', {
+    name: 'Следующее фото',
+    exact: true,
+  });
+  await next.click();
   await expect(slider).toHaveCount(0);
+  await expect(gallery.getByText('2 / 4')).toBeVisible();
+  await expect(gallery.locator('img')).toHaveAttribute(
+    'src',
+    '/images/shoe-white1.png',
+  );
+  await next.click();
+  await expect(gallery.getByText('3 / 4')).toBeVisible();
   await expect(gallery.locator('img')).toHaveAttribute(
     'src',
     '/images/shoe-white2.png',
   );
+  await next.click();
+  await expect(gallery.getByText('4 / 4')).toBeVisible();
+  await expect(gallery.locator('img')).toHaveAttribute(
+    'src',
+    '/images/shoe-3.jpg',
+  );
   expect(requested).toEqual([]);
-  await gallery
-    .getByRole('button', { name: 'Предыдущее фото', exact: true })
-    .click();
+  await next.click();
+  await expect(slider).toBeVisible();
 
   await slider.press('ArrowRight');
   await expect.poll(() => requested).toEqual([frames[1]]);

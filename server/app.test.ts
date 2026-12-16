@@ -1852,3 +1852,11 @@ it('центрирует перед и спинку с общей высотой
     .send({ images: [images[0], images[0]] })
     .expect(400);
 });
+
+it('разрешает браузеру читать выбранное локальное видео без открытия исходящих соединений', async () => {
+  const { app } = await setup();
+  const response = await request(app).get('/api/health').expect(200);
+  const csp = response.headers['content-security-policy'] as string;
+  expect(csp.split(';')).toContain("media-src 'self' blob:");
+  expect(csp.split(';')).toContain("connect-src 'self'");
+});

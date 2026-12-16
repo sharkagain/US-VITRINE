@@ -28,13 +28,21 @@ const usable = (image: string) =>
 export function EditorPhotoBatchButton({
   images,
   disabled,
+  importedBatch,
   onApply,
 }: {
   images: string[];
   disabled?: boolean;
+  importedBatch?: { images: string[]; alignPair: boolean };
   onApply: (updates: Update[]) => void;
 }) {
-  const [snapshot, setSnapshot] = useState<string[] | null>(null);
+  const [snapshot, setSnapshot] = useState<{
+    images: string[];
+    alignPair: boolean;
+  } | null>(null);
+  useEffect(() => {
+    if (importedBatch) setSnapshot(importedBatch);
+  }, [importedBatch]);
   if (!snapshot && new Set(images.filter(usable)).size === 0) return null;
   return (
     <>
@@ -42,13 +50,14 @@ export function EditorPhotoBatchButton({
         type="button"
         disabled={disabled}
         className="editor-photo-batch-open"
-        onClick={() => setSnapshot([...images])}
+        onClick={() => setSnapshot({ images: [...images], alignPair: true })}
       >
         Обработать
       </button>
       {snapshot && (
         <EditorPhotoBatch
-          images={snapshot}
+          images={snapshot.images}
+          alignPair={snapshot.alignPair}
           onClose={() => setSnapshot(null)}
           onApply={(updates) => {
             onApply(updates);
@@ -62,10 +71,12 @@ export function EditorPhotoBatchButton({
 
 function EditorPhotoBatch({
   images,
+  alignPair,
   onClose,
   onApply,
 }: {
   images: string[];
+  alignPair: boolean;
   onClose: () => void;
   onApply: (updates: Update[]) => void;
 }) {
@@ -118,7 +129,10 @@ function EditorPhotoBatch({
         signal,
         body: JSON.stringify({
           images: candidates.map((item) => item.baseMask),
-          matchPair: candidates[0]?.index === 0 && candidates[1]?.index === 1,
+          matchPair:
+            alignPair &&
+            candidates[0]?.index === 0 &&
+            candidates[1]?.index === 1,
         }),
       });
       return rows.map((item) => {

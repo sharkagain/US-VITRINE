@@ -9,6 +9,11 @@ import cookieParser from 'cookie-parser';
 import multer from 'multer';
 import { optimizeImage } from './images';
 import {
+  braveImageOrigin,
+  photoImportOrigins,
+  registerImageSearch,
+} from './image-search';
+import {
   randomBytes,
   randomUUID,
   createHash,
@@ -48,6 +53,8 @@ export type Config = {
   publicUrl: string;
   manager: string;
   botUsername?: string;
+  braveImageSearchKey?: string;
+  photoImportHosts?: string;
   sabyCredentialFile?: string;
   aiServiceUrl?: string;
   aiUsageMode?: 'internal-test';
@@ -72,6 +79,9 @@ export function createApp(config: Config) {
       () => store.setting('ai_internal_enabled', '1') === '1',
     ),
   );
+  const importOrigins = config.braveImageSearchKey?.trim()
+    ? photoImportOrigins(config.photoImportHosts)
+    : [];
   const base = config.publicUrl.replace(/\/$/, '');
   if (config.production && !base.startsWith('https://'))
     throw new Error('Production PUBLIC_URL должен использовать HTTPS');
@@ -97,8 +107,14 @@ export function createApp(config: Config) {
           defaultSrc: ["'self'"],
           scriptSrc: ["'self'", 'https://telegram.org'],
           styleSrc: ["'self'", "'unsafe-inline'"],
-          imgSrc: ["'self'", 'data:', 'blob:'],
-          connectSrc: ["'self'"],
+          imgSrc: [
+            "'self'",
+            'data:',
+            'blob:',
+            ...(config.braveImageSearchKey?.trim() ? [braveImageOrigin] : []),
+          ],
+          mediaSrc: ["'self'", 'blob:'],
+          connectSrc: ["'self'", ...importOrigins],
           frameAncestors: [
             'https://web.telegram.org',
             'https://*.telegram.org',
@@ -490,6 +506,7 @@ export function createApp(config: Config) {
     });
   });
   app.use('/api/admin', staff);
+  registerImageSearch(app, config.braveImageSearchKey, { importOrigins });
   mountStoreRoutes(app, store, config, ownerOnly);
   app.use('/api/admin/saby', ownerOnly);
   app.use('/api/admin/analytics', ownerOnly);
