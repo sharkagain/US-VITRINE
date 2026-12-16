@@ -1,6 +1,7 @@
 import './StoreV3.css';
 import React, { useEffect, useState } from 'react';
 import { api } from '../api';
+import { money } from '../../shared/money';
 import type { Product } from '../../shared/types';
 import { ProductImage } from './ProductImage';
 
@@ -132,15 +133,7 @@ export function CollectionView({
                     : ''}
                   {product.name}
                 </span>
-                <span>
-                  {new Intl.NumberFormat('ru-RU', {
-                    style: 'currency',
-                    currency: 'RUB',
-                    minimumFractionDigits: Number.isInteger(product.price)
-                      ? 0
-                      : 2,
-                  }).format(product.price)}
-                </span>
+                <span>{money(product.price)}</span>
               </button>
             ))}
           </div>

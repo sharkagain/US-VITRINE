@@ -34,11 +34,13 @@ describe('Сохранённые данные', () => {
     ])
       expect(validCart(v)).toBe(false);
   });
-  it('сохраняет цену с копейками и не выводит нулевые копейки для целых цен', () => {
+  it('сохраняет точную цену в корзине, а показывает только целые рубли', () => {
     const item = { id: 'nk-01', size: '42', quantity: 1, unitPrice: 24990.5 };
     expect(validCart([item])).toBe(true);
     expect(validCart([{ ...item, unitPrice: Infinity }])).toBe(false);
-    expect(money(item.unitPrice)).toBe('24\u00a0990,50\u00a0₽');
+    expect(money(item.unitPrice)).toBe('≈ 24\u00a0991\u00a0₽');
+    expect(money(24990.49)).toBe('≈ 24\u00a0990\u00a0₽');
+    expect(money(0.1 + 999.1 + 0.8)).toBe('1\u00a0000\u00a0₽');
     expect(money(24990)).toBe('24\u00a0990\u00a0₽');
   });
   it('проверяет избранное', () => {

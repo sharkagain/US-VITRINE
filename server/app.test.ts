@@ -1747,6 +1747,36 @@ it('сверяет продажу после входа заново и блок
   expect(store.get(p.id)?.stock.M).toBe(2);
 });
 
+it('показывает целые рубли в сообщениях менеджеру, не меняя цену и остаток', async () => {
+  const { agent, app, csrf, store } = await setup();
+  const image = (await upload(agent, csrf)).body.url as string;
+  const price = 24990.5;
+  const product = store.write({
+    ...input(image),
+    price,
+    stock: { M: 2 },
+    stockConfirmed: true,
+    published: true,
+  });
+  const inquiry = await request(app)
+    .post('/api/products/' + product.id + '/inquiry')
+    .send({ size: 'M' })
+    .expect(200);
+  expect(inquiry.body.message).toMatch(/24\s991\s₽/u);
+  expect(inquiry.body.message).not.toMatch(/,\d+\s*₽/u);
+  const checkout = await request(app)
+    .post('/api/cart/checkout')
+    .send({
+      items: [{ id: product.id, size: 'M', quantity: 2, expectedPrice: price }],
+    })
+    .expect(200);
+  expect(checkout.body.ok).toBe(true);
+  expect(checkout.body.total).toBe(49981);
+  expect(checkout.body.message).toMatch(/Итого: 49\s981\s₽/u);
+  expect(checkout.body.message).not.toMatch(/,\d+\s*₽/u);
+  expect(store.get(product.id)).toMatchObject({ price, stock: { M: 2 } });
+});
+
 it('не создаёт черновик менеджеру с размером, который успел закончиться', async () => {
   const { agent, app, csrf, store } = await setup();
   const url = (await upload(agent, csrf)).body.url as string;

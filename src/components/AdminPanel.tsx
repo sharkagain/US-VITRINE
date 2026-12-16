@@ -5,6 +5,7 @@ import { publicationIssue } from '../../shared/publication';
 import { NO_SIZE, type Product, type Session } from '../../shared/types';
 import { api } from '../api';
 import { money } from '../catalog';
+import { MoneyInput } from './MoneyInput';
 import {
   clearPendingSale,
   readPendingSale,
@@ -1149,9 +1150,8 @@ export function AdminPanel({
           <div className="row">
             <label>
               Цена, ₽
-              <input
+              <MoneyInput
                 required
-                type="number"
                 min="1"
                 max="100000000"
                 value={draft.price}
@@ -1161,8 +1161,7 @@ export function AdminPanel({
             </label>
             <label>
               Старая цена, ₽
-              <input
-                type="number"
+              <MoneyInput
                 min="1"
                 max="100000000"
                 value={draft.oldPrice}
@@ -2256,9 +2255,8 @@ function QuickPrice({
         <div className="row">
           <label>
             Цена, ₽
-            <input
+            <MoneyInput
               aria-label={`Цена ${p.sku}`}
-              type="number"
               required
               min="1"
               max="100000000"
@@ -2268,9 +2266,8 @@ function QuickPrice({
           </label>
           <label>
             Старая цена, ₽
-            <input
+            <MoneyInput
               aria-label={`Старая цена ${p.sku}`}
-              type="number"
               min="1"
               max="100000000"
               value={oldPrice}

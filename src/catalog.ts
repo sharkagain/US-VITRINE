@@ -1,3 +1,5 @@
+import { money } from '../shared/money';
+export { money } from '../shared/money';
 import type { StoreSettings } from '../shared/store';
 import { NO_SIZE } from '../shared/types';
 import type { Product, CartItem } from '../shared/types';
@@ -111,13 +113,6 @@ export const catalogRepository = {
     return (await response.json()).products;
   },
 };
-export const money = (n: number) =>
-  new Intl.NumberFormat('ru-RU', {
-    style: 'currency',
-    currency: 'RUB',
-    minimumFractionDigits: Number.isInteger(n) ? 0 : 2,
-    maximumFractionDigits: 2,
-  }).format(n);
 export function total(items: CartItem[], products = demoProducts) {
   return items.reduce(
     (sum, item) =>

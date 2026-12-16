@@ -29,6 +29,7 @@ import { Store } from './database';
 import { createAnalytics, registerAnalytics } from './analytics';
 import { analyticsSource } from '../shared/analytics';
 import { publicationIssue } from '../shared/publication';
+import { hasFractionalRubles, money } from '../shared/money';
 import { registerPhotoThumbnails } from './photo-thumbnails';
 import { mountStoreRoutes, readStoreSettings } from './store';
 import { registerBackground } from './background';
@@ -423,7 +424,7 @@ export function createApp(config: Config) {
         if (item.expectedPrice !== undefined && item.expectedPrice !== p.price)
           issues.push({
             id: p.id,
-            message: `Цена ${p.name} изменилась: ${p.price.toLocaleString('ru-RU')} ₽`,
+            message: `Цена ${p.name} изменилась: ${money(p.price)}`,
             price: p.price,
           });
         const cost = p.price * item.quantity;
@@ -439,8 +440,11 @@ export function createApp(config: Config) {
           unitPrice: p.price,
           lineTotal: cost,
         });
+        const amount = hasFractionalRubles(p.price)
+          ? `${item.quantity} шт. · За штуку: ${money(p.price)} · За позицию: ${money(cost)}`
+          : `${item.quantity} шт. × ${money(p.price)} = ${money(cost)}`;
         lines.push(
-          `${p.name} (${p.brand})\nАртикул: ${p.sku}\nРазмер: ${p.hasSizes ? item.size : 'не требуется'} · ${item.quantity} шт. × ${p.price.toLocaleString('ru-RU')} ₽ = ${cost.toLocaleString('ru-RU')} ₽\n${resourceLink(base, config.botUsername, 'product', p.id, p.isDemo)}`,
+          `${p.name} (${p.brand})\nАртикул: ${p.sku}\nРазмер: ${p.hasSizes ? item.size : 'не требуется'} · ${amount}\n${resourceLink(base, config.botUsername, 'product', p.id, p.isDemo)}`,
         );
       }
       if (new Set(items.map((i) => store.get(i.id)?.isDemo)).size > 1)
@@ -451,7 +455,7 @@ export function createApp(config: Config) {
         });
       const manager = store.setting('manager', config.manager);
       const isDemo = items.some((i) => store.get(i.id)?.isDemo);
-      let message = `Здравствуйте! Хочу оформить заказ ВИТРИНА US?${isDemo ? ' (демонстрационный каталог)' : ''}:\n\n${lines.join('\n\n')}\n\nИтого: ${total.toLocaleString('ru-RU')} ₽\nПодскажите, пожалуйста, наличие, оплату и доставку.`;
+      let message = `Здравствуйте! Хочу оформить заказ ВИТРИНА US?${isDemo ? ' (демонстрационный каталог)' : ''}:\n\n${lines.join('\n\n')}\n\nИтого: ${money(total)}\nПодскажите, пожалуйста, наличие, оплату и доставку.`;
       if (req.path.endsWith('/checkout') && issues.length === 0 && manager) {
         store.purgeSnapshots();
         const id = randomBytes(32).toString('hex');
@@ -475,7 +479,7 @@ export function createApp(config: Config) {
           manager,
           `Здравствуйте! Хочу оформить заказ ВИТРИНА US?${isDemo ? ' (демонстрационный каталог)' : ''}:`,
           lines,
-          `Итого: ${total.toLocaleString('ru-RU')} ₽\nЗаявка: ${link}\nНаличие, оплату и доставку согласуем с менеджером. Заявка не резервирует товар.`,
+          `Итого: ${money(total)}\nЗаявка: ${link}\nНаличие, оплату и доставку согласуем с менеджером. Заявка не резервирует товар.`,
         );
       }
       res.json({
@@ -512,7 +516,7 @@ export function createApp(config: Config) {
         error: 'Этот размер больше недоступен. Выберите другой размер.',
       });
     const manager = store.setting('manager', config.manager);
-    const message = `Здравствуйте! Хочу узнать детали о товаре ВИТРИНА US?${p.isDemo ? ' (демо)' : ''}:\n${p.name} (${p.brand})\nАртикул: ${p.sku}\n${p.hasSizes ? (size ? `Размер: ${size}\n` : '') : 'Без размера\n'}Цена: ${p.price.toLocaleString('ru-RU')} ₽\n${resourceLink(base, config.botUsername, 'product', p.id, p.isDemo)}`;
+    const message = `Здравствуйте! Хочу узнать детали о товаре ВИТРИНА US?${p.isDemo ? ' (демо)' : ''}:\n${p.name} (${p.brand})\nАртикул: ${p.sku}\n${p.hasSizes ? (size ? `Размер: ${size}\n` : '') : 'Без размера\n'}Цена: ${money(p.price)}\n${resourceLink(base, config.botUsername, 'product', p.id, p.isDemo)}`;
     res.json({
       message,
       url: manager ? managerLink(manager, message) : null,
