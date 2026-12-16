@@ -243,11 +243,6 @@
 .admin .admin-editor-publication-feedback {
   overflow-wrap: anywhere;
 }
-@media (max-width: 360px) {
-  .admin .admin-editor-save-actions {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
 .admin form :is(input, select, textarea, button) {
   scroll-margin-block: calc(var(--safe-top) + 72px) 16px;
 }
