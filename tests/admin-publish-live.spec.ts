@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
@@ -93,6 +93,7 @@ test('мобильная админка реально публикует имп
       const response = await route.fetch({
         url: backend + url.pathname + url.search,
         method: req.method(),
+        postData: req.postDataBuffer() ?? undefined,
       });
       await route.fulfill({ response });
     });
@@ -213,9 +214,16 @@ test('мобильная админка реально публикует имп
     await page
       .getByRole('textbox', { name: 'Размер', exact: true })
       .fill('44.5');
+    const uploadResult = page.waitForResponse('**/api/admin/images');
     await page
       .getByLabel('Фотографии товара')
-      .setInputFiles(path.join(dataDir, image.slice(1)));
+      .setInputFiles({
+        name: 'shoe-1.jpg',
+        mimeType: 'image/jpeg',
+        buffer: await readFile('public/images/shoe-1.jpg'),
+      });
+    const uploaded = await uploadResult;
+    expect(uploaded.ok(), await uploaded.text()).toBe(true);
     await expect(page.locator('.photo-list img')).toHaveCount(1);
     await page
       .getByRole('button', { name: 'Опубликовать', exact: true })
@@ -259,7 +267,7 @@ test('мобильная админка реально публикует имп
     expect(publicResponse.ok).toBe(true);
     expect(await publicResponse.json()).toMatchObject({
       published: true,
-      stock: { L: 1 },
+      stock: { '44.5': 1 },
     });
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
