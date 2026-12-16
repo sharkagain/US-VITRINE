@@ -132,6 +132,7 @@ export function AdminPanel({
   const [reviewActive, setReviewActive] = useState(false);
   const [reviewSummary, setReviewSummary] = useState(false);
   const [visibleCount, setVisibleCount] = useState(60);
+  const [stockProductId, setStockProductId] = useState<string>();
   const [serverVersion, setServerVersion] = useState<Product | null>(null);
   const [previewPhoto, setPreviewPhoto] = useState<{
     image: string;
@@ -771,18 +772,20 @@ export function AdminPanel({
     (p) =>
       normalizeSearch(`${p.name} ${p.sku} ${p.brand}`).includes(
         normalizeSearch(search),
-      ) &&
-      categoryMatch(p) &&
-      (archiveOnly ||
-        !publication ||
-        (publication === 'published' ? p.published : !p.published)),
+      ) && categoryMatch(p),
   );
-  const withPhotos = candidates.filter((p) => p.images.length > 0).length;
-  const list = candidates.filter(
-    (p) =>
-      photoFilter === 'all' ||
-      (photoFilter === 'with' ? p.images.length > 0 : p.images.length === 0),
-  );
+  const matchesPublication = (p: Product) =>
+    archiveOnly ||
+    !publication ||
+    (publication === 'published' ? p.published : !p.published);
+  const matchesPhotos = (p: Product) =>
+    photoFilter === 'all' ||
+    (photoFilter === 'with' ? p.images.length > 0 : p.images.length === 0);
+  const publicationScope = candidates.filter(matchesPublication);
+  const withPhotos = publicationScope.filter((p) => p.images.length > 0).length;
+  const photoScope = candidates.filter(matchesPhotos);
+  const publishedCount = photoScope.filter((p) => p.published).length;
+  const list = publicationScope.filter(matchesPhotos);
   const visible = list.slice(0, visibleCount);
   const picked = list.filter((p) => selected.includes(p.id));
   const active = data.products.filter((p) => !p.archivedAt);
@@ -957,7 +960,6 @@ export function AdminPanel({
             <nav className="tabs" aria-label="Разделы управления">
               {[
                 'Товары',
-                'Наличие',
                 'Справочники',
                 'Заявки',
                 ...(owner
@@ -969,6 +971,7 @@ export function AdminPanel({
                   className={tab === t ? 'selected' : ''}
                   onClick={() => {
                     setTab(t);
+                    setStockProductId(undefined);
                     setArchive(false);
                     setSelecting(false);
                     resetSelection();
@@ -1545,7 +1548,7 @@ export function AdminPanel({
         </form>
       ) : (
         <>
-          {(tab === 'Товары' || tab === 'Наличие') && (
+          {tab === 'Товары' && (
             <>
               <div className="admin-search">
                 <input
@@ -1582,31 +1585,20 @@ export function AdminPanel({
                     </option>
                   ))}
                 </select>
-                {!archiveOnly && (
-                  <select
-                    aria-label="Статус товара"
-                    value={publication}
-                    onChange={(e) => {
-                      setPublication(e.target.value);
-                      resetSelection();
-                    }}
-                  >
-                    <option value="">Все статусы</option>
-                    <option value="published">Опубликованные</option>
-                    <option value="hidden">Неопубликованные</option>
-                  </select>
-                )}
               </div>
               <div
-                className="admin-photo-filter"
+                className="admin-catalog-filter-grid"
+                aria-label="Фотографии и публикация"
                 role="group"
-                aria-label="Фотографии товаров"
               >
                 {(
                   [
-                    ['all', 'Любые фото', candidates.length],
                     ['with', 'С фото', withPhotos],
-                    ['without', 'Без фото', candidates.length - withPhotos],
+                    [
+                      'without',
+                      'Без фото',
+                      publicationScope.length - withPhotos,
+                    ],
                   ] as const
                 ).map(([value, name, count]) => (
                   <button
@@ -1614,14 +1606,42 @@ export function AdminPanel({
                     key={value}
                     aria-pressed={photoFilter === value}
                     onClick={() => {
-                      setPhotoFilter(value);
+                      setPhotoFilter((current) =>
+                        current === value ? 'all' : value,
+                      );
                       resetSelection();
                     }}
                   >
                     {name}
-                    <span>{count}</span>
+                    <span aria-hidden="true">{count}</span>
                   </button>
                 ))}
+                {!archiveOnly &&
+                  (
+                    [
+                      ['published', 'Опубликованные', publishedCount],
+                      [
+                        'hidden',
+                        'Неопубликованные',
+                        photoScope.length - publishedCount,
+                      ],
+                    ] as const
+                  ).map(([value, name, count]) => (
+                    <button
+                      type="button"
+                      key={value}
+                      aria-pressed={publication === value}
+                      onClick={() => {
+                        setPublication((current) =>
+                          current === value ? '' : value,
+                        );
+                        resetSelection();
+                      }}
+                    >
+                      {name}
+                      <span aria-hidden="true">{count}</span>
+                    </button>
+                  ))}
               </div>
               {tab === 'Товары' && (
                 <div className="admin-bulk">
@@ -1880,194 +1900,224 @@ export function AdminPanel({
                   )}
                 </div>
               )}
-              {visible.map((p) =>
-                tab === 'Наличие' ? (
-                  <StockCard
-                    key={`${p.id}-${p.version}`}
-                    product={p}
-                    priceControl={
-                      <>
-                        {priceControl(p)}
-                        {!p.isDemo &&
-                          !p.archivedAt &&
-                          data.sources?.[p.id]?.localStock !== false && (
+              {visible.map((p) => (
+                <article
+                  className={`admin-card product-admin-card${selecting && selected.includes(p.id) ? ' admin-card-selected' : ''}`}
+                  key={p.id}
+                >
+                  <div className="row">
+                    {selecting && (
+                      <label className="admin-item-select">
+                        <input
+                          type="checkbox"
+                          aria-label={`Выбрать ${p.sku}`}
+                          checked={selected.includes(p.id)}
+                          onChange={(e) => {
+                            setBulkTarget(null);
+                            setSelected((ids) =>
+                              e.target.checked
+                                ? [...ids, p.id]
+                                : ids.filter((id) => id !== p.id),
+                            );
+                          }}
+                        />
+                      </label>
+                    )}
+                    <ProductImage
+                      style={{
+                        width: 64,
+                        height: 64,
+                        flex: '0 0 64px',
+                        background: 'white',
+                        borderRadius: 4,
+                      }}
+                      src={p.images[0]}
+                      alt={p.name}
+                    />
+                    <div>
+                      <h3>{p.name}</h3>
+                      <p>
+                        {p.sku} · {money(p.price)}
+                        {p.images.some((image) =>
+                          data.photoWarnings?.[image]?.some(
+                            (w) => w !== 'interior_repaired',
+                          ),
+                        ) && (
+                          <span className="photo-warning">
+                            Проверить маску фото
+                          </span>
+                        )}
+                        <br />
+                        {p.published ? 'Опубликован' : 'Скрыт'} ·{' '}
+                        {p.isDemo
+                          ? 'Демо'
+                          : data.sources?.[p.id]
+                            ? 'СБИС'
+                            : 'Вручную'}
+                        {!p.images.length && ' · Без фото'}
+                      </p>
+                    </div>
+                  </div>
+                  {!selecting && p.archivedAt && (
+                    <button
+                      disabled={loading}
+                      onClick={() =>
+                        void run(
+                          () =>
+                            api('/api/admin/products/' + p.id + '/restore', {
+                              method: 'POST',
+                              body: JSON.stringify({ version: p.version }),
+                            }),
+                          'Восстановлено в черновики',
+                        )
+                      }
+                    >
+                      Восстановить
+                    </button>
+                  )}
+                  {!selecting && !p.archivedAt && (
+                    <div className="row">
+                      <button
+                        onClick={() =>
+                          reviewSummary && !p.isDemo
+                            ? startReview(reviewSet, p.id)
+                            : open(p)
+                        }
+                      >
+                        {reviewSummary && !p.isDemo
+                          ? 'Проверить'
+                          : 'Редактировать'}
+                      </button>
+                      <details className="admin-more">
+                        <summary
+                          aria-label={`Дополнительные действия: ${p.name}`}
+                        >
+                          ⋯
+                        </summary>
+                        <div className="admin-more-menu">
+                          <button
+                            type="button"
+                            aria-expanded={stockProductId === p.id}
+                            aria-controls={
+                              stockProductId === p.id
+                                ? 'admin-stock-' + p.id
+                                : undefined
+                            }
+                            onClick={(event) => {
+                              const menu =
+                                event.currentTarget.closest('details');
+                              if (menu) menu.open = false;
+                              setStockProductId((id) =>
+                                id === p.id ? undefined : p.id,
+                              );
+                            }}
+                          >
+                            Остатки и продажа
+                          </button>
+                          {p.published && !p.isDemo && (
+                            <button
+                              onClick={async () => {
+                                const url = new URL('/', location.origin);
+                                url.searchParams.set('product', p.id);
+                                try {
+                                  await navigator.clipboard.writeText(url.href);
+                                  setNotice('Ссылка скопирована');
+                                } catch {
+                                  setNotice(url.href);
+                                }
+                              }}
+                            >
+                              Скопировать ссылку
+                            </button>
+                          )}
+                          <button
+                            disabled={loading}
+                            onClick={() => toggleProductPublication(p)}
+                          >
+                            {p.published ? 'Скрыть' : 'Опубликовать'}
+                          </button>
+                          <button
+                            disabled={loading}
+                            onClick={() => {
+                              if (
+                                window.confirm(`Перенести «${p.name}» в архив?`)
+                              )
+                                void run(
+                                  () =>
+                                    api(`/api/admin/products/${p.id}`, {
+                                      method: 'DELETE',
+                                      body: JSON.stringify({
+                                        version: p.version,
+                                      }),
+                                    }),
+                                  'Товар перенесён в архив',
+                                );
+                            }}
+                          >
+                            Удалить
+                          </button>
+                        </div>
+                      </details>
+                    </div>
+                  )}
+                  {!selecting && !p.archivedAt && priceControl(p)}
+                  {!selecting && !p.archivedAt && stockProductId === p.id && (
+                    <section
+                      id={'admin-stock-' + p.id}
+                      aria-label={'Остатки и продажа: ' + p.name}
+                    >
+                      <div className="row">
+                        <strong>Остатки и продажа</strong>
+                        <button
+                          type="button"
+                          onClick={() => setStockProductId(undefined)}
+                        >
+                          Закрыть остатки
+                        </button>
+                      </div>
+                      <StockControls
+                        key={p.version}
+                        product={p}
+                        disabled={
+                          loading ||
+                          unresolvedSale?.id === p.id ||
+                          data.sources?.[p.id]?.localStock === false
+                        }
+                        onSave={(stock) =>
+                          run(
+                            () =>
+                              api('/api/admin/products/' + p.id + '/stock', {
+                                method: 'PATCH',
+                                body: JSON.stringify({
+                                  stock,
+                                  version: p.version,
+                                }),
+                              }),
+                            'Остатки обновлены',
+                          )
+                        }
+                      />
+                      {data.sources?.[p.id]?.localStock === false ? (
+                        <p>Остатки обновляются в СБИС.</p>
+                      ) : (
+                        <>
+                          {!p.isDemo && (
                             <SaleForm
+                              key={p.version}
                               product={p}
                               submit={submitSale}
                               disabled={loading || Boolean(unresolvedSale)}
                             />
                           )}
-                        {data.sources?.[p.id]?.localStock &&
-                          p.stockConfirmed === false && (
+                          {p.stockConfirmed === false && (
                             <p>Наличие не подтверждено</p>
                           )}
-                      </>
-                    }
-                    disabled={
-                      loading ||
-                      (Boolean(data.sources?.[p.id]) &&
-                        !data.sources?.[p.id]?.localStock)
-                    }
-                    onSave={(stock) =>
-                      run(
-                        () =>
-                          api(`/api/admin/products/${p.id}/stock`, {
-                            method: 'PATCH',
-                            body: JSON.stringify({ stock, version: p.version }),
-                          }),
-                        'Остатки обновлены',
-                      )
-                    }
-                  />
-                ) : (
-                  <article
-                    className={`admin-card product-admin-card${selecting && selected.includes(p.id) ? ' admin-card-selected' : ''}`}
-                    key={p.id}
-                  >
-                    <div className="row">
-                      {selecting && (
-                        <label className="admin-item-select">
-                          <input
-                            type="checkbox"
-                            aria-label={`Выбрать ${p.sku}`}
-                            checked={selected.includes(p.id)}
-                            onChange={(e) => {
-                              setBulkTarget(null);
-                              setSelected((ids) =>
-                                e.target.checked
-                                  ? [...ids, p.id]
-                                  : ids.filter((id) => id !== p.id),
-                              );
-                            }}
-                          />
-                        </label>
+                        </>
                       )}
-                      <ProductImage
-                        style={{
-                          width: 64,
-                          height: 64,
-                          flex: '0 0 64px',
-                          background: 'white',
-                          borderRadius: 4,
-                        }}
-                        src={p.images[0]}
-                        alt={p.name}
-                      />
-                      <div>
-                        <h3>{p.name}</h3>
-                        <p>
-                          {p.sku} · {money(p.price)}
-                          {p.images.some((image) =>
-                            data.photoWarnings?.[image]?.some(
-                              (w) => w !== 'interior_repaired',
-                            ),
-                          ) && (
-                            <span className="photo-warning">
-                              Проверить маску фото
-                            </span>
-                          )}
-                          <br />
-                          {p.published ? 'Опубликован' : 'Скрыт'} ·{' '}
-                          {p.isDemo
-                            ? 'Демо'
-                            : data.sources?.[p.id]
-                              ? 'СБИС'
-                              : 'Вручную'}
-                          {!p.images.length && ' · Без фото'}
-                        </p>
-                      </div>
-                    </div>
-                    {!selecting && p.archivedAt && (
-                      <button
-                        disabled={loading}
-                        onClick={() =>
-                          void run(
-                            () =>
-                              api('/api/admin/products/' + p.id + '/restore', {
-                                method: 'POST',
-                                body: JSON.stringify({ version: p.version }),
-                              }),
-                            'Восстановлено в черновики',
-                          )
-                        }
-                      >
-                        Восстановить
-                      </button>
-                    )}
-                    {!selecting && !p.archivedAt && (
-                      <div className="row">
-                        <button
-                          onClick={() =>
-                            reviewSummary && !p.isDemo
-                              ? startReview(reviewSet, p.id)
-                              : open(p)
-                          }
-                        >
-                          {reviewSummary && !p.isDemo
-                            ? 'Проверить'
-                            : 'Редактировать'}
-                        </button>
-                        <details className="admin-more">
-                          <summary
-                            aria-label={`Дополнительные действия: ${p.name}`}
-                          >
-                            ⋯
-                          </summary>
-                          <div className="admin-more-menu">
-                            {p.published && !p.isDemo && (
-                              <button
-                                onClick={async () => {
-                                  const url = new URL('/', location.origin);
-                                  url.searchParams.set('product', p.id);
-                                  try {
-                                    await navigator.clipboard.writeText(
-                                      url.href,
-                                    );
-                                    setNotice('Ссылка скопирована');
-                                  } catch {
-                                    setNotice(url.href);
-                                  }
-                                }}
-                              >
-                                Скопировать ссылку
-                              </button>
-                            )}
-                            <button
-                              disabled={loading}
-                              onClick={() => toggleProductPublication(p)}
-                            >
-                              {p.published ? 'Скрыть' : 'Опубликовать'}
-                            </button>
-                            <button
-                              disabled={loading}
-                              onClick={() => {
-                                if (
-                                  window.confirm(
-                                    `Перенести «${p.name}» в архив?`,
-                                  )
-                                )
-                                  void run(
-                                    () =>
-                                      api(`/api/admin/products/${p.id}`, {
-                                        method: 'DELETE',
-                                        body: JSON.stringify({
-                                          version: p.version,
-                                        }),
-                                      }),
-                                    'Товар перенесён в архив',
-                                  );
-                              }}
-                            >
-                              Удалить
-                            </button>
-                          </div>
-                        </details>
-                      </div>
-                    )}
-                    {!selecting && !p.archivedAt && priceControl(p)}
-                  </article>
-                ),
-              )}
+                    </section>
+                  )}
+                </article>
+              ))}
               {visible.length < list.length && (
                 <button
                   type="button"
@@ -2368,24 +2418,32 @@ function StaffAdmin() {
     </section>
   );
 }
-function StockCard({
+function StockControls({
   product: p,
   disabled,
-  priceControl,
   onSave,
 }: {
   product: Product;
   disabled: boolean;
-  priceControl: React.ReactNode;
   onSave: (stock: Record<string, number>) => Promise<boolean>;
 }) {
-  const [stock, setStock] = useState(p.stock);
+  const [stock, setStock] = useState(() =>
+    Object.fromEntries(
+      Object.entries(p.stock).map(([size, n]) => [size, String(n)]),
+    ),
+  );
   return (
-    <article className="admin-card">
-      <h3>{p.name}</h3>
-      <p>
-        {p.sku} · {p.published ? 'Опубликован' : 'Скрыт'}
-      </p>
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!disabled)
+          void onSave(
+            Object.fromEntries(
+              Object.entries(stock).map(([size, n]) => [size, Number(n)]),
+            ),
+          );
+      }}
+    >
       {Object.entries(stock).map(([size, n]) => (
         <label className="stock-size" key={size}>
           <span>{p.hasSizes ? size : 'Всего'}</span>
@@ -2394,18 +2452,15 @@ function StockCard({
             type="number"
             min="0"
             max="99999"
+            required
+            readOnly={disabled}
             value={n}
-            onChange={(e) =>
-              setStock({ ...stock, [size]: Number(e.target.value) })
-            }
+            onChange={(e) => setStock({ ...stock, [size]: e.target.value })}
           />
         </label>
       ))}
-      <button disabled={disabled} onClick={() => void onSave(stock)}>
-        Сохранить остатки
-      </button>
-      {priceControl}
-    </article>
+      <button disabled={disabled}>Сохранить остатки</button>
+    </form>
   );
 }
 

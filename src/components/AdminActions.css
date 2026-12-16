@@ -187,10 +187,10 @@
 }
 
 /* These are adjacent groups, not a joined segmented control. */
-.admin .admin-photo-filter {
+.admin .admin-catalog-filter-grid {
   margin-block-end: 12px;
 }
-.admin .admin-photo-filter button {
+.admin .admin-catalog-filter-grid button {
   min-inline-size: 0;
   white-space: normal;
   overflow-wrap: anywhere;

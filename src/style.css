@@ -2429,14 +2429,11 @@ header {
 .admin-bulk .primary {
   margin-top: 0;
 }
-.admin-photo-filter,
+.admin-catalog-filter-grid,
 .admin-bulk-grid {
   display: grid;
   gap: 8px;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-.admin-photo-filter {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .admin .admin-bulk button {
   min-width: 0;
@@ -2446,16 +2443,21 @@ header {
   height: auto;
   padding: 10px 6px;
 }
-.admin-photo-filter button {
+.admin-catalog-filter-grid button {
   display: grid;
+  min-height: 44px;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-inline: 5px;
   justify-items: center;
   gap: 4px;
 }
-.admin-photo-filter button span {
+.admin-catalog-filter-grid button span {
   font-size: 12px;
   opacity: 0.75;
 }
-.admin-photo-filter button[aria-pressed='true'] {
+.admin-catalog-filter-grid button[aria-pressed='true'] {
   color: #111;
   background: #fff;
 }

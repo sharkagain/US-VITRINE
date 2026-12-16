@@ -41,7 +41,7 @@ for (const width of [320, 385, 393]) {
     }, initData);
     await page.goto('/#admin');
     const galleryFilters = page.getByRole('group', {
-      name: 'Фотографии товаров',
+      name: 'Фотографии и публикация',
     });
     const archive = page.getByRole('button', {
       name: 'Открыть архив',

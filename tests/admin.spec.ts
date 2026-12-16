@@ -183,7 +183,7 @@ test('локальное наличие из редактора и массов�
       items: [{ id: missing.id, version: 1 }],
     },
   ]);
-  await page.getByRole('button', { name: /^Любые фото/ }).click();
+  await page.getByRole('button', { name: /^Без фото/ }).click();
   await expect(page.locator('.product-admin-card')).toHaveCount(1);
 });
 
@@ -281,7 +281,19 @@ test('сотрудник добавляет, редактирует товар, 
     .getByRole('button', { name: 'Сохранить цену', exact: true })
     .click();
   await expect(page.getByText('Цена обновлена', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Наличие', exact: true }).click();
+  await expect(
+    page
+      .getByRole('navigation', { name: 'Разделы управления' })
+      .getByRole('button', { name: 'Наличие', exact: true }),
+  ).toHaveCount(0);
+  await page
+    .locator('.admin-card')
+    .filter({ hasText: sku })
+    .getByLabel('Дополнительные действия: Комплект одежды')
+    .click();
+  await page
+    .getByRole('button', { name: 'Остатки и продажа', exact: true })
+    .click();
   await page.getByLabel(`Остаток ${sku} M`, { exact: true }).fill('2');
   await page
     .getByRole('button', { name: 'Сохранить остатки', exact: true })
@@ -688,8 +700,15 @@ test('после потери ответа и перезагрузки прод�
     { times: 1 },
   );
   await page.goto('/#admin');
-  await page.getByRole('button', { name: 'Наличие', exact: true }).click();
   await page.getByLabel('Поиск в админ-панели').fill(item.sku);
+  await page
+    .locator('.admin-card')
+    .filter({ hasText: item.sku })
+    .locator('.admin-more summary')
+    .click();
+  await page
+    .getByRole('button', { name: 'Остатки и продажа', exact: true })
+    .click();
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Отметить продажу' }).click();
   await expect.poll(() => postedKey).not.toBe('');
