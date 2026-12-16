@@ -23,7 +23,7 @@ export function ProductImage({
     <img
       {...props}
       decoding="async"
-      className={`surface-${mode} ${className ?? ''} ${src && /-a[1-4]\.webp$/.test(src) ? 'processed-photo' : 'original-photo'}`}
+      className={`surface-${mode} ${className ?? ''} ${src && /-a[1-5]\.webp$/.test(src) ? 'processed-photo' : 'original-photo'}`}
       src={failed || !src ? '/placeholder.svg' : (previewSrc ?? src)}
       alt={alt}
       onError={(event) => {

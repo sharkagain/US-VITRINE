@@ -1,6 +1,14 @@
 import type { Session } from '../shared/types';
 let csrfToken = '',
   sessionToken = '';
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 export async function api<T>(
   url: string,
   options: RequestInit = {},
@@ -20,7 +28,11 @@ export async function api<T>(
   const data = await response
     .json()
     .catch(() => ({ error: 'Некорректный ответ сервера' }));
-  if (!response.ok) throw new Error(data.error ?? 'Сервис временно недоступен');
+  if (!response.ok)
+    throw new ApiError(
+      response.status,
+      data.error ?? 'Сервис временно недоступен',
+    );
   return data as T;
 }
 export function applySession(value: Session) {

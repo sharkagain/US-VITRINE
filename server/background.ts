@@ -9,9 +9,19 @@ import type { Store } from './database';
 import type { User } from '../shared/types';
 import { photoSuffix } from '../shared/photo';
 import { editAlpha } from './photo-edits';
+import {
+  detectForeground,
+  renderCentered,
+  targetHeights,
+} from './photo-layout';
 import { registerPhotoBatch, type PhotoBatchOptions } from './photo-batch';
 const imagePath = z.string().regex(/^\/uploads\/[a-f0-9-]+\.webp$/);
 const backgroundSchema = z.enum(['stone', 'white', 'transparent']);
+const maskReviewWarnings = new Set([
+  'mask_review_required',
+  'mask_uncertain',
+  'mask_coverage',
+]);
 const strokeSchema = z
   .object({
     mode: z.enum(['restore', 'erase']),
@@ -60,10 +70,11 @@ export function registerBackground(
     cleanup: number,
     warnings: string[],
     req: Request,
+    centered = false,
   ) {
     const meta = await sharp(output, { limitInputPixels: 16000000 }).metadata();
     if (meta.format !== 'webp') throw new Error('Маска должна сохранять alpha');
-    const target = `/uploads/${randomUUID()}-${photoSuffix(background)}.webp`;
+    const target = `/uploads/${randomUUID()}-${centered ? 'a5' : photoSuffix(background)}.webp`;
     await writeFile(filename(target), output, { flag: 'wx', mode: 0o600 });
     try {
       store.db.exec('BEGIN IMMEDIATE');
@@ -97,6 +108,13 @@ export function registerBackground(
       .get(image) as { warnings: string } | undefined;
     res.json({
       source: original,
+      maskSource: /-a5\.webp$/.test(image)
+        ? (
+            store.db
+              .prepare('SELECT source FROM image_variants WHERE path=?')
+              .get(image) as { source: string } | undefined
+          )?.source
+        : undefined,
       enabled: enabled(),
       usageMode: 'local',
       hasAlpha: (await sharp(filename(image)).metadata()).hasAlpha === true,
@@ -257,6 +275,97 @@ export function registerBackground(
       res.off('close', cancel);
     }
   });
+  app.post('/api/admin/images/center-series', limiter, async (req, res) => {
+    const { images, matchPair } = z
+      .object({
+        images: z
+          .array(imagePath)
+          .min(1)
+          .max(4)
+          .refine((list) => new Set(list).size === list.length),
+        matchPair: z.boolean().default(true),
+      })
+      .strict()
+      .parse(req.body);
+    if (busy)
+      return res
+        .status(429)
+        .json({ error: 'Обрабатывается другая фотография.' });
+    busy = true;
+    try {
+      const unloaded = [];
+      for (const image of images) {
+        if (res.destroyed) return;
+        try {
+          if (!/-a[234]\.webp$/.test(image) || source(image) === image)
+            throw new Error('mask');
+          const metadata = store.db
+            .prepare(
+              'SELECT cleanup,warnings FROM photo_processing WHERE path=?',
+            )
+            .get(image) as { cleanup: number; warnings: string } | undefined;
+          const warnings = metadata
+            ? (JSON.parse(metadata.warnings) as string[])
+            : [];
+          const review = warnings.some((warning) =>
+            maskReviewWarnings.has(warning),
+          );
+          const bounds = review
+            ? undefined
+            : await detectForeground(await readFile(filename(image)));
+          unloaded.push({
+            image,
+            bounds,
+            warnings,
+            cleanup: metadata?.cleanup ?? 0,
+          });
+        } catch {
+          unloaded.push({ image, bounds: undefined, warnings: [], cleanup: 0 });
+        }
+      }
+      const heights = targetHeights(
+        unloaded.map((item) => item.bounds),
+        matchPair,
+      );
+      const results = [];
+      for (const [i, item] of unloaded.entries()) {
+        if (res.destroyed) return;
+        const height = heights[i];
+        if (!height || !item.bounds) {
+          results.push({
+            image: item.image,
+            warning: 'Проверьте края: не удалось безопасно отцентровать фото.',
+          });
+          continue;
+        }
+        try {
+          const output = await renderCentered(
+            await readFile(filename(item.image)),
+            item.bounds,
+            height,
+          );
+          const variant = await save(
+            output,
+            item.image,
+            'stone',
+            item.cleanup,
+            item.warnings,
+            req,
+            true,
+          );
+          results.push({ image: item.image, url: variant.url });
+        } catch {
+          results.push({
+            image: item.image,
+            warning: 'Не удалось подготовить кадр. Исходник сохранён.',
+          });
+        }
+      }
+      if (!res.destroyed) res.status(201).json({ results });
+    } finally {
+      busy = false;
+    }
+  });
   app.post('/api/admin/images/refine', limiter, async (req, res) => {
     const { image, background, cleanup, strokes } = z
       .object({
@@ -292,18 +401,20 @@ export function registerBackground(
       const row = store.db
         .prepare('SELECT warnings FROM photo_processing WHERE path=?')
         .get(image) as { warnings: string } | undefined;
+      const priorWarnings = row ? (JSON.parse(row.warnings) as string[]) : [];
+      // Review flags describe the unedited automatic mask, not a seller's
+      // deliberate brush corrections. Geometry is still checked separately.
+      const warnings = strokes.length
+        ? [
+            ...priorWarnings.filter(
+              (warning) => !maskReviewWarnings.has(warning),
+            ),
+            'mask_manually_refined',
+          ]
+        : priorWarnings;
       res
         .status(201)
-        .json(
-          await save(
-            output,
-            original,
-            background,
-            cleanup,
-            row ? JSON.parse(row.warnings) : [],
-            req,
-          ),
-        );
+        .json(await save(output, original, background, cleanup, warnings, req));
     } catch {
       res
         .status(400)

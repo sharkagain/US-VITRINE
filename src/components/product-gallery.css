@@ -62,3 +62,68 @@ dialog.gallery-zoom {
 .gallery-zoom-controls > button {
   min-height: 44px;
 }
+
+/* Preview the first photo by default; spin controls exist only for real captures. */
+.gallery-spin,
+.gallery-spin-surface {
+  position: absolute;
+  inset: 0;
+}
+.gallery-spin-surface {
+  touch-action: pan-y;
+  cursor: grab;
+  user-select: none;
+}
+.gallery-spin-surface:active {
+  cursor: grabbing;
+}
+.gallery-spin-surface > img,
+.gallery-spin-surface > .stone-photo {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.gallery-spin-toggle,
+.gallery-spin-range {
+  position: absolute;
+  z-index: 1;
+  color: #fff;
+  background: #101010ed;
+  border-radius: var(--us-radius-pill);
+  min-height: 44px;
+  font-size: 13px;
+}
+.gallery-spin-toggle {
+  top: 16px;
+  left: 16px;
+  min-width: 44px;
+  padding-inline: 12px;
+}
+.gallery:has(.gallery-disclaimer) .gallery-spin-toggle {
+  top: 52px;
+}
+.gallery-spin-range {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  left: 12px;
+  right: 12px;
+  bottom: 10px;
+  padding-inline: 12px;
+}
+.gallery:has(.gallery-controls) .gallery-spin-range {
+  bottom: 60px;
+}
+.gallery-spin-range input {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  accent-color: #fff;
+}
+.gallery-spin-toggle:focus-visible,
+.gallery-spin-range input:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -3px;
+  box-shadow: 0 0 0 2px #111;
+}

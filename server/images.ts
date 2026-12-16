@@ -60,7 +60,7 @@ async function decodeHeif(
     });
   });
 }
-export async function optimizeImage(buffer: Buffer) {
+export async function optimizeImage(buffer: Buffer, frame = false) {
   let image;
   if (isHeif(buffer)) {
     const decoded = await decodeHeif(buffer);
@@ -79,12 +79,16 @@ export async function optimizeImage(buffer: Buffer) {
   return image
     .rotate()
     .resize({
-      width: 3200,
-      height: 3200,
+      width: frame ? 900 : 3200,
+      height: frame ? 900 : 3200,
       fit: 'inside',
       withoutEnlargement: true,
     })
     .flatten({ background: '#fff' })
-    .webp({ quality: 92, effort: 5, smartSubsample: true })
+    .webp({
+      quality: frame ? 82 : 92,
+      effort: frame ? 3 : 5,
+      smartSubsample: true,
+    })
     .toBuffer();
 }

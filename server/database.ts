@@ -138,6 +138,8 @@ export class Store {
     const now = new Date().toISOString();
     const value: Product = {
       ...input,
+      spin360:
+        input.spin360 === null ? undefined : (input.spin360 ?? old?.spin360),
       archivedAt: old?.archivedAt,
       published: !old?.archivedAt && input.published,
       id,

@@ -386,39 +386,23 @@ test('локальный ИИ: сравнение, подтверждение, a
     .setInputFiles('public/images/shoe-white1.png');
   await expect(page.locator('.photo-list img')).toHaveCount(1);
   const source = await page.locator('.photo-list img').getAttribute('src');
-  await page.getByRole('button', { name: 'Обработать фото 1' }).click();
-  const panel = page.getByRole('dialog', { name: 'Обработка фотографии' });
-  await expect(panel).toBeVisible();
-  await expect(
-    panel.getByRole('button', { name: 'Удалить фон — белый', exact: true }),
-  ).toBeEnabled();
-  await page.screenshot({
-    path: 'docs/screenshots/v2/photo-processing.png',
-    animations: 'disabled',
-  });
-  await panel
-    .getByRole('button', { name: 'Удалить фон — прозрачный', exact: true })
-    .click();
-  await expect(panel.locator('canvas')).toHaveAttribute(
-    'data-mask-url',
-    /-a2\.webp$/,
+  await page.getByRole('button', { name: 'Обработать', exact: true }).click();
+  const batch = page.getByRole('dialog', { name: 'Обработать фотографии' });
+  await expect(batch.getByAltText('Фото 1: на US STONE')).toHaveAttribute(
+    'src',
+    /-a5\.webp$/,
     { timeout: 45000 },
   );
-  const variant = await panel.locator('canvas').getAttribute('data-mask-url');
-  await page.screenshot({
-    path: 'docs/screenshots/v2/photo-comparison.png',
-    animations: 'disabled',
-  });
-  // The product form keeps its source until explicit confirmation.
   await expect(page.locator('.photo-list img')).toHaveAttribute('src', source!);
-  await panel
-    .getByRole('button', { name: 'Применить фотографию', exact: true })
-    .click();
+  await batch.getByRole('button', { name: 'Применить к карточке' }).click();
   await expect(page.locator('.photo-list img')).toHaveAttribute(
     'src',
-    /-a2\.webp$/,
+    /-a5\.webp$/,
   );
-  await page.getByRole('button', { name: 'Обработать фото 1' }).click();
+  await page.getByRole('button', { name: 'Исправить маску фото 1' }).click();
+  const panel = page.getByRole('dialog', {
+    name: 'Кисть для маски фотографии',
+  });
   await panel
     .getByRole('button', { name: 'Сравнить оригинал и результат' })
     .click();
@@ -426,42 +410,18 @@ test('локальный ИИ: сравнение, подтверждение, a
     'src',
     source!,
   );
-  await panel.getByRole('button', { name: 'Оригинал', exact: true }).click();
-  await panel
-    .getByRole('button', { name: 'Применить фотографию', exact: true })
-    .click();
-  await expect(page.locator('.photo-list img')).toHaveAttribute('src', source!);
-  await page.getByRole('button', { name: 'Обработать фото 1' }).click();
-  await panel
-    .getByRole('button', { name: 'Удалить фон — белый', exact: true })
-    .click();
-  await expect(panel.locator('canvas')).toHaveAttribute(
-    'data-mask-url',
-    /-a4\.webp$/,
-    { timeout: 45000 },
-  );
-  await panel.getByRole('button', { name: 'Отмена', exact: true }).click();
+  await panel.getByRole('button', { name: 'Вернуть оригинал' }).click();
   await expect(page.locator('.photo-list img')).toHaveAttribute('src', source!);
   expect((await page.request.get(source!)).ok()).toBe(true);
   await page.route('**/api/admin/images/process', (r) =>
-    r.fulfill({
-      status: 503,
-      contentType: 'application/json',
-      body: JSON.stringify({ error: 'ИИ временно недоступен' }),
-    }),
+    r.fulfill({ status: 503, json: { error: 'ИИ временно недоступен' } }),
   );
-  await page.getByRole('button', { name: 'Обработать фото 1' }).click();
-  await panel
-    .getByRole('button', { name: 'Удалить фон — белый', exact: true })
-    .click();
-  await expect(panel.getByRole('alert')).toHaveText('ИИ временно недоступен');
+  await page.getByRole('button', { name: 'Обработать', exact: true }).click();
+  await expect(batch.getByText(/ИИ временно недоступен/)).toBeVisible();
   await expect(
-    panel.getByRole('button', { name: 'Удалить фон — белый', exact: true }),
-  ).toHaveAttribute('aria-pressed', 'true');
-  await expect(panel.getByAltText('Результат обработки')).toHaveAttribute(
-    'src',
-    source!,
-  );
+    batch.getByRole('button', { name: 'Применить к карточке' }),
+  ).toBeDisabled();
+  await expect(page.locator('.photo-list img')).toHaveAttribute('src', source!);
 });
 
 test('владелец открывает аналитику и меняет период на телефоне', async ({
@@ -545,7 +505,10 @@ for (const width of [320, 393]) {
       firstTile!.y - (uploaderBox!.y + uploaderBox!.height),
     ).toBeGreaterThanOrEqual(12 - 0.001);
     const preview = page.getByRole('button', { name: 'Увеличить фото 1' });
-    const process = page.getByRole('button', { name: 'Обработать фото 1' });
+    const process = page.getByRole('button', {
+      name: 'Обработать',
+      exact: true,
+    });
     const remove = page.getByRole('button', { name: 'Удалить фото 1' });
     const boxes = await Promise.all(
       [preview, process, remove].map((target) => target.boundingBox()),
@@ -554,12 +517,14 @@ for (const width of [320, 393]) {
       boxes.every((box) => box && box.height >= 44 && box.width >= 44),
     ).toBe(true);
     const [image, edit, trash] = boxes;
-    expect(edit!.y).toBeGreaterThanOrEqual(image!.y + image!.height);
+    expect(edit!.y + edit!.height).toBeLessThanOrEqual(image!.y);
     expect(Math.abs(trash!.y - image!.y)).toBeLessThan(1);
     expect(
       Math.abs(trash!.x + trash!.width - image!.x - image!.width),
     ).toBeLessThan(1);
-    expect(trash!.y + trash!.height).toBeLessThanOrEqual(edit!.y);
+    expect(trash!.y + trash!.height).toBeLessThanOrEqual(
+      image!.y + image!.height,
+    );
     const nextPhoto = await page
       .locator('.admin-photo-tile img')
       .nth(1)
@@ -582,9 +547,14 @@ for (const width of [320, 393]) {
     ).toHaveCount(0);
     await process.click();
     await expect(
-      page.getByRole('dialog', { name: 'Обработка фотографии' }),
+      page.getByRole('dialog', { name: 'Обработать фотографии', exact: true }),
     ).toBeVisible();
-    await page.getByRole('button', { name: 'Закрыть обработку' }).click();
+    await page
+      .getByRole('button', {
+        name: 'Закрыть обработку фотографий',
+        exact: true,
+      })
+      .click();
     page.once('dialog', (dialog) => dialog.dismiss());
     await remove.click();
     await expect(page.locator('.admin-photo-tile')).toHaveCount(2);
@@ -597,3 +567,154 @@ for (const width of [320, 393]) {
     );
   });
 }
+
+test('из редактора: один запрос сохраняет L=1 и публикует без автопубликации', async ({
+  page,
+}) => {
+  expect(
+    (
+      await page.request.post('/api/auth/telegram', {
+        data: { initData: testInitData() },
+      })
+    ).ok(),
+  ).toBe(true);
+  const p = {
+    id: 'editor-publish-v3',
+    sku: 'US-TESTPUBLISH',
+    name: 'Контрольный свитшот',
+    brand: 'Бренд',
+    category: 'Свитшоты',
+    price: 2500,
+    images: ['/images/coat.jpg'],
+    hasSizes: true,
+    sizes: ['L'],
+    stock: { L: 0 },
+    stockConfirmed: false,
+    published: false,
+    isDemo: false,
+    availability: 'sold_out',
+    version: 1,
+  };
+  let saves = 0;
+  await page.route('**/api/admin/products**', async (route) => {
+    if (route.request().method() === 'PUT') {
+      saves++;
+      expect(route.request().url()).toContain('/api/admin/products/' + p.id);
+      expect(route.request().postDataJSON()).toMatchObject({
+        stock: { L: 1 },
+        stockConfirmed: true,
+        published: true,
+        version: 1,
+      });
+      return route.fulfill({
+        json: { ...p, stock: { L: 1 }, published: true, version: 2 },
+      });
+    }
+    await route.fulfill({
+      json: {
+        products: [p],
+        categories: ['Свитшоты'],
+        brands: ['Бренд'],
+        manager: 'test_manager',
+        localAutoPublish: false,
+        sources: {
+          [p.id]: { source: 'saby', localStock: true, hidden: 0, archived: 0 },
+        },
+      },
+    });
+  });
+  await page.goto('/#admin');
+  await page
+    .getByRole('button', { name: 'Редактировать', exact: true })
+    .click();
+  const publish = page.getByRole('button', {
+    name: 'Сохранить и опубликовать',
+    exact: true,
+  });
+  await expect(publish).toBeDisabled();
+  await page.getByLabel('Количество', { exact: true }).fill('1');
+  await expect(page.getByLabel('Опубликовать в каталоге')).not.toBeChecked();
+  await expect(publish).toBeEnabled();
+  await publish.click();
+  await expect(page.getByText('Товар сохранён', { exact: true })).toBeVisible();
+  expect(saves).toBe(1);
+});
+
+test('после потери ответа и перезагрузки продавец сверяет сохранённый ключ без второго списания', async ({
+  page,
+}) => {
+  const authorize = async () => {
+    const response = await page.request.post('/api/auth/telegram', {
+      data: { initData: testInitData() },
+    });
+    expect(response.ok()).toBe(true);
+    return response.json();
+  };
+  const initial = await authorize();
+  const created = await page.request.post('/api/admin/products', {
+    headers: { 'X-CSRF-Token': initial.csrfToken },
+    data: {
+      name: 'Продажа после обрыва',
+      brand: 'Тест',
+      category: 'Одежда',
+      price: 1000,
+      hasSizes: true,
+      stock: { M: 3 },
+      images: [],
+      published: false,
+      isDemo: false,
+      stockConfirmed: true,
+    },
+  });
+  expect(created.status()).toBe(201);
+  const item = await created.json();
+  const endpoint = '/api/admin/products/' + item.id + '/sale';
+  let postedKey = '';
+  await page.route(
+    '**' + endpoint,
+    async (route) => {
+      postedKey = route.request().postDataJSON().key;
+      const committed = await route.fetch();
+      expect(committed.status()).toBe(200);
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  await page.goto('/#admin');
+  await page.getByRole('button', { name: 'Наличие', exact: true }).click();
+  await page.getByLabel('Поиск в админ-панели').fill(item.sku);
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Отметить продажу' }).click();
+  await expect.poll(() => postedKey).not.toBe('');
+  await expect(
+    page.getByText('Нет соединения с сервером. Проверьте сеть и повторите.'),
+  ).toBeVisible();
+
+  const newSession = await authorize();
+  expect(newSession.sessionToken).not.toBe(initial.sessionToken);
+  await page.reload();
+  const recovery = page.getByRole('region', { name: 'Незавершённая продажа' });
+  await expect(recovery).toContainText(item.sku);
+  const seen = page.waitForRequest('**' + endpoint + '/reconcile');
+  await recovery.getByRole('button', { name: 'Проверить продажу' }).click();
+  expect((await seen).postDataJSON()).toMatchObject({
+    key: postedKey,
+    action: 'check',
+  });
+  await expect(
+    page.getByText('Продажа уже учтена. Остаток повторно не списан.'),
+  ).toBeVisible();
+  await expect(recovery).toHaveCount(0);
+  const saved = await (await page.request.get('/api/admin/products')).json();
+  expect(
+    saved.products.find((p: { id: string }) => p.id === item.id),
+  ).toMatchObject({ stock: { M: 2 }, version: item.version + 1 });
+  expect(
+    (
+      await page.request.delete('/api/admin/products/' + item.id, {
+        headers: { 'X-CSRF-Token': newSession.csrfToken },
+        data: { version: item.version + 1 },
+      })
+    ).ok(),
+  ).toBe(true);
+});

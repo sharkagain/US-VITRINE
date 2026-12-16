@@ -3,11 +3,14 @@ import { ArrowRight, ChevronLeft, X, ZoomIn } from 'lucide-react';
 import type { Product } from '../catalog';
 import { haptic } from '../platform';
 import { ProductImage } from './ProductImage';
+import { Spin360, validViewerFrames } from './Spin360';
 
 import './product-gallery.css';
 
 export function ProductGallery({ product }: { product: Product }) {
   const [index, setIndex] = useState(0);
+  const [spinOpen, setSpinOpen] = useState(false);
+  const [spinFailed, setSpinFailed] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [zoomOpen, setZoomOpen] = useState(false);
   const zoomDialog = useRef<HTMLDialogElement>(null);
@@ -15,6 +18,11 @@ export function ProductGallery({ product }: { product: Product }) {
   const swipe = useRef(false);
   const imageIndex = Math.min(index, Math.max(0, product.images.length - 1));
   const imageSrc = product.images[imageIndex];
+  const spinFrames =
+    imageIndex === 0 && imageSrc
+      ? validViewerFrames(product.spin360)
+      : undefined;
+  const showSpin = spinOpen && Boolean(spinFrames);
   const distance = (touches: React.TouchList) =>
     Math.hypot(
       touches[0].clientX - touches[1].clientX,
@@ -29,6 +37,7 @@ export function ProductGallery({ product }: { product: Product }) {
   const touch = useRef<{ x: number; y: number } | null>(null);
   const select = (next: number) => {
     if (product.images.length < 2) return;
+    setSpinOpen(false);
     setIndex((next + product.images.length) % product.images.length);
     haptic();
   };
@@ -39,7 +48,7 @@ export function ProductGallery({ product }: { product: Product }) {
       aria-label="Фотографии товара"
       tabIndex={0}
       onKeyDown={(e) => {
-        if (zoomDialog.current?.open) return;
+        if (zoomDialog.current?.open || showSpin) return;
         if (e.key === 'ArrowRight') {
           e.preventDefault();
           select(imageIndex + 1);
@@ -50,6 +59,7 @@ export function ProductGallery({ product }: { product: Product }) {
         }
       }}
       onTouchStart={(e) => {
+        if (showSpin) return;
         swipe.current = e.touches.length > 1;
         const t = e.touches[0];
         touch.current =
@@ -59,6 +69,7 @@ export function ProductGallery({ product }: { product: Product }) {
         touch.current = null;
       }}
       onTouchEnd={(e) => {
+        if (showSpin) return;
         const t = e.changedTouches[0];
         if (touch.current && !zoomDialog.current?.open) {
           const dx = t.clientX - touch.current.x,
@@ -71,7 +82,14 @@ export function ProductGallery({ product }: { product: Product }) {
         touch.current = null;
       }}
     >
-      {imageSrc ? (
+      {showSpin && spinFrames && imageSrc ? (
+        <Spin360
+          frames={spinFrames}
+          poster={imageSrc}
+          name={product.name}
+          onFailure={() => setSpinFailed(true)}
+        />
+      ) : imageSrc ? (
         <button
           className="gallery-image-button"
           aria-label="Увеличить фотографию"
@@ -150,6 +168,16 @@ export function ProductGallery({ product }: { product: Product }) {
         </div>
       </dialog>
       {product.isDemo && <span className="gallery-disclaimer">Демо</span>}
+      {spinFrames && (!spinFailed || showSpin) && (
+        <button
+          type="button"
+          className="gallery-spin-toggle"
+          aria-pressed={showSpin}
+          onClick={() => setSpinOpen(!showSpin)}
+        >
+          {showSpin ? 'Обычное фото' : 'Обзор 360°'}
+        </button>
+      )}
       {product.images.length > 1 && (
         <div className="gallery-controls">
           <button

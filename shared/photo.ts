@@ -5,7 +5,7 @@ export type BrushStroke = {
   points: [number, number][];
 };
 export const photoBackground = (path: string): PhotoBackground =>
-  /-a3\.webp$/.test(path)
+  /-a[35]\.webp$/.test(path)
     ? 'stone'
     : /-a[14]\.webp$/.test(path)
       ? 'white'

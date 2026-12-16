@@ -1,3 +1,4 @@
+import type { Spin360 } from './spin360';
 import type { StoreSettings } from './store';
 export const NO_SIZE = 'Без размера';
 export type Product = {
@@ -15,6 +16,7 @@ export type Product = {
   stockConfirmed?: boolean;
   hasSizes: boolean;
   images: string[];
+  spin360?: Spin360;
   published: boolean;
   isDemo: boolean;
   availability: 'available' | 'sold_out';

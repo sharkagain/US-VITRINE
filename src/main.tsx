@@ -37,7 +37,7 @@ import { CollectionView } from './components/CollectionView';
 import { useCatalog } from './hooks/useCatalog';
 import { useSession } from './hooks/useSession';
 import { AdminPanel } from './components/AdminPanel';
-import { api } from './api';
+import { api, ApiError } from './api';
 import { NO_SIZE, type Quote } from '../shared/types';
 import './style.css';
 import { Snowfall } from './components/Snowfall';
@@ -472,6 +472,7 @@ function App() {
   const askDetails = async () => {
     if (!active || checking) return;
     setChecking(true);
+    setInquiryDraft('');
     try {
       const result = await api<{ url: string | null; message: string }>(
         `/api/products/${encodeURIComponent(active.id)}/inquiry`,
@@ -500,6 +501,25 @@ function App() {
         telegram()?.openTelegramLink(result.url);
       else window.location.assign(result.url);
     } catch (e) {
+      if (e instanceof ApiError && (e.status === 404 || e.status === 409)) {
+        const id = active.id;
+        setSize('');
+        if (e.status === 404)
+          setActive((previous) => (previous?.id === id ? null : previous));
+        if (e.status === 409) {
+          try {
+            const refreshed = await api<Product>(
+              '/api/products/' + encodeURIComponent(id),
+            );
+            setActive((previous) =>
+              previous?.id === id ? refreshed : previous,
+            );
+          } catch {
+            // The original stale-data message remains visible.
+          }
+        }
+        retry();
+      }
       setToast((e as Error).message);
     } finally {
       setChecking(false);

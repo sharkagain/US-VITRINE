@@ -15,12 +15,14 @@ import {
   timingSafeEqual,
 } from 'node:crypto';
 import { writeFile, unlink, readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
+import { spinFrameInputBytes, spinSeriesOutputBytes } from '../shared/spin360';
 import path from 'node:path';
 import { z, ZodError } from 'zod';
 import { Store } from './database';
 import { createAnalytics, registerAnalytics } from './analytics';
 import { analyticsSource } from '../shared/analytics';
+import { publicationIssue } from '../shared/publication';
 import { registerPhotoThumbnails } from './photo-thumbnails';
 import { mountStoreRoutes, readStoreSettings } from './store';
 import { registerBackground } from './background';
@@ -473,8 +475,13 @@ export function createApp(config: Config) {
       (p.isDemo && !config.allowDemo)
     )
       return res.status(404).json({ error: 'Товар недоступен' });
-    if (size && p.hasSizes && !Object.hasOwn(p.stock, size))
-      return res.status(400).json({ error: 'Размер не найден' });
+    if (
+      size &&
+      (!p.hasSizes || !Object.hasOwn(p.stock, size) || p.stock[size] < 1)
+    )
+      return res.status(409).json({
+        error: 'Этот размер больше недоступен. Выберите другой размер.',
+      });
     const manager = store.setting('manager', config.manager);
     const message = `Здравствуйте! Хочу узнать детали о товаре ВИТРИНА US?${p.isDemo ? ' (демо)' : ''}:\n${p.name} (${p.brand})\nАртикул: ${p.sku}\n${p.hasSizes ? (size ? `Размер: ${size}\n` : '') : 'Без размера\n'}Цена: ${p.price.toLocaleString('ru-RU')} ₽\n${resourceLink(base, config.botUsername, 'product', p.id, p.isDemo)}`;
     res.json({
@@ -618,9 +625,40 @@ export function createApp(config: Config) {
           status: 400,
         });
     }
+    let bytes = 0;
+    for (const frame of input.spin360?.frames ?? []) {
+      const file = statSync(path.join(config.dataDir, frame.slice(1)), {
+        throwIfNoEntry: false,
+      });
+      if (
+        !file?.isFile() ||
+        !store.db.prepare('SELECT 1 FROM media WHERE path=?').get(frame)
+      )
+        throw Object.assign(new Error('Кадр 360° не найден'), { status: 400 });
+      bytes += file.size;
+    }
+    if (bytes > spinSeriesOutputBytes)
+      throw Object.assign(new Error('Готовая серия 360° больше 12 МБ'), {
+        status: 400,
+      });
+  }
+  function assertNewPublication(
+    input: z.infer<typeof productInput>,
+    previous?: Product,
+  ) {
+    if (!input.published || previous?.published) return;
+    const issue = publicationIssue({
+      ...input,
+      stockConfirmed: input.stockConfirmed ?? previous?.stockConfirmed,
+    });
+    if (issue)
+      throw Object.assign(new Error('Нельзя опубликовать: ' + issue), {
+        status: 400,
+      });
   }
   app.post('/api/admin/products', (req: AuthRequest, res) => {
     const input = productInput.parse(req.body);
+    assertNewPublication(input);
     validateImages(input);
     const p = store.write(input);
     store.audit(req.identity!.user, 'create', p.id);
@@ -659,6 +697,7 @@ export function createApp(config: Config) {
           : previous.stockConfirmed,
       });
     }
+    assertNewPublication(input, previous);
     validateImages(input);
     if (previous) saby.guardEdit(previous, input);
     const p = store.transaction(() => {
@@ -693,25 +732,18 @@ export function createApp(config: Config) {
       version: oldVersion,
       ...input
     } = p;
-    saby.guardEdit(
-      p,
-      productInput.parse({
-        ...input,
-        stock,
-        ...(saby.info(p.id)?.localStock ? { stockConfirmed: true } : {}),
-      }),
-    );
-    const value = store.write(
-      productInput.parse({
-        ...input,
-        stock,
-        ...(saby.info(p.id)?.localStock ? { stockConfirmed: true } : {}),
-      }),
-      p.id,
-      version,
-    );
-    saby.saveLocalStock(value);
-    store.audit(req.identity!.user, 'stock', p.id, p);
+    const next = productInput.parse({
+      ...input,
+      stock,
+      ...(saby.info(p.id)?.localStock ? { stockConfirmed: true } : {}),
+    });
+    saby.guardEdit(p, next);
+    const value = store.transaction(() => {
+      const updated = store.write(next, p.id, version);
+      saby.saveLocalStock(updated);
+      store.audit(req.identity!.user, 'stock', p.id, p);
+      return updated;
+    });
     res.json(value);
   });
   app.patch('/api/admin/products/:id/price', (req: AuthRequest, res) => {
@@ -844,37 +876,67 @@ export function createApp(config: Config) {
     });
     res.json({ ok: true, done: items.length });
   });
+  const saleRequest = z.object({
+    version: z.number().int().positive(),
+    size: z.string().trim().min(1).max(24),
+    quantity: z.number().int().positive().max(99999),
+    key: z.uuid(),
+  });
+  const salePayload = (id: string, value: z.infer<typeof saleRequest>) =>
+    JSON.stringify([id, value.version, value.size, value.quantity]);
+  function saleReceipt(key: string, actor: number, payload: string) {
+    const receipt = store.db
+      .prepare(
+        'SELECT actor,payload,result FROM product_operations WHERE key=?',
+      )
+      .get(key) as
+      { actor: number; payload: string; result: string } | undefined;
+    if (receipt && (receipt.actor !== actor || receipt.payload !== payload))
+      throw Object.assign(new Error('Запрос уже использован.'), {
+        status: 409,
+      });
+    return receipt;
+  }
+  app.post(
+    '/api/admin/products/:id/sale/reconcile',
+    (req: AuthRequest, res) => {
+      const id = String(req.params.id);
+      const value = saleRequest
+        .extend({ action: z.enum(['check', 'cancel']) })
+        .strict()
+        .parse(req.body);
+      const actor = req.identity!.user.id;
+      const payload = salePayload(id, value);
+      const status = store.transaction(() => {
+        const existing = saleReceipt(value.key, actor, payload);
+        if (existing)
+          return existing.result === 'null' ? 'cancelled' : 'recorded';
+        if (value.action === 'check') return 'unknown';
+        // Atomically close an unrecorded attempt. An in-flight submit using the
+        // same key will find this marker and cannot decrement stock later.
+        store.db
+          .prepare(
+            'INSERT INTO product_operations(key,actor,payload,result,created) VALUES(?,?,?,?,?)',
+          )
+          .run(value.key, actor, payload, 'null', Date.now());
+        return 'cancelled';
+      });
+      res.json({ status });
+    },
+  );
   app.post('/api/admin/products/:id/sale', (req: AuthRequest, res) => {
     const id = String(req.params.id);
-    const request = z
-      .object({
-        version: z.number().int().positive(),
-        size: z.string().trim().min(1).max(24),
-        quantity: z.number().int().positive().max(99999),
-        key: z.uuid(),
-      })
-      .strict()
-      .parse(req.body);
+    const request = saleRequest.strict().parse(req.body);
     const actor = req.identity!.user;
-    const payload = JSON.stringify([
-      id,
-      request.version,
-      request.size,
-      request.quantity,
-    ]);
+    const payload = salePayload(id, request);
     const result = store.transaction(() => {
       store.db
         .prepare('DELETE FROM product_operations WHERE created<?')
         .run(Date.now() - 90 * 86400000);
-      const old = store.db
-        .prepare(
-          'SELECT actor,payload,result FROM product_operations WHERE key=?',
-        )
-        .get(request.key) as
-        { actor: number; payload: string; result: string } | undefined;
+      const old = saleReceipt(request.key, actor.id, payload);
       if (old) {
-        if (old.actor !== actor.id || old.payload !== payload)
-          throw Object.assign(new Error('Запрос уже использован.'), {
+        if (old.result === 'null')
+          throw Object.assign(new Error('Эта попытка продажи уже отменена.'), {
             status: 409,
           });
         return JSON.parse(old.result) as Product;
@@ -1014,24 +1076,9 @@ export function createApp(config: Config) {
           skip('уже опубликован');
           continue;
         }
-        if (
-          !p.images.length ||
-          p.category === 'Без категории' ||
-          p.stockConfirmed === false ||
-          !Object.values(p.stock).some((n) => n > 0) ||
-          source?.archived
-        ) {
-          skip(
-            !p.images.length
-              ? 'без фото'
-              : p.category === 'Без категории'
-                ? 'без категории'
-                : p.stockConfirmed === false
-                  ? 'наличие не подтверждено'
-                  : source?.archived
-                    ? 'исключён из СБИС'
-                    : 'нет в наличии',
-          );
+        const issue = publicationIssue(p);
+        if (issue || source?.archived) {
+          skip(issue ?? 'исключён из СБИС');
           continue;
         }
         const {
@@ -1082,10 +1129,27 @@ export function createApp(config: Config) {
     storage: multer.memoryStorage(),
     limits: { fileSize: 16 * 1024 * 1024, files: 1, fields: 0 },
   });
+  const uploadFrame = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: spinFrameInputBytes, files: 1, fields: 0 },
+  });
+  const imageRate = rateLimit({
+    windowMs: 60000,
+    limit: 20,
+    legacyHeaders: false,
+  });
+  const spinRate = rateLimit({
+    windowMs: 60000,
+    limit: 42,
+    legacyHeaders: false,
+  });
+  const isSpinFrame = (req: Request) =>
+    /^\/api\/admin\/images\/spin-frame\/?$/i.test(req.path);
   let imageJobs = 0;
   app.post(
-    '/api/admin/images',
-    rateLimit({ windowMs: 60000, limit: 20, legacyHeaders: false }),
+    ['/api/admin/images', '/api/admin/images/spin-frame'],
+    (req, res, next) =>
+      (isSpinFrame(req) ? spinRate : imageRate)(req, res, next),
     (req: AuthRequest, res, next) => {
       if (imageJobs >= 1)
         return res.status(429).json({
@@ -1108,7 +1172,8 @@ export function createApp(config: Config) {
       res.once('close', releaseIdle);
       next();
     },
-    upload.single('image'),
+    (req, res, next) =>
+      (isSpinFrame(req) ? uploadFrame : upload).single('image')(req, res, next),
     async (req: AuthRequest, res) => {
       req.imageRunning = true;
       if (!req.file) {
@@ -1116,8 +1181,11 @@ export function createApp(config: Config) {
         return res.status(400).json({ error: 'Выберите фотографию' });
       }
       try {
-        const output = await optimizeImage(req.file.buffer);
-        const name = `${randomUUID()}.webp`,
+        const frame = isSpinFrame(req);
+        const output = await optimizeImage(req.file.buffer, frame);
+        if (frame && output.length > spinSeriesOutputBytes)
+          throw new Error('Кадр 360° слишком тяжёлый');
+        const name = `${randomUUID()}${frame ? '-f360' : ''}.webp`,
           url = `/uploads/${name}`,
           target = path.join(config.dataDir, 'uploads', name);
         await writeFile(target, output, { flag: 'wx', mode: 0o600 });
@@ -1133,8 +1201,9 @@ export function createApp(config: Config) {
         res.status(201).json({ url });
       } catch {
         res.status(400).json({
-          error:
-            'Не удалось обработать фото. Выберите JPEG, PNG, WebP, AVIF или HEIC/HEIF до 16 МБ и 50 мегапикселей.',
+          error: isSpinFrame(req)
+            ? 'Не удалось обработать кадр 360°. Выберите JPEG, PNG, WebP, AVIF или HEIC/HEIF до 8 МБ и 50 мегапикселей.'
+            : 'Не удалось обработать фото. Выберите JPEG, PNG, WebP, AVIF или HEIC/HEIF до 16 МБ и 50 мегапикселей.',
         });
       } finally {
         req.imageRelease?.();

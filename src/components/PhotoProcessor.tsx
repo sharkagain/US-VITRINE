@@ -3,11 +3,7 @@ import { api } from '../api';
 import { haptic } from '../platform';
 import { ProductImage } from './ProductImage';
 import { MaskCanvas } from './MaskCanvas';
-import {
-  photoBackground,
-  type BrushStroke,
-  type PhotoBackground,
-} from '../../shared/photo';
+import type { BrushStroke } from '../../shared/photo';
 const warningText: Record<string, string> = {
   mask_uncertain:
     'Модель не уверена в силуэте. Оригинал сохранён: уточните маску кистями.',
@@ -32,11 +28,7 @@ export function PhotoProcessor({
     controller = useRef<AbortController | null>(null);
   const [source, setSource] = useState(image),
     [mask, setMask] = useState<string | null>(null),
-    [mode, setMode] = useState<PhotoBackground>(
-      photoBackground(image) === 'original' ? 'stone' : photoBackground(image),
-    ),
     [busy, setBusy] = useState(false),
-    [enabled, setEnabled] = useState(false),
     [error, setError] = useState(''),
     [warnings, setWarnings] = useState<string[]>([]),
     [cleanup, setCleanup] = useState(0),
@@ -49,8 +41,7 @@ export function PhotoProcessor({
     dialog.current?.showModal();
     void api<{
       source: string;
-      enabled: boolean;
-      hasAlpha: boolean;
+      maskSource?: string;
       hasMask?: boolean;
       warnings: string[];
     }>(`/api/admin/images/source?image=${encodeURIComponent(image)}`, {
@@ -58,9 +49,9 @@ export function PhotoProcessor({
     })
       .then((v) => {
         setSource(v.source);
-        setEnabled(v.enabled);
         setWarnings(v.warnings ?? []);
-        if ((v.hasMask || v.hasAlpha) && image !== v.source) setMask(image);
+        if (v.maskSource) setMask(v.maskSource);
+        else if (v.hasMask && image !== v.source) setMask(image);
       })
       .catch((e) => {
         if (!abort.signal.aborted) setError(e.message);
@@ -70,49 +61,11 @@ export function PhotoProcessor({
       controller.current?.abort();
     };
   }, [image]);
-  const process = async (next: Exclude<PhotoBackground, 'original'>) => {
-    if (busy) return;
-    setBusy(true);
-    setError('');
-    setMode(next);
-    controller.current = new AbortController();
-    try {
-      const value = await api<{ url: string; warnings: string[] }>(
-        '/api/admin/images/process',
-        {
-          method: 'POST',
-          signal: controller.current.signal,
-          body: JSON.stringify({ image: source, background: next, cleanup: 0 }),
-        },
-      );
-      setMask(value.url);
-      setCleanup(0.4);
-      setStrokes([]);
-      setWarnings(value.warnings ?? []);
-      haptic();
-    } catch (e) {
-      if (!controller.current.signal.aborted) setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
   const apply = async () => {
     if (busy) return;
     setError('');
-    if (mode === 'original' || !mask) {
-      onApply(mode === 'original' ? source : image);
-      onClose();
-      return;
-    }
-    // Opening and confirming an existing mask without edits must not
-    // regenerate it, duplicate a variant, or compound alpha refinement.
-    if (
-      mask === image &&
-      mode === photoBackground(image) &&
-      !cleanup &&
-      !strokes.length
-    ) {
-      onApply(image);
+    if (!mask) return;
+    if (!cleanup && !strokes.length) {
       onClose();
       return;
     }
@@ -124,12 +77,26 @@ export function PhotoProcessor({
         signal: controller.current.signal,
         body: JSON.stringify({
           image: mask,
-          background: mode,
+          background: 'stone',
           cleanup,
           strokes,
         }),
       });
-      onApply(result.url);
+      if (/-a5\.webp$/.test(image)) {
+        const centered = await api<{
+          results: { url?: string; warning?: string }[];
+        }>('/api/admin/images/center-series', {
+          method: 'POST',
+          signal: controller.current.signal,
+          body: JSON.stringify({ images: [result.url] }),
+        });
+        const final = centered.results[0];
+        if (!final?.url || final.warning)
+          throw new Error('Снимок не выровнен. Оставили прежний вариант.');
+        onApply(final.url);
+      } else {
+        onApply(result.url);
+      }
       haptic();
       onClose();
     } catch (e) {
@@ -138,16 +105,11 @@ export function PhotoProcessor({
       setBusy(false);
     }
   };
-  const choose = (next: PhotoBackground) => {
-    setTool(null);
-    setMode(next);
-    if (next !== 'original' && !mask && enabled) void process(next);
-  };
   return (
     <dialog
       ref={dialog}
       className="photo-processor photo-editor"
-      aria-label="Обработка фотографии"
+      aria-label="Кисть для маски фотографии"
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -161,34 +123,6 @@ export function PhotoProcessor({
         <button type="button" aria-label="Закрыть обработку" onClick={onClose}>
           ×
         </button>
-      </div>
-      <div className="editor-backgrounds" aria-label="Фон фотографии">
-        {(['stone', 'white', 'transparent', 'original'] as const).map((v) => (
-          <button
-            type="button"
-            key={v}
-            aria-pressed={mode === v}
-            aria-label={
-              v === 'white'
-                ? 'Удалить фон — белый'
-                : v === 'transparent'
-                  ? 'Удалить фон — прозрачный'
-                  : v === 'stone'
-                    ? 'US STONE'
-                    : 'Оригинал'
-            }
-            disabled={busy || (v !== 'original' && !mask && !enabled)}
-            onClick={() => choose(v)}
-          >
-            {v === 'stone'
-              ? 'US STONE'
-              : v === 'white'
-                ? 'Белый'
-                : v === 'transparent'
-                  ? 'Прозрачный'
-                  : 'Оригинал'}
-          </button>
-        ))}
       </div>
       <button
         className="editor-compare"
@@ -205,8 +139,8 @@ export function PhotoProcessor({
             <figcaption>Оригинал</figcaption>
           </figure>
         )}
-        <figure className={`editor-stage surface-${mode}`}>
-          {mask && mode !== 'original' ? (
+        <figure className="editor-stage surface-stone">
+          {mask ? (
             <MaskCanvas
               source={source}
               mask={mask}
@@ -214,25 +148,14 @@ export function PhotoProcessor({
               strokes={strokes}
               tool={busy ? null : tool}
               radius={radius}
-              background={mode}
+              background="stone"
               onStroke={(stroke) => setStrokes((v) => [...v, stroke])}
             />
           ) : (
-            <ProductImage
-              src={mode === 'original' ? source : image}
-              alt="Результат обработки"
-            />
+            <ProductImage src={source} alt="Результат обработки" />
           )}
           <figcaption>
-            {busy
-              ? 'Обрабатываем…'
-              : mode === 'stone'
-                ? 'US STONE'
-                : mode === 'white'
-                  ? 'Белый фон'
-                  : mode === 'transparent'
-                    ? 'Прозрачный фон'
-                    : 'Оригинал'}
+            {busy ? 'Обрабатываем…' : mask ? 'US STONE' : 'Исходник'}
           </figcaption>
         </figure>
       </div>
@@ -246,7 +169,7 @@ export function PhotoProcessor({
           ))}
         </div>
       )}
-      {mask && mode !== 'original' && (
+      {mask && (
         <>
           <label className="editor-slider">
             Очистка краёв <output>{Math.round(cleanup * 100)}%</output>
@@ -301,11 +224,8 @@ export function PhotoProcessor({
           </p>
         </>
       )}
-      {!enabled && (
-        <p className="notice">
-          Нейросеть выключена. Можно вернуть оригинал или исправить готовую
-          маску.
-        </p>
+      {!mask && (
+        <p className="notice">Готовой маски нет. Исходник не изменён.</p>
       )}
       {error && (
         <p className="error" role="alert">
@@ -313,17 +233,22 @@ export function PhotoProcessor({
         </p>
       )}
       <div className="editor-footer">
-        <button
-          type="button"
-          disabled={busy || !enabled}
-          onClick={() => void process(mode === 'original' ? 'stone' : mode)}
-        >
-          {mask ? 'Повторить удаление фона' : 'Удалить фон'}
-        </button>
+        {source !== image && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              onApply(source);
+              onClose();
+            }}
+          >
+            Вернуть оригинал
+          </button>
+        )}
         <button
           type="button"
           className="primary"
-          disabled={busy}
+          disabled={busy || !mask || (!cleanup && !strokes.length)}
           onClick={() => void apply()}
         >
           {busy ? 'Обрабатываем…' : 'Применить фотографию'}

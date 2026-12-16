@@ -1,9 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ImagePlus, Maximize2, X } from 'lucide-react';
 import './AdminActions.css';
+import { publicationIssue } from '../../shared/publication';
 import { NO_SIZE, type Product, type Session } from '../../shared/types';
 import { api } from '../api';
 import { money } from '../catalog';
+import {
+  clearPendingSale,
+  readPendingSale,
+  saleStorageKey,
+  savePendingSale,
+  type PendingSale,
+} from '../sale-recovery';
 import { ProductImage } from './ProductImage';
 import { StoreAdmin } from './StoreAdmin';
 import { PhotoBatch } from './PhotoBatch';
@@ -11,6 +19,9 @@ import AnalyticsPanel, { AcceptedLeadForm } from './AnalyticsPanel';
 import { SabyPanel } from './SabyPanel';
 import { WinterSettings } from './WinterSettings';
 import { PhotoProcessor } from './PhotoProcessor';
+import { EditorPhotoBatchButton } from './EditorPhotoBatch';
+import { Spin360Editor } from './Spin360Editor';
+import type { Spin360 } from '../../shared/spin360';
 
 type AdminData = {
   products: Product[];
@@ -59,6 +70,7 @@ type Draft = {
   price: string;
   oldPrice: string;
   images: string[];
+  spin360: Spin360 | null;
   sizes: { size: string; quantity: string }[];
   published: boolean;
   isDemo: boolean;
@@ -72,6 +84,7 @@ const initial: Draft = {
   price: '',
   oldPrice: '',
   images: [],
+  spin360: null,
   sizes: [{ size: 'M', quantity: '1' }],
   published: false,
   isDemo: false,
@@ -84,6 +97,22 @@ export function AdminPanel({
   onClose: () => void;
 }) {
   const owner = session.role === 'owner' || (session.isAdmin && !session.role);
+  const actor = session.user?.id;
+  const [unresolvedSale, setUnresolvedSale] = useState<PendingSale | null>(
+    () => (actor ? readPendingSale(actor) : null),
+  );
+  const [saleStatus, setSaleStatus] = useState('');
+  useEffect(() => {
+    const update = () =>
+      setUnresolvedSale(actor ? readPendingSale(actor) : null);
+    update();
+    const onStorage = (event: StorageEvent) => {
+      if (actor && (event.key === saleStorageKey(actor) || event.key === null))
+        update();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [actor]);
   const busy = useRef(false);
   const galleryInput = useRef<HTMLInputElement>(null);
   const [queue, setQueue] = useState<string[]>([]);
@@ -162,6 +191,101 @@ export function AdminPanel({
       setLoading(false);
     }
   };
+  const sendSale = (operation: PendingSale) =>
+    api('/api/admin/products/' + encodeURIComponent(operation.id) + '/sale', {
+      method: 'POST',
+      body: JSON.stringify(operation.request),
+    });
+  const finishSale = (operation: PendingSale) => {
+    if (!actor) return;
+    clearPendingSale(actor, operation);
+    setUnresolvedSale(readPendingSale(actor));
+  };
+  const submitSale = async (item: Product, size: string, quantity: number) => {
+    if (!actor || busy.current) return;
+    const previous = readPendingSale(actor);
+    if (previous) {
+      setUnresolvedSale(previous);
+      return;
+    }
+    const operation: PendingSale = {
+      id: item.id,
+      sku: item.sku,
+      submittedAt: Date.now(),
+      request: {
+        size,
+        quantity,
+        version: item.version,
+        key: crypto.randomUUID(),
+      },
+    };
+    if (!savePendingSale(actor, operation)) {
+      setError(
+        'Не удалось сохранить попытку на устройстве. Продажа не отправлена.',
+      );
+      return;
+    }
+    setUnresolvedSale(operation);
+    setSaleStatus('');
+    if (await run(() => sendSale(operation), 'Продажа отмечена'))
+      finishSale(operation);
+  };
+  const resolveSale = async (action: 'check' | 'retry' | 'cancel') => {
+    if (!actor || busy.current) return;
+    const operation = readPendingSale(actor);
+    if (!operation) {
+      setUnresolvedSale(null);
+      return;
+    }
+    const recent = Date.now() - operation.submittedAt < 89 * 86400000;
+    if (action === 'retry' && !recent) {
+      setSaleStatus(
+        'Попытка слишком старая. Не повторяйте продажу без сверки учёта.',
+      );
+      return;
+    }
+    if (
+      action === 'cancel' &&
+      !window.confirm(
+        'Закрыть попытку? Если продажа уже записана, остаток не вернётся.',
+      )
+    )
+      return;
+    if (action === 'retry') {
+      if (await run(() => sendSale(operation), 'Продажа отмечена')) {
+        finishSale(operation);
+        setSaleStatus('Продажа подтверждена сервером.');
+      }
+      return;
+    }
+    const result: { status: 'unknown' | 'recorded' | 'cancelled' } = {
+      status: 'unknown',
+    };
+    const ok = await run(async () => {
+      const reply = await api<typeof result>(
+        '/api/admin/products/' +
+          encodeURIComponent(operation.id) +
+          '/sale/reconcile',
+        {
+          method: 'POST',
+          body: JSON.stringify({ ...operation.request, action }),
+        },
+      );
+      result.status = reply.status;
+    }, '');
+    if (!ok) return;
+    const { status } = result;
+    if (status !== 'unknown') finishSale(operation);
+    setSaleStatus(
+      status === 'recorded'
+        ? 'Продажа уже учтена. Остаток повторно не списан.'
+        : status === 'cancelled'
+          ? recent
+            ? 'Попытка закрыта. Остаток этой попыткой не списан.'
+            : 'Повтор заблокирован. Старую продажу проверьте вручную.'
+          : 'Сервер пока не подтвердил продажу. Не создавайте новую отметку: повторите ту же попытку или закройте её.',
+    );
+  };
   if (!session.isAdmin)
     return (
       <section className="admin">
@@ -192,6 +316,7 @@ export function AdminPanel({
             price: String(p.price),
             oldPrice: p.oldPrice ? String(p.oldPrice) : '',
             images: p.images,
+            spin360: p.spin360 ?? null,
             sizes: (p.hasSizes
               ? Object.entries(p.stock)
               : [['M', locallyManaged ? 0 : 1] as [string, number]]
@@ -213,16 +338,23 @@ export function AdminPanel({
         draft.sizes.map((s) => [s.size.trim(), Number(s.quantity)]),
       )
     : { [NO_SIZE]: Number(draft.quantity) };
+  const newPublicationIssue = publicationIssue({
+    images: draft.images,
+    category: draft.category,
+    price: Number(draft.price),
+    stock: draftStock,
+    stockConfirmed:
+      stockTouched || (reviewActive && !stockLocked)
+        ? true
+        : editing?.stockConfirmed,
+  });
   const autoPublish =
     localStock &&
     stockTouched &&
     data.localAutoPublish === true &&
     (!localSource?.hidden || editing?.stockConfirmed === false) &&
     !localSource?.archived &&
-    draft.category.trim() !== 'Без категории' &&
-    Boolean(draft.category.trim()) &&
-    draft.images.length > 0 &&
-    Object.values(draftStock).some((n) => n > 0);
+    !newPublicationIssue;
   const publishDraft = draft.published || (!publicationTouched && autoPublish);
   const queueKey = 'vitrina-review-v3:' + String(session.user?.id ?? 'staff');
   const saveQueue = (ids: string[], index: number) => {
@@ -313,6 +445,10 @@ export function AdminPanel({
         : {}),
       ...(editing ? { version: editing.version } : {}),
     };
+    if (input.published && !editing?.published && newPublicationIssue) {
+      setError('Нельзя опубликовать: ' + newPublicationIssue);
+      return;
+    }
     if (
       await run(
         () =>
@@ -553,6 +689,39 @@ export function AdminPanel({
             {editing !== undefined ? 'Отмена' : 'В каталог'}
           </button>
         </div>
+        {unresolvedSale && (
+          <section aria-label="Незавершённая продажа">
+            <p>
+              Проверьте продажу {unresolvedSale.sku}:{' '}
+              {unresolvedSale.request.size}, {unresolvedSale.request.quantity}{' '}
+              шт. Ответ не получен.
+            </p>
+            <div className="row">
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void resolveSale('check')}
+              >
+                Проверить продажу
+              </button>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void resolveSale('retry')}
+              >
+                Повторить ту же продажу
+              </button>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void resolveSale('cancel')}
+              >
+                Закрыть попытку
+              </button>
+            </div>
+          </section>
+        )}
+        {saleStatus && <p role="status">{saleStatus}</p>}
         {editing === undefined && (
           <>
             {' '}
@@ -608,7 +777,17 @@ export function AdminPanel({
         </p>
       )}
       {editing !== undefined ? (
-        <form onSubmit={save}>
+        <form
+          onSubmit={(event) => {
+            const action = (
+              event.nativeEvent as SubmitEvent
+            ).submitter?.getAttribute('data-publish');
+            void save(
+              event,
+              action === 'yes' ? true : action === 'no' ? false : undefined,
+            );
+          }}
+        >
           {reviewActive && (
             <p role="status">
               Карточка {queueIndex + 1} из {queue.length} · {editing?.sku}
@@ -696,6 +875,22 @@ export function AdminPanel({
             />
           </div>
           {uploading && <p role="status">Обрабатываем фотографии…</p>}
+          <EditorPhotoBatchButton
+            key={editing?.id ?? 'new'}
+            images={draft.images}
+            disabled={uploading}
+            onApply={(updates) => {
+              const replacements = new Map(
+                updates.map(({ source, url }) => [source, url]),
+              );
+              setDraft((current) => ({
+                ...current,
+                images: current.images.map(
+                  (image) => replacements.get(image) ?? image,
+                ),
+              }));
+            }}
+          />
           <div className="photo-list">
             {draft.images.map((image, index) => (
               <div className="admin-photo-tile" key={image}>
@@ -733,17 +928,27 @@ export function AdminPanel({
                     </span>
                   </button>
                 </div>
-                <button
-                  type="button"
-                  className="admin-photo-process"
-                  onClick={() => setProcessingPhoto({ image, index })}
-                  aria-label={`Обработать фото ${index + 1}`}
-                >
-                  Обработать
-                </button>
+                {/-a[1-5]\.webp$/.test(image) && (
+                  <button
+                    type="button"
+                    className="admin-photo-process"
+                    onClick={() => setProcessingPhoto({ image, index })}
+                    aria-label={`Исправить маску фото ${index + 1}`}
+                  >
+                    Исправить маску
+                  </button>
+                )}
               </div>
             ))}
           </div>
+          <Spin360Editor
+            value={draft.spin360}
+            disabled={loading || uploading}
+            onChange={(spin360) =>
+              setDraft((current) => ({ ...current, spin360 }))
+            }
+            onUploadingChange={setUploading}
+          />
           <label>
             Название
             <input
@@ -951,15 +1156,10 @@ export function AdminPanel({
           {reviewActive && (
             <div className="row">
               <button
-                type="button"
-                disabled={
-                  loading ||
-                  uploading ||
-                  !draft.images.length ||
-                  !draft.category.trim() ||
-                  draft.category === 'Без категории'
-                }
-                onClick={(e) => void save(e, true)}
+                type="submit"
+                className="primary"
+                data-publish="yes"
+                disabled={loading || uploading || !!newPublicationIssue}
               >
                 Опубликовать и дальше
               </button>
@@ -971,22 +1171,44 @@ export function AdminPanel({
                 Пропустить
               </button>
               <button
-                type="button"
+                type="submit"
+                data-publish="no"
                 disabled={loading || uploading}
-                onClick={(e) => void save(e, false)}
               >
                 Оставить в черновиках
               </button>
             </div>
           )}
-          <button
-            className="primary"
-            disabled={
-              loading || uploading || (publishDraft && !draft.images.length)
-            }
-          >
-            {loading ? 'Сохраняем…' : 'Сохранить товар'}
-          </button>
+          {!reviewActive && (
+            <div className="row">
+              <button
+                type="submit"
+                className={
+                  !editing || editing.published ? 'primary' : undefined
+                }
+                disabled={
+                  loading ||
+                  uploading ||
+                  (publishDraft && !editing?.published && !!newPublicationIssue)
+                }
+              >
+                {loading ? 'Сохраняем…' : 'Сохранить товар'}
+              </button>
+              {editing && !editing.published && (
+                <button
+                  type="submit"
+                  className="primary"
+                  data-publish="yes"
+                  disabled={loading || uploading || !!newPublicationIssue}
+                >
+                  Сохранить и опубликовать
+                </button>
+              )}
+            </div>
+          )}
+          {!editing?.published && newPublicationIssue && (
+            <p className="notice">Для публикации: {newPublicationIssue}.</p>
+          )}
         </form>
       ) : (
         <>
@@ -1311,8 +1533,8 @@ export function AdminPanel({
                           data.sources?.[p.id]?.localStock !== false && (
                             <SaleForm
                               product={p}
-                              run={run}
-                              disabled={loading}
+                              submit={submitSale}
+                              disabled={loading || Boolean(unresolvedSale)}
                             />
                           )}
                         {data.sources?.[p.id]?.localStock && (
@@ -1702,17 +1924,16 @@ function EditorPhotoPreview({
 
 function SaleForm({
   product,
-  run,
+  submit,
   disabled,
 }: {
   product: Product;
   disabled: boolean;
-  run: (action: () => Promise<unknown>, message?: string) => Promise<boolean>;
+  submit: (item: Product, size: string, quantity: number) => Promise<void>;
 }) {
   const available = Object.entries(product.stock).filter(([, n]) => n > 0);
   const [size, setSize] = useState(available[0]?.[0] ?? '');
   const [quantity, setQuantity] = useState('1');
-  const operation = useRef<{ key: string; fingerprint: string } | null>(null);
   if (!available.length || product.stockConfirmed === false) return null;
   return (
     <form
@@ -1732,23 +1953,7 @@ function SaleForm({
           )
         )
           return;
-        const fingerprint = JSON.stringify([product.version, size, count]);
-        if (operation.current?.fingerprint !== fingerprint)
-          operation.current = { fingerprint, key: crypto.randomUUID() };
-        const key = operation.current.key;
-        void run(
-          () =>
-            api('/api/admin/products/' + product.id + '/sale', {
-              method: 'POST',
-              body: JSON.stringify({
-                size,
-                quantity: count,
-                version: product.version,
-                key,
-              }),
-            }),
-          'Продажа отмечена',
-        );
+        if (!disabled) void submit(product, size, count);
       }}
     >
       <select

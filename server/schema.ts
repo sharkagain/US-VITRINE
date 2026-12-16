@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { analyticsSources } from '../shared/analytics';
+import { publicationIssue } from '../shared/publication';
+import { spinFramePath, spinMinFrames, spinMaxFrames } from '../shared/spin360';
 import { NO_SIZE } from '../shared/types';
 z.config(z.locales.ru());
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -28,6 +30,21 @@ export const productInput = z
           .regex(/^\/(uploads\/[a-f0-9-]+\.webp|images\/[a-zA-Z0-9._-]+)$/),
       )
       .max(8),
+    spin360: z
+      .object({
+        kind: z.literal('frames'),
+        frames: z
+          .array(z.string().regex(spinFramePath))
+          .min(spinMinFrames)
+          .max(spinMaxFrames)
+          .refine(
+            (frames) => new Set(frames).size === frames.length,
+            'Кадры 360° не должны повторяться',
+          ),
+      })
+      .strict()
+      .nullable()
+      .optional(),
     stock: z
       .record(
         z
@@ -49,11 +66,7 @@ export const productInput = z
   })
   .strict()
   .refine(
-    (v) =>
-      !v.published ||
-      (v.images.length > 0 &&
-        v.category !== 'Без категории' &&
-        v.stockConfirmed !== false),
+    (v) => !v.published || !publicationIssue(v, false),
     'Перед публикацией нужны фото, категория и подтверждённое наличие',
   )
   .refine(
