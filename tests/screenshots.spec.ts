@@ -23,9 +23,9 @@ test('мобильные экраны 393 × 852: каталог, товар и 
     third = await cards.nth(2).boundingBox();
   expect(first!.y).toBe(second!.y);
   expect(third!.y).toBeGreaterThan(first!.y);
-  expect(first!.y).toBeLessThan(280);
+  expect(first!.y).toBeLessThan(195);
   const photo = await page.locator('.product-visual').first().boundingBox();
-  expect(Math.abs(photo!.width / photo!.height - 3 / 4)).toBeLessThan(0.01);
+  expect(Math.abs(photo!.width / photo!.height - 1)).toBeLessThan(0.01);
   for (const img of await page.locator('.product-card img').all()) {
     await img.scrollIntoViewIfNeeded();
     await expect
@@ -65,16 +65,14 @@ test('мобильные экраны 393 × 852: каталог, товар и 
     .click();
 
   await page
-    .getByRole('button', { name: 'Выбрать размер: Кроссовки Court Low' })
+    .getByRole('button', { name: 'Открыть Кроссовки Court Low' })
     .click();
   await page.getByRole('button', { name: '42', exact: true }).click();
   await capture('product');
   await page
     .getByRole('button', { name: 'Добавить в корзину', exact: true })
     .click();
-  await page
-    .getByRole('button', { name: 'Выбрать размер: Плащ с воротником' })
-    .click();
+  await page.getByRole('button', { name: 'Открыть Плащ с воротником' }).click();
   await page.getByRole('button', { name: 'M', exact: true }).click();
   await page
     .getByRole('button', { name: 'Добавить в корзину', exact: true })

@@ -14,17 +14,26 @@ import {
   createHash,
   timingSafeEqual,
 } from 'node:crypto';
-import { writeFile, unlink } from 'node:fs/promises';
+import { writeFile, unlink, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { z, ZodError } from 'zod';
 import { Store } from './database';
+import { createAnalytics, registerAnalytics } from './analytics';
+import { analyticsSource } from '../shared/analytics';
+import { registerPhotoThumbnails } from './photo-thumbnails';
+import { mountStoreRoutes, readStoreSettings } from './store';
 import { registerBackground } from './background';
 import { SabyClient } from './saby/client';
 import { InternalU2net, SabyService } from './saby/service';
 import { registerSaby } from './saby/routes';
 import { SabyError } from './saby/contracts';
-import { managerLink, resourceLink, orderMessage } from './links';
+import {
+  managerLink,
+  resourceLink,
+  orderMessage,
+  resourcePreview,
+} from './links';
 import type { OrderSnapshot } from '../shared/types';
 import { verifyInitData } from './auth';
 import { productInput, managerSchema, quoteInput } from './schema';
@@ -42,6 +51,7 @@ export type Config = {
   aiUsageMode?: 'internal-test';
   allowDemo: boolean;
   production: boolean;
+  apiRequestLimit?: number; // In-process test fixtures only; ignored in production.
   seed?: Product[];
 };
 type AuthRequest = Request & {
@@ -105,7 +115,7 @@ export function createApp(config: Config) {
     '/api',
     rateLimit({
       windowMs: 60000,
-      limit: 300,
+      limit: config.production ? 300 : (config.apiRequestLimit ?? 300),
       standardHeaders: 'draft-7',
       legacyHeaders: false,
     }),
@@ -131,13 +141,32 @@ export function createApp(config: Config) {
     next();
   }
   app.use('/api', identity);
+  const analytics = createAnalytics(store.db);
+  const isStaff = (req: Request) =>
+    Boolean(role((req as AuthRequest).identity?.user.id));
+  function role(id?: number) {
+    if (id === undefined) return undefined;
+    if (config.adminIds.includes(id)) return 'owner' as const;
+    return store.db
+      .prepare('SELECT user_id FROM staff_members WHERE user_id=?')
+      .get(id)
+      ? ('seller' as const)
+      : undefined;
+  }
+  const ownerOnly = (req: AuthRequest, res: Response, next: NextFunction) => {
+    if (role(req.identity?.user.id) !== 'owner')
+      return res
+        .status(403)
+        .json({ error: 'Действие доступно только владельцу.' });
+    next();
+  };
   const staff = (req: AuthRequest, res: Response, next: NextFunction) => {
     if (!req.identity)
       return res.status(401).json({
         error:
           'Откройте приложение из Telegram и войдите в аккаунт сотрудника.',
       });
-    if (!config.adminIds.includes(req.identity.user.id))
+    if (!role(req.identity.user.id))
       return res.status(403).json({ error: 'У вас нет прав сотрудника.' });
     if (!['GET', 'HEAD'].includes(req.method)) {
       const origin = req.get('origin');
@@ -198,7 +227,8 @@ export function createApp(config: Config) {
         });
         res.json({
           user,
-          isAdmin: config.adminIds.includes(user.id),
+          isAdmin: Boolean(role(user.id)),
+          role: role(user.id),
           csrfToken: csrf,
           sessionToken: token,
         });
@@ -212,7 +242,8 @@ export function createApp(config: Config) {
   app.get('/api/session', (req: AuthRequest, res) =>
     res.json({
       user: req.identity?.user ?? null,
-      isAdmin: !!req.identity && config.adminIds.includes(req.identity.user.id),
+      isAdmin: Boolean(role(req.identity?.user.id)),
+      role: role(req.identity?.user.id),
       csrfToken: req.identity?.csrf,
     }),
   );
@@ -239,7 +270,7 @@ export function createApp(config: Config) {
         .json({ error: 'Демонстрационный каталог выключен' });
     const products = store
       .list()
-      .filter((p) => p.published && p.isDemo === demo);
+      .filter((p) => !p.archivedAt && p.published && p.isDemo === demo);
     res.json({
       products,
       brands: [...new Set(products.map((p) => p.brand))],
@@ -248,6 +279,7 @@ export function createApp(config: Config) {
         manager: store.setting('manager', config.manager),
         winterSnow: store.setting('winter_snow', '1') === '1',
         allowDemo: config.allowDemo,
+        store: readStoreSettings(store),
       },
     });
   });
@@ -264,7 +296,13 @@ export function createApp(config: Config) {
   });
   app.get('/api/products/:id', (req, res) => {
     const p = store.get(String(req.params.id));
-    if (!p || !p.published || (p.isDemo && !config.allowDemo))
+    if (
+      !p ||
+      !p.published ||
+      p.archivedAt ||
+      p.availability !== 'available' ||
+      (p.isDemo && !config.allowDemo)
+    )
       return res.status(404).json({ error: 'Товар недоступен' });
     res.json(p);
   });
@@ -274,6 +312,7 @@ export function createApp(config: Config) {
     legacyHeaders: false,
   });
   app.get('/api/orders/:id', snapshotLimit, (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
     store.purgeSnapshots();
     const id = String(req.params.id);
     const row = /^[a-f0-9]{64}$/.test(id)
@@ -398,6 +437,8 @@ export function createApp(config: Config) {
         store.db
           .prepare('INSERT INTO cart_snapshots(id,expires,data) VALUES(?,?,?)')
           .run(id, expires, JSON.stringify(snapshot));
+        if (!isDemo && !isStaff(req))
+          analytics.recordSnapshot(id, analyticsSource(req.body?.source));
         const link = resourceLink(base, config.botUsername, 'order', id);
         message = orderMessage(
           manager,
@@ -424,7 +465,13 @@ export function createApp(config: Config) {
       .strict()
       .parse(req.body);
     const p = store.get(String(req.params.id));
-    if (!p || !p.published || (p.isDemo && !config.allowDemo))
+    if (
+      !p ||
+      !p.published ||
+      p.archivedAt ||
+      p.availability !== 'available' ||
+      (p.isDemo && !config.allowDemo)
+    )
       return res.status(404).json({ error: 'Товар недоступен' });
     if (size && p.hasSizes && !Object.hasOwn(p.stock, size))
       return res.status(400).json({ error: 'Размер не найден' });
@@ -436,6 +483,26 @@ export function createApp(config: Config) {
     });
   });
   app.use('/api/admin', staff);
+  mountStoreRoutes(app, store, config, ownerOnly);
+  app.use('/api/admin/saby', ownerOnly);
+  app.use('/api/admin/analytics', ownerOnly);
+  registerAnalytics(app, {
+    analytics,
+    origin: new URL(base).origin,
+    isStaff,
+    findPublicProduct: (id) => {
+      const p = store.get(id);
+      return p && !p.archivedAt && p.availability === 'available'
+        ? p
+        : undefined;
+    },
+    findSnapshot: (id) => {
+      const row = store.db
+        .prepare('SELECT data FROM cart_snapshots WHERE id=? AND expires>?')
+        .get(id, Date.now()) as { data: string } | undefined;
+      return row ? (JSON.parse(row.data) as OrderSnapshot) : undefined;
+    },
+  });
   registerSaby(app, saby, (req, action, id) =>
     store.audit((req as AuthRequest).identity!.user, action, id),
   );
@@ -444,10 +511,75 @@ export function createApp(config: Config) {
     store,
     config.aiUsageMode === 'internal-test' ? config.aiServiceUrl : undefined,
     (req) => (req as AuthRequest).identity!.user,
+    {
+      ownerOnly,
+      update: (previous, images) => {
+        const input = { ...previous, images };
+        validateImages(input);
+        saby.guardEdit(previous, input);
+        const next = store.write(input, previous.id, previous.version);
+        saby.afterEdit(previous, next);
+        return next;
+      },
+    },
   );
+  app.get('/api/admin/staff', ownerOnly, (_req, res) => {
+    res.json({
+      owners: config.adminIds,
+      sellers: store.db
+        .prepare('SELECT user_id AS id FROM staff_members ORDER BY user_id')
+        .all(),
+    });
+  });
+  app.put('/api/admin/staff/:id', ownerOnly, (req: AuthRequest, res) => {
+    const id = z.coerce
+      .number()
+      .int()
+      .positive()
+      .max(Number.MAX_SAFE_INTEGER)
+      .parse(req.params.id);
+    const { enabled } = z
+      .object({ enabled: z.boolean() })
+      .strict()
+      .parse(req.body);
+    if (config.adminIds.includes(id))
+      return res
+        .status(409)
+        .json({ error: 'Доступ владельца нельзя изменить здесь.' });
+    if (enabled)
+      store.db
+        .prepare('INSERT OR IGNORE INTO staff_members(user_id) VALUES(?)')
+        .run(id);
+    else store.db.prepare('DELETE FROM staff_members WHERE user_id=?').run(id);
+    store.audit(
+      req.identity!.user,
+      enabled ? 'staff-grant' : 'staff-revoke',
+      String(id),
+    );
+    res.json({ ok: true });
+  });
+  app.get('/api/admin/export', ownerOnly, (_req, res) => {
+    res.attachment('vitrina-catalogue.json').json({
+      products: store.list(),
+      brands: store.tags('brands'),
+      categories: store.tags('categories'),
+      store: readStoreSettings(store),
+    });
+  });
+  app.get('/api/admin/audit', ownerOnly, (_req, res) => {
+    res.json({
+      items: store.db
+        .prepare(
+          'SELECT audit.*, product_audit.previous FROM audit LEFT JOIN product_audit ON audit_id=audit.id ORDER BY audit.id DESC LIMIT 100',
+        )
+        .all(),
+    });
+  });
   app.get('/api/admin/products', (_req, res) =>
     res.json({
-      products: store.list().filter((p) => saby.info(p.id)?.hidden !== 2),
+      products: store
+        .list()
+        .filter((p) => p.archivedAt || saby.info(p.id)?.hidden !== 2),
       localAutoPublish: saby.config().autoPublish,
       photoWarnings: Object.fromEntries(
         (
@@ -501,6 +633,15 @@ export function createApp(config: Config) {
       .parse(req.body);
     const previous = store.get(String(req.params.id));
     const source = previous && saby.info(previous.id);
+    if (previous?.archivedAt)
+      return res
+        .status(409)
+        .json({ error: 'Сначала восстановите карточку из архива.' });
+    if (previous && previous.version !== version)
+      return res.status(409).json({
+        error: 'Карточка изменена другим сотрудником.',
+        current: previous,
+      });
     let input = productInput.parse(raw);
     if (previous && source) {
       const stockChanged =
@@ -520,9 +661,12 @@ export function createApp(config: Config) {
     }
     validateImages(input);
     if (previous) saby.guardEdit(previous, input);
-    const p = store.write(input, String(req.params.id), version);
-    if (previous) saby.afterEdit(previous, p);
-    store.audit(req.identity!.user, 'update', p.id);
+    const p = store.transaction(() => {
+      const updated = store.write(input, String(req.params.id), version);
+      if (previous) saby.afterEdit(previous, updated);
+      store.audit(req.identity!.user, 'update', updated.id, previous);
+      return updated;
+    });
     res.json(p);
   });
   app.patch('/api/admin/products/:id/stock', (req: AuthRequest, res) => {
@@ -537,10 +681,11 @@ export function createApp(config: Config) {
       .strict()
       .parse(req.body);
     const p = store.get(String(req.params.id));
-    if (!p) return res.sendStatus(404);
+    if (!p || p.archivedAt) return res.sendStatus(404);
     const {
       id,
       sku,
+      archivedAt: _archivedAt,
       sizes,
       availability,
       createdAt,
@@ -566,7 +711,7 @@ export function createApp(config: Config) {
       version,
     );
     saby.saveLocalStock(value);
-    store.audit(req.identity!.user, 'stock', p.id);
+    store.audit(req.identity!.user, 'stock', p.id, p);
     res.json(value);
   });
   app.patch('/api/admin/products/:id/price', (req: AuthRequest, res) => {
@@ -585,10 +730,12 @@ export function createApp(config: Config) {
       .strict()
       .parse(req.body);
     const p = store.get(String(req.params.id));
-    if (!p) return res.status(404).json({ error: 'Товар не найден' });
+    if (!p || p.archivedAt)
+      return res.status(404).json({ error: 'Товар не найден' });
     const {
       id,
       sku,
+      archivedAt: _archivedAt,
       sizes,
       availability,
       createdAt,
@@ -613,26 +760,172 @@ export function createApp(config: Config) {
       p.id,
       change.version,
     );
-    store.audit(req.identity!.user, 'price', p.id);
+    store.audit(req.identity!.user, 'price', p.id, p);
     res.json(value);
   });
+  const versionInput = z
+    .object({ version: z.number().int().positive() })
+    .strict();
+  function archiveProduct(p: Product, actor: User) {
+    if (p.archivedAt) return p;
+    const updated = store.setArchive(p, true);
+    store.db
+      .prepare('UPDATE saby_groups SET hidden=2 WHERE product_id=?')
+      .run(p.id);
+    store.audit(actor, 'archive', p.id, p);
+    return updated;
+  }
   app.delete('/api/admin/products/:id', (req: AuthRequest, res) => {
-    const { version } = z
-      .object({ version: z.number().int().positive() })
-      .parse(req.body);
+    const { version } = versionInput.parse(req.body);
     const p = store.get(String(req.params.id));
     if (!p) return res.sendStatus(404);
+    if (p.archivedAt) return res.json({ ok: true });
     if (p.version !== version)
-      return res.status(409).json({ error: 'Товар изменён. Обновите список.' });
-    if (!saby.hide(p, true))
-      store.db.prepare('DELETE FROM products WHERE id=?').run(p.id);
-    store.audit(req.identity!.user, 'delete', p.id);
+      return res
+        .status(409)
+        .json({ error: 'Товар изменён. Обновите список.', current: p });
+    store.transaction(() => archiveProduct(p, req.identity!.user));
     res.json({ ok: true });
   });
-  app.post('/api/admin/products/bulk', (req: AuthRequest, res) => {
-    const { action, items } = z
+  app.post('/api/admin/products/:id/restore', (req: AuthRequest, res) => {
+    const { version } = versionInput.parse(req.body);
+    const p = store.get(String(req.params.id));
+    if (!p?.archivedAt)
+      return res.status(404).json({ error: 'Карточка не в архиве' });
+    if (p.version !== version)
+      return res.status(409).json({ error: 'Товар изменён.', current: p });
+    res.json(
+      store.transaction(() => {
+        const updated = store.setArchive(p, false);
+        store.db
+          .prepare('UPDATE saby_groups SET hidden=1 WHERE product_id=?')
+          .run(p.id);
+        store.audit(req.identity!.user, 'restore', p.id, p);
+        return updated;
+      }),
+    );
+  });
+  app.post('/api/admin/products/purge', ownerOnly, (req: AuthRequest, res) => {
+    const { items, confirm } = z
       .object({
-        action: z.enum(['publish', 'delete']),
+        items: z
+          .array(
+            z
+              .object({
+                id: z.string().min(1).max(80),
+                version: z.number().int().positive(),
+              })
+              .strict(),
+          )
+          .min(1)
+          .max(2000),
+        confirm: z.number().int().positive(),
+      })
+      .strict()
+      .parse(req.body);
+    if (
+      confirm !== items.length ||
+      new Set(items.map((item) => item.id)).size !== items.length
+    )
+      return res
+        .status(400)
+        .json({ error: 'Повторно подтвердите точное количество товаров.' });
+    store.transaction(() => {
+      for (const { id, version } of items) {
+        const p = store.get(id);
+        if (!p?.archivedAt || p.version !== version)
+          throw Object.assign(new Error('Архив изменился. Обновите список.'), {
+            status: 409,
+          });
+        // Keep the source link/tombstone and media. These are not owned by a storefront card.
+        store.db.prepare('DELETE FROM products WHERE id=?').run(id);
+        store.audit(req.identity!.user, 'purge', id, p);
+      }
+    });
+    res.json({ ok: true, done: items.length });
+  });
+  app.post('/api/admin/products/:id/sale', (req: AuthRequest, res) => {
+    const id = String(req.params.id);
+    const request = z
+      .object({
+        version: z.number().int().positive(),
+        size: z.string().trim().min(1).max(24),
+        quantity: z.number().int().positive().max(99999),
+        key: z.uuid(),
+      })
+      .strict()
+      .parse(req.body);
+    const actor = req.identity!.user;
+    const payload = JSON.stringify([
+      id,
+      request.version,
+      request.size,
+      request.quantity,
+    ]);
+    const result = store.transaction(() => {
+      store.db
+        .prepare('DELETE FROM product_operations WHERE created<?')
+        .run(Date.now() - 90 * 86400000);
+      const old = store.db
+        .prepare(
+          'SELECT actor,payload,result FROM product_operations WHERE key=?',
+        )
+        .get(request.key) as
+        { actor: number; payload: string; result: string } | undefined;
+      if (old) {
+        if (old.actor !== actor.id || old.payload !== payload)
+          throw Object.assign(new Error('Запрос уже использован.'), {
+            status: 409,
+          });
+        return JSON.parse(old.result) as Product;
+      }
+      const p = store.get(id);
+      if (!p || p.archivedAt || p.isDemo)
+        throw Object.assign(new Error('Товар недоступен.'), { status: 404 });
+      if (saby.info(id)?.localStock === false)
+        throw Object.assign(
+          new Error('Продажу по этому товару внесите в СБИС.'),
+          { status: 409 },
+        );
+      if (
+        p.stockConfirmed === false ||
+        !Object.hasOwn(p.stock, request.size) ||
+        p.stock[request.size] < request.quantity
+      )
+        throw Object.assign(
+          new Error('Не хватает подтверждённого остатка этого размера.'),
+          { status: 409 },
+        );
+      const value = store.write(
+        {
+          ...p,
+          stock: {
+            ...p.stock,
+            [request.size]: p.stock[request.size] - request.quantity,
+          },
+          stockConfirmed: true,
+        },
+        id,
+        request.version,
+      );
+      saby.saveLocalStock(value);
+      store.audit(actor, 'sale', id, p);
+      analytics.recordSale(request.key, p, request.size);
+      store.db
+        .prepare(
+          'INSERT INTO product_operations(key,actor,payload,result,created) VALUES(?,?,?,?,?)',
+        )
+        .run(request.key, actor.id, payload, JSON.stringify(value), Date.now());
+      return value;
+    });
+    res.json(result);
+  });
+  app.post('/api/admin/products/bulk', (req: AuthRequest, res) => {
+    const { action, items, value, scope } = z
+      .object({
+        action: z.enum(['publish', 'delete', 'brand', 'category']),
+        value: z.string().trim().min(1).max(80).optional(),
+        scope: z.enum(['selected', 'catalogue']).default('selected'),
         items: z
           .array(
             z
@@ -655,13 +948,38 @@ export function createApp(config: Config) {
     const skip = (reason: string) => {
       skipped[reason] = (skipped[reason] ?? 0) + 1;
     };
+    if ((action === 'brand' || action === 'category') && !value)
+      return res.status(400).json({ error: 'Укажите новое значение.' });
+    if (action === 'delete' && role(req.identity?.user.id) !== 'owner')
+      return res
+        .status(403)
+        .json({ error: 'Массовое архивирование доступно только владельцу.' });
     let done = 0;
     store.db.exec('BEGIN IMMEDIATE');
     try {
+      if (scope === 'catalogue') {
+        const current = store
+          .list()
+          .filter((p) => !p.archivedAt && saby.info(p.id)?.hidden !== 2);
+        if (
+          current.length !== items.length ||
+          current.some(
+            (p) => !items.some((x) => x.id === p.id && x.version === p.version),
+          )
+        )
+          throw Object.assign(new Error('Состав каталога изменился.'), {
+            status: 409,
+          });
+      }
       for (const { id, version } of items) {
         const p = store.get(id);
         const source = p && saby.info(id);
-        if (!p || source?.hidden === 2 || p.version !== version) {
+        if (
+          !p ||
+          p.archivedAt ||
+          source?.hidden === 2 ||
+          p.version !== version
+        ) {
           if (action === 'delete')
             throw Object.assign(
               new Error(
@@ -673,9 +991,22 @@ export function createApp(config: Config) {
           continue;
         }
         if (action === 'delete') {
-          if (!saby.hide(p, true))
-            store.db.prepare('DELETE FROM products WHERE id=?').run(p.id);
-          store.audit(req.identity!.user, 'delete', p.id);
+          archiveProduct(p, req.identity!.user);
+          done++;
+          continue;
+        }
+        if (action === 'brand' || action === 'category') {
+          if (
+            action === 'category' &&
+            value === 'Без категории' &&
+            p.published
+          ) {
+            skip('категория обязательна');
+            continue;
+          }
+          const next = store.write({ ...p, [action]: value! }, p.id, version);
+          saby.afterEdit(p, next);
+          store.audit(req.identity!.user, 'bulk-' + action, p.id, p);
           done++;
           continue;
         }
@@ -706,6 +1037,7 @@ export function createApp(config: Config) {
         const {
           id: _id,
           sku,
+          archivedAt: _archivedAt,
           sizes,
           availability,
           createdAt,
@@ -809,7 +1141,7 @@ export function createApp(config: Config) {
       }
     },
   );
-  app.put('/api/admin/appearance', (req: AuthRequest, res) => {
+  app.put('/api/admin/appearance', ownerOnly, (req: AuthRequest, res) => {
     const { winterSnow } = z
       .object({ winterSnow: z.boolean() })
       .strict()
@@ -818,7 +1150,7 @@ export function createApp(config: Config) {
     store.audit(req.identity!.user, 'settings', 'appearance');
     res.json({ winterSnow });
   });
-  app.put('/api/admin/settings', (req: AuthRequest, res) => {
+  app.put('/api/admin/settings', ownerOnly, (req: AuthRequest, res) => {
     const { manager } = z
       .object({ manager: managerSchema })
       .strict()
@@ -889,6 +1221,7 @@ export function createApp(config: Config) {
     store.audit(req.identity!.user, 'tag-delete', `${kind}:${name}`);
     res.json({ ok: true });
   });
+  registerPhotoThumbnails(app, path.join(config.dataDir, 'uploads'));
   app.use(
     '/uploads',
     (req, res, next) =>
@@ -904,12 +1237,33 @@ export function createApp(config: Config) {
     res.status(404).json({ error: 'Ресурс не найден' }),
   );
   app.use(express.static(path.resolve('dist'), { index: false }));
-  app.get('/', (req, res) => {
+  app.get('/', async (req, res) => {
     if (
       req.query.order ||
       String(req.query.tgWebAppStartParam ?? '').startsWith('o_')
     )
-      res.set('X-Robots-Tag', 'noindex, nofollow');
+      res
+        .set('X-Robots-Tag', 'noindex, nofollow')
+        .set('Cache-Control', 'private, no-store');
+    else if (typeof req.query.product === 'string') {
+      const p = store.get(req.query.product);
+      if (
+        p?.published &&
+        !p.archivedAt &&
+        !p.isDemo &&
+        p.availability === 'available'
+      ) {
+        const html = await readFile(path.resolve('dist/index.html'), 'utf8');
+        return res.type('html').send(
+          resourcePreview(html, {
+            url: resourceLink(base, undefined, 'product', p.id),
+            title: p.name,
+            description: [p.brand, p.sku].filter(Boolean).join(' · '),
+            image: p.images[0],
+          }),
+        );
+      }
+    }
     res.sendFile(path.resolve('dist/index.html'));
   });
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {

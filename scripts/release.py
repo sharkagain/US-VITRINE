@@ -7,6 +7,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import signal
@@ -140,7 +141,7 @@ class Release:
         return {m['Destination']:(m['Type'],m.get('Name') or m['Source'])
                 for m in value['Mounts'] if m['Destination'] in ['/data','/backups']}
 
-    def update(self, target, with_ai=True, credential_file=None):
+    def update(self, target, with_ai=True, credential_file=None, preserve_ai=False):
         self.check_clean()
         for executable in ['docker','git','python3','curl']:
             if not shutil.which(executable): raise ReleaseError(f'Не найден {executable}')
@@ -190,6 +191,7 @@ class Release:
             raise ReleaseError('Доступно меньше 768 MiB RAM. Магазин не изменён.')
         env_values=dict(entry.split('=',1) for entry in current['Config'].get('Env',[]) if '=' in entry)
         bg_id=self.container('background');bg=inspect(bg_id) if bg_id else None
+        if preserve_ai: with_ai=bool(bg and bg['State'].get('Running'))
         stamp=time.strftime('%Y%m%dT%H%M%SZ',time.gmtime())+f'-{os.getpid()}'
         self.state={'previous_commit':previous,'previous_branch':run('git','branch','--show-current'),
                     'project':self.project,'files':self.files,'target':target,'env_hash':file_hash(self.repo/'.env'),
@@ -217,13 +219,13 @@ class Release:
             self.changed_code=True
             if with_ai: run(sys.executable,'ai/download-model.py',capture=False)
             use_ai=with_ai or bool(bg and bg['State'].get('Running'))
-            self.runtime(self.state['app_image'],self.state['ai_image'] if use_ai else None,'http://background:9000' if with_ai else self.state['previous_ai_url'],'internal-test' if with_ai else self.state['previous_ai_mode'],target,credential_file)
+            self.runtime(self.state['app_image'],self.state['ai_image'] if use_ai else None,'http://background:9000' if with_ai and not preserve_ai else self.state['previous_ai_url'],'internal-test' if with_ai and not preserve_ai else self.state['previous_ai_mode'],target,credential_file)
             self.compose(use_ai,'config','-q')
             self.compose(use_ai,'build',*(['app','background'] if with_ai else ['app']),capture=False)
             if file_hash(self.repo/'.env')!=self.state['env_hash']: raise ReleaseError('.env изменён сторонним процессом; активация отменена')
             self.activated=True
             if with_ai:
-                self.gate(cid,'0')
+                if not preserve_ai: self.gate(cid,'0')
                 self.compose(True,'up','-d','--no-deps','--no-build','--pull','never','--force-recreate','background',capture=False)
                 self.healthy('background')
                 self.compose(True,'exec','-T','background','python','/service/check_limits.py',capture=False)
@@ -238,9 +240,9 @@ class Release:
             try:
                 if json.loads(public_result).get('ok') is not True: raise ValueError('not healthy')
             except (ValueError,AttributeError): raise ReleaseError('Публичный HTTPS API health не подтверждён')
-            if with_ai: self.gate(new,'1')
+            if with_ai and not preserve_ai: self.gate(new,'1')
             self.save('active')
-            print('Обновлено. '+('ИИ включён; публикация обработанных фото разрешена.' if with_ai else 'Прежнее состояние ИИ сохранено.')+' Backup:',backup,flush=True)
+            print('Обновлено. '+('ИИ включён; публикация обработанных фото разрешена.' if with_ai and not preserve_ai else 'Прежнее состояние ИИ сохранено.')+' Backup:',backup,flush=True)
         except BaseException:
             print('Обновление не завершено. Восстанавливаем прежний код/образы; SQLite и фото не откатываются.',file=sys.stderr,flush=True)
             try:
@@ -336,14 +338,17 @@ def main():
     for name in ['SIGINT','SIGTERM','SIGHUP']:
         signal.signal(getattr(signal,name),interrupted)
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['update','update-ai-internal','disable-ai','enable-ai-internal','disable-saby','rollback','status'])
+    parser.add_argument('action',choices=['update','update-3','update-ai-internal','disable-ai','enable-ai-internal','disable-saby','rollback','status'])
     parser.add_argument('--target',default=None)
     parser.add_argument('--saby-credentials',default=None)
     parser.add_argument('--project',default=os.environ.get('COMPOSE_PROJECT_NAME'))
     args=parser.parse_args()
     try:
         release=Release(args.project)
-        if args.action in ['update','update-ai-internal']: release.update(args.target,args.action=='update-ai-internal',args.saby_credentials)
+        if args.action in ['update','update-3','update-ai-internal']:
+            if args.action=='update-3' and (not args.target or not re.fullmatch(r'[0-9a-f]{40}',args.target)):
+                raise ReleaseError('Для update-3 нужен точный 40-символьный SHA проверенного релиза')
+            release.update(args.target,args.action=='update-ai-internal',args.saby_credentials,preserve_ai=args.action=='update-3')
         elif args.action=='disable-saby': release.disable_saby()
         elif args.action=='disable-ai': release.disable()
         elif args.action=='enable-ai-internal': release.enable()

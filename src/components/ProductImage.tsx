@@ -1,21 +1,44 @@
 import { photoBackground } from '../../shared/photo';
 import { useState, type ImgHTMLAttributes } from 'react';
+import './product-image.css';
 
 export function ProductImage({
   src,
   alt,
   className,
+  thumbnail = false,
   ...props
-}: ImgHTMLAttributes<HTMLImageElement>) {
+}: ImgHTMLAttributes<HTMLImageElement> & { thumbnail?: boolean }) {
   const [failedSource, setFailedSource] = useState<string>();
-  return (
+  const [failedThumbnail, setFailedThumbnail] = useState<string>();
+  const previewSrc =
+    thumbnail &&
+    failedThumbnail !== src &&
+    /^\/uploads\/[a-f0-9-]+\.webp$/.test(src ?? '')
+      ? `${src}/thumbnail`
+      : undefined;
+  const failed = Boolean(src && failedSource === src);
+  const mode = failed ? 'original' : photoBackground(src ?? '');
+  const image = (
     <img
       {...props}
       decoding="async"
-      className={`surface-${photoBackground(src ?? '')} ${className ?? ''} ${src && /-a[1-4]\.webp$/.test(src) ? 'processed-photo' : 'original-photo'}`}
-      src={failedSource === src ? '/placeholder.svg' : src}
+      className={`surface-${mode} ${className ?? ''} ${src && /-a[1-4]\.webp$/.test(src) ? 'processed-photo' : 'original-photo'}`}
+      src={failed || !src ? '/placeholder.svg' : (previewSrc ?? src)}
       alt={alt}
-      onError={() => setFailedSource(src)}
+      onError={(event) => {
+        if (previewSrc) {
+          setFailedThumbnail(src);
+        } else if (!failed) {
+          setFailedSource(src);
+          props.onError?.(event);
+        }
+      }}
     />
+  );
+  return mode === 'stone' ? (
+    <span className="stone-photo">{image}</span>
+  ) : (
+    image
   );
 }

@@ -16,18 +16,20 @@ test('отмена фильтров, сортировка, пустой поис
     })
     .click();
   await page.getByRole('button', { name: 'Фильтры', exact: true }).click();
-  await page.getByLabel('Бренд', { exact: true }).selectOption('НЕ УКАЗАН');
-  await page.getByLabel('Размер', { exact: true }).selectOption('M');
+  await page.getByLabel('Бренд', { exact: true }).selectOption('JOHN HARDY');
+  await page.getByLabel('Сортировка').selectOption('desc');
   await page.getByRole('button', { name: 'Закрыть фильтры' }).click();
   await expect(page.locator('.product-card')).toHaveCount(8);
   await page.getByRole('button', { name: 'Фильтры', exact: true }).click();
   await expect(page.getByLabel('Бренд', { exact: true })).toHaveValue('');
-  await page.getByLabel('Бренд', { exact: true }).selectOption('НЕ УКАЗАН');
-  await page.getByRole('button', { name: 'Показать товары' }).click();
-  await expect(page.locator('.product-card')).toHaveCount(6);
-  await page.getByRole('button', { name: 'Фильтры (1)', exact: true }).click();
+  await expect(page.getByLabel('Сортировка')).toHaveValue('edit');
+  await page.getByLabel('Бренд', { exact: true }).selectOption('JOHN HARDY');
+  await page.getByRole('button', { name: 'Показать (1)' }).click();
+  await expect(page.locator('.product-card')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Фильтры 1', exact: true }).click();
+  await page.getByRole('button', { name: 'Сбросить фильтры' }).click();
   await page.getByLabel('Сортировка').selectOption('asc');
-  await page.getByRole('button', { name: 'Показать товары' }).click();
+  await page.getByRole('button', { name: /^Показать \(\d+\)$/ }).click();
   await expect(page.locator('.product-info h3').first()).toHaveText(
     'Лонгслив с V-вырезом',
   );
@@ -115,12 +117,16 @@ test('повреждённое хранилище и недоступное из
   ).toBeVisible();
   await page
     .getByRole('navigation')
-    .getByRole('button', { name: 'Профиль', exact: true })
+    .getByRole('button', { name: 'Магазин', exact: true })
     .click();
-  await page.getByText('Как оформить заказ?', { exact: true }).click();
   await expect(
-    page.getByText(/Отправьте сообщение самостоятельно/),
+    page.getByRole('heading', { name: 'Магазин US?' }),
   ).toBeVisible();
+  await expect(page.getByText('Гостевой режим')).toHaveCount(0);
+  await page.getByRole('button', { name: 'АДРЕС', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'US?' })).toContainText(
+    'Проспект Революции, 38',
+  );
 });
 
 test('запрет буфера обмена оставляет доступный текст заказа', async ({
@@ -170,9 +176,7 @@ test('аксессуар без размера: фильтр, избранное
   await expect(page.locator('.product-card')).toHaveCount(2);
   await page.getByRole('button', { name: 'Фильтры', exact: true }).click();
   await page.getByLabel('Размер', { exact: true }).selectOption('Без размера');
-  await page
-    .getByRole('button', { name: 'Показать товары', exact: true })
-    .click();
+  await page.getByRole('button', { name: /^Показать \(\d+\)$/ }).click();
   await expect(page.locator('.product-card')).toHaveCount(2);
   await page
     .getByRole('button', {
@@ -182,7 +186,7 @@ test('аксессуар без размера: фильтр, избранное
     .click();
   await page
     .getByRole('button', {
-      name: 'Открыть товар: Плетёный браслет',
+      name: 'Открыть Плетёный браслет',
       exact: true,
     })
     .click();

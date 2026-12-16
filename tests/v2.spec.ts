@@ -19,9 +19,9 @@ test('US V2: подписи навигации и геометрия на вос
   for (const width of [320, 360, 375, 390, 393, 402, 414, 430]) {
     await page.setViewportSize({ width, height: 852 });
     expect(await page.evaluate(() => document.body.scrollWidth)).toBe(width);
-    await expect(page.getByPlaceholder('Название или бренд')).toBeVisible();
+    await expect(page.getByPlaceholder('Название или артикул')).toBeVisible();
     expect(
-      await page.getByPlaceholder('Название или бренд').evaluate((el) => {
+      await page.getByPlaceholder('Название или артикул').evaluate((el) => {
         const input = el as HTMLInputElement;
         const canvas = document.createElement('canvas');
         const context = canvas.getContext('2d')!;
@@ -31,7 +31,7 @@ test('US V2: подписи навигации и геометрия на вос
         );
       }),
     ).toBe(true);
-    for (const name of ['Каталог', 'Избранное', 'Корзина', 'Профиль']) {
+    for (const name of ['Каталог', 'Избранное', 'Корзина', 'Магазин']) {
       const tab = page
         .getByRole('navigation')
         .getByRole('button', { name: new RegExp(name) });
@@ -162,7 +162,7 @@ test('Размер в наличии, поиск по артикулу и огр
   const sizes = page.getByLabel('Размер', { exact: true });
   await expect(sizes.locator('option[value="XL"]')).toHaveCount(0);
   await sizes.selectOption('L');
-  await page.getByRole('button', { name: 'Показать товары' }).click();
+  await page.getByRole('button', { name: /^Показать \(\d+\)$/ }).click();
   await expect(cards).toHaveCount(1);
   await expect(cards.locator('.sizes')).toHaveText('M · L');
 });

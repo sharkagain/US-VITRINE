@@ -92,8 +92,11 @@ test('три входа под заказ, кодирование запроса
     }),
   );
   await page.goto('/');
-  await expect(page.locator('.sourcing-tile')).toBeVisible();
-  await page.locator('.sourcing-tile').click();
+  const endOfCatalog = page.locator('.sourcing-end');
+  await expect(endOfCatalog).toHaveCount(1);
+  await endOfCatalog
+    .getByRole('button', { name: 'Связаться с менеджером' })
+    .click();
   await expect
     .poll(() => page.evaluate(() => (window as any).links.length))
     .toBe(1);
@@ -123,12 +126,20 @@ test('три входа под заказ, кодирование запроса
     animations: 'disabled',
   });
   await page.getByLabel('Поиск товаров').fill('');
+  const navigation = page.getByRole('navigation');
+  await navigation
+    .getByRole('button', { name: 'Магазин', exact: true })
+    .click();
   await page
+    .locator('.sourcing-end')
     .getByRole('button', { name: 'Связаться с менеджером', exact: true })
     .click();
   await expect
     .poll(() => page.evaluate(() => (window as any).links.length))
     .toBe(3);
+  await navigation
+    .getByRole('button', { name: 'Каталог', exact: true })
+    .click();
   await page
     .getByRole('button', { name: 'Открыть Кроссовки Court Low', exact: true })
     .click();

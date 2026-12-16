@@ -171,9 +171,15 @@ test('локальное наличие из редактора и массов�
   await page
     .getByRole('button', { name: 'Подтвердить удаление', exact: true })
     .click();
-  await expect(page.getByText('Удалено: 1', { exact: true })).toBeVisible();
+  await expect(
+    page.getByText('Перенесено в архив: 1', { exact: true }),
+  ).toBeVisible();
   expect(requests).toEqual([
-    { action: 'delete', items: [{ id: missing.id, version: 1 }] },
+    {
+      action: 'delete',
+      scope: 'selected',
+      items: [{ id: missing.id, version: 1 }],
+    },
   ]);
   await page.getByRole('button', { name: /^Все товары/ }).click();
   await expect(page.locator('.product-admin-card')).toHaveCount(1);
@@ -291,7 +297,7 @@ test('сотрудник добавляет, редактирует товар, 
   await page.getByRole('button', { name: 'В каталог', exact: true }).click();
   await page
     .getByRole('navigation')
-    .getByRole('button', { name: 'Профиль', exact: true })
+    .getByRole('button', { name: 'Магазин', exact: true })
     .click();
   await page.getByRole('button', { name: 'Ассортимент', exact: true }).click();
   await page
@@ -351,7 +357,7 @@ test('сотрудник добавляет, редактирует товар, 
   await expect(page.getByRole('alert')).toContainText('доступно 0');
   await page
     .getByRole('navigation')
-    .getByRole('button', { name: 'Профиль', exact: true })
+    .getByRole('button', { name: 'Магазин', exact: true })
     .click();
   await page.getByRole('button', { name: 'Управление магазином' }).click();
   await page.getByLabel('Поиск в админ-панели').fill(sku);
@@ -361,7 +367,9 @@ test('сотрудник добавляет, редактирует товар, 
   await expect(page.locator('.admin-card')).toHaveCount(1);
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Удалить', exact: true }).click();
-  await expect(page.getByText('Товар удалён', { exact: true })).toBeVisible();
+  await expect(
+    page.getByText('Товар перенесён в архив', { exact: true }),
+  ).toBeVisible();
   await expect(page.locator('.admin-card')).toHaveCount(0);
   // Leave isolated API clean for the Telegram checkout scenario.
 });
@@ -464,3 +472,117 @@ test('локальный ИИ: сравнение, подтверждение, a
     source!,
   );
 });
+
+test('владелец открывает аналитику и меняет период на телефоне', async ({
+  page,
+}) => {
+  await page.route('https://telegram.org/js/telegram-web-app.js', (route) =>
+    route.fulfill({
+      contentType: 'application/javascript',
+      body: `window.Telegram={WebApp:{initData:${JSON.stringify(testInitData())},ready(){},expand(){},onEvent(){},offEvent(){}}};`,
+    }),
+  );
+  await page.goto('/#admin');
+  await page.getByRole('button', { name: 'Аналитика', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Аналитика магазина' });
+  await expect(panel).toBeVisible();
+  const updated = page.waitForResponse('**/api/admin/analytics?days=7');
+  await panel.getByLabel('Период').selectOption('7');
+  expect((await updated).status()).toBe(200);
+  await expect(panel.getByText('Созданные снимки корзины')).toBeVisible();
+  await expect(panel.getByText('Принятые заявки')).toBeVisible();
+  await expect(panel.getByText('Отметки о продажах')).toBeVisible();
+  await expect(page.locator('body')).toHaveJSProperty('scrollWidth', 393);
+  await page.screenshot({ path: test.info().outputPath('analytics-393.png') });
+});
+
+for (const width of [320, 393]) {
+  test(`редактор фото без камеры, удобные действия и подтверждение · ${width}px`, async ({
+    page,
+  }, testInfo) => {
+    await page.route('https://telegram.org/js/telegram-web-app.js', (route) =>
+      route.abort(),
+    );
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ width, height: 852 });
+    expect(
+      (
+        await page.request.post('/api/auth/telegram', {
+          data: { initData: testInitData() },
+        })
+      ).ok(),
+    ).toBe(true);
+    await page.goto('/#admin');
+    await page
+      .getByRole('button', { name: 'Добавить товар', exact: true })
+      .click();
+    const uploader = page.getByLabel('Фотографии товара', { exact: true });
+    const drop = page.locator('.admin-upload-gallery');
+    const label = drop.getByText('Из галереи', { exact: true });
+    await expect(label).toBeVisible();
+    await expect(uploader).toHaveAttribute('multiple', '');
+    await expect(uploader).toHaveAttribute('accept', /\.heic,\.heif/);
+    await expect(page.locator('.admin input[capture]')).toHaveCount(0);
+    await expect(page.getByText('Камера', { exact: true })).toHaveCount(0);
+    const bounds = await drop.boundingBox();
+    const caption = await label.boundingBox();
+    expect(bounds).toBeTruthy();
+    expect(caption).toBeTruthy();
+    expect(
+      Math.abs(bounds!.x + bounds!.width / 2 - caption!.x - caption!.width / 2),
+    ).toBeLessThan(2);
+    expect(
+      Math.abs(
+        bounds!.y + bounds!.height / 2 - caption!.y - caption!.height / 2,
+      ),
+    ).toBeLessThan(2);
+    const chooserEvent = page.waitForEvent('filechooser');
+    await label.click();
+    const chooser = await chooserEvent;
+    expect(chooser.isMultiple()).toBe(true);
+    await chooser.setFiles([
+      'public/images/coat.jpg',
+      'public/images/jacket.jpg',
+    ]);
+    await expect(page.locator('.admin-photo-tile')).toHaveCount(2);
+    const preview = page.getByRole('button', { name: 'Увеличить фото 1' });
+    const process = page.getByRole('button', { name: 'Обработать фото 1' });
+    const remove = page.getByRole('button', { name: 'Удалить фото 1' });
+    const boxes = await Promise.all(
+      [preview, process, remove].map((target) => target.boundingBox()),
+    );
+    expect(
+      boxes.every((box) => box && box.height >= 44 && box.width >= 44),
+    ).toBe(true);
+    const [image, edit, trash] = boxes;
+    expect(edit!.y).toBeGreaterThanOrEqual(image!.y + image!.height);
+    expect(trash!.y - edit!.y - edit!.height).toBeGreaterThanOrEqual(44);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    await page.screenshot({
+      path: testInfo.outputPath(`admin-editor-${width}.png`),
+    });
+    await preview.click();
+    await expect(
+      page.getByRole('dialog', { name: 'Фото 1', exact: true }),
+    ).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(
+      page.getByRole('dialog', { name: 'Фото 1', exact: true }),
+    ).toHaveCount(0);
+    await process.click();
+    await expect(
+      page.getByRole('dialog', { name: 'Обработка фотографии' }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Закрыть обработку' }).click();
+    page.once('dialog', (dialog) => dialog.dismiss());
+    await remove.click();
+    await expect(page.locator('.admin-photo-tile')).toHaveCount(2);
+    page.once('dialog', (dialog) => dialog.accept());
+    await remove.click();
+    await expect(page.locator('.admin-photo-tile')).toHaveCount(1);
+  });
+}

@@ -1,3 +1,4 @@
+import type { StoreSettings } from '../shared/store';
 import { NO_SIZE } from '../shared/types';
 import type { Product, CartItem } from '../shared/types';
 export type { Product, CartItem } from '../shared/types';
@@ -114,6 +115,7 @@ export const money = (n: number) =>
   new Intl.NumberFormat('ru-RU', {
     style: 'currency',
     currency: 'RUB',
+    minimumFractionDigits: Number.isInteger(n) ? 0 : 2,
     maximumFractionDigits: 2,
   }).format(n);
 export function total(items: CartItem[], products = demoProducts) {
@@ -162,27 +164,198 @@ const clothingTypes = new Set([
   'кардиганы',
   'жилеты',
 ]);
-export function matchesCategory(p: Product, category: string) {
-  return (
-    category === 'Всё' ||
-    p.category === category ||
-    (category === 'SALE' && !!p.oldPrice) ||
-    (category === 'Одежда' &&
-      clothingTypes.has(p.category.trim().toLowerCase()))
-  );
+export type SizeGroup = 'top' | 'bottom' | 'shoes';
+export type MySizes = Record<SizeGroup, string>;
+export type Filters = {
+  brand: string;
+  size: string;
+  price: number | null;
+  sort: 'edit' | 'asc' | 'desc';
+};
+export const defaultFilters: Filters = {
+  brand: '',
+  size: '',
+  price: null,
+  sort: 'edit',
+};
+
+export const normalizeSearch = (s: string) =>
+  s
+    .normalize('NFKC')
+    .toLocaleLowerCase('ru')
+    .replace(/ё/g, 'е')
+    .trim()
+    .replace(/\s+/gu, ' ');
+const bottomTypes = new Set(['штаны', 'брюки', 'джинсы', 'шорты', 'юбки']);
+const shoeTypes = new Set([
+  'кроссовки',
+  'кеды',
+  'ботинки',
+  'туфли',
+  'сандалии',
+  'лоферы',
+]);
+const accessoryTypes = new Set([
+  'сумки',
+  'рюкзаки',
+  'ремни',
+  'браслеты',
+  'головные уборы',
+  'очки',
+  'украшения',
+]);
+const groups = ['Одежда', 'Обувь', 'Аксессуары'] as const;
+export const availableSizes = (p: Product) =>
+  p.availability === 'available'
+    ? (p.hasSizes ? p.sizes : [NO_SIZE]).filter((s) => p.stock[s] > 0)
+    : [];
+export const hasDiscount = (p: Product) =>
+  typeof p.oldPrice === 'number' && p.oldPrice > p.price;
+
+function classification(p: Product, store?: StoreSettings) {
+  const cat = normalizeSearch(p.category);
+  const mapped = Object.entries(store?.categoryMapping ?? {}).find(
+    ([k]) => normalizeSearch(k) === cat,
+  )?.[1];
+  if (mapped) return { ...mapped, type: mapped.type?.trim() || '' };
+  if (clothingTypes.has(cat) || bottomTypes.has(cat))
+    return {
+      group: 'Одежда',
+      type: p.category.trim(),
+      sizeGroup: (bottomTypes.has(cat) ? 'bottom' : 'top') as SizeGroup,
+    };
+  if (shoeTypes.has(cat))
+    return {
+      group: 'Обувь',
+      type: p.category.trim(),
+      sizeGroup: 'shoes' as const,
+    };
+  if (accessoryTypes.has(cat))
+    return {
+      group: 'Аксессуары',
+      type: p.category.trim(),
+      sizeGroup: undefined,
+    };
+  const group = groups.find((g) => normalizeSearch(g) === cat);
+  return {
+    group,
+    type: '',
+    sizeGroup: group === 'Обувь' ? ('shoes' as const) : undefined,
+  };
 }
-export function storefrontCategories(products: Product[]) {
-  const values = new Set(products.map((p) => p.category));
-  const result = [
-    'Всё',
-    ...['Обувь', 'Одежда', 'Аксессуары'].filter((c) =>
-      products.some((p) => matchesCategory(p, c)),
-    ),
-  ];
-  for (const c of [...values].sort((a, b) => a.localeCompare(b, 'ru'))) {
-    if (c && !result.includes(c) && c !== 'Без категории' && c !== 'SALE')
-      result.push(c);
+
+export function matchesCategory(
+  p: Product,
+  category: string,
+  store?: StoreSettings,
+  mySizes?: MySizes,
+) {
+  if (category === 'Всё') return true;
+  if (category === 'SALE') return hasDiscount(p);
+  if (category === 'Новинки')
+    return store?.newProductIds?.includes(p.id) === true;
+  const { group, type, sizeGroup } = classification(p, store);
+  if (category === 'Мой размер') {
+    const sizes = availableSizes(p);
+    if (!p.hasSizes) return sizes.includes(NO_SIZE);
+    return Boolean(
+      sizeGroup &&
+      mySizes?.[sizeGroup] &&
+      sizes.some(
+        (size) => normalizeSearch(size) === normalizeSearch(mySizes[sizeGroup]),
+      ),
+    );
   }
-  if (products.some((p) => matchesCategory(p, 'SALE'))) result.push('SALE');
+  return group === category || type === category;
+}
+
+export function storefrontCategories(
+  products: Product[],
+  store?: StoreSettings,
+  mySizes?: MySizes,
+) {
+  const items = products.filter((p) => availableSizes(p).length > 0);
+  const types = [
+    ...new Set(
+      items
+        .map((p) => classification(p, store).type)
+        .filter(
+          (t) =>
+            t &&
+            ![
+              'Всё',
+              'Новинки',
+              ...groups,
+              'Мой размер',
+              'SALE',
+              'Без категории',
+            ].includes(t),
+        ),
+    ),
+  ].sort((a, b) => a.localeCompare(b, 'ru'));
+  const all = [
+    'Всё',
+    'Новинки',
+    'Одежда',
+    'Обувь',
+    'Мой размер',
+    'Аксессуары',
+    ...types,
+    'SALE',
+  ];
+  const present = all.filter(
+    (c) =>
+      c === 'Всё' ||
+      (c === 'Мой размер'
+        ? items.some((p) => p.hasSizes)
+        : items.some((p) => matchesCategory(p, c, store, mySizes))),
+  );
+  return [
+    ...new Set([
+      'Всё',
+      ...(store?.sectionOrder ?? []).filter((c) => present.includes(c)),
+      ...present,
+    ]),
+  ];
+}
+
+export function searchProduct(
+  p: Product,
+  query: string,
+  store?: StoreSettings,
+) {
+  const { group, type } = classification(p, store);
+  const searchable = normalizeSearch(
+    [p.brand, p.name, p.category, group, type, p.sku].filter(Boolean).join(' '),
+  );
+  return normalizeSearch(query)
+    .split(' ')
+    .every((term) => searchable.includes(term));
+}
+
+export function filterProducts(products: Product[], filters: Filters) {
+  const result = products.filter(
+    (p) =>
+      (!filters.brand || p.brand === filters.brand) &&
+      (!filters.size || availableSizes(p).includes(filters.size)) &&
+      (filters.price === null || p.price <= filters.price),
+  );
+  if (filters.sort !== 'edit')
+    result.sort((a, b) =>
+      filters.sort === 'asc' ? a.price - b.price : b.price - a.price,
+    );
   return result;
+}
+
+export function displayName(p: Product) {
+  const brand = p.brand.trim();
+  if (!brand || normalizeSearch(brand) === 'не указан') return p.name;
+  const words = brand
+    .split(/\s+/u)
+    .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return (
+    p.name
+      .replace(new RegExp(`^${words.join('\\s+')}[\\s:·–—-]+`, 'iu'), '')
+      .trim() || p.name
+  );
 }

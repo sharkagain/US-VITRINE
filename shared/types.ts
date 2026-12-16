@@ -1,3 +1,4 @@
+import type { StoreSettings } from './store';
 export const NO_SIZE = 'Без размера';
 export type Product = {
   id: string;
@@ -20,6 +21,7 @@ export type Product = {
   createdAt: string;
   updatedAt: string;
   version: number;
+  archivedAt?: string;
 };
 export type CartItem = {
   id: string;
@@ -36,6 +38,7 @@ export type User = {
 export type Session = {
   user: User | null;
   isAdmin: boolean;
+  role?: 'owner' | 'seller';
   csrfToken?: string;
   sessionToken?: string;
 };
@@ -43,6 +46,7 @@ export type Settings = {
   manager: string;
   allowDemo: boolean;
   winterSnow?: boolean;
+  store?: StoreSettings;
 };
 export type Catalog = {
   products: Product[];

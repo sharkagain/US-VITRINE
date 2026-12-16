@@ -1,24 +1,24 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  Search,
   SlidersHorizontal,
   Heart,
-  ShoppingBag,
-  User,
   ArrowUpRight,
   ArrowRight,
   X,
-  Plus,
-  Minus,
-  Grid2X2,
   Check,
 } from 'lucide-react';
 import {
   money,
+  defaultFilters,
+  filterProducts,
+  searchProduct,
+  displayName,
+  hasDiscount,
+  type Filters,
+  type MySizes,
   matchesCategory,
   storefrontCategories,
-  total,
   managerUrl,
   orderText,
   type Product,
@@ -27,12 +27,13 @@ import {
 import { telegram, haptic, isManagerConfigured, useTelegram } from './platform';
 import { readSaved, validCart, validFavorites, save } from './storage';
 import { ProductImage } from './components/ProductImage';
-import { ProductGallery } from './components/ProductGallery';
-import {
-  FilterDialog,
-  defaultFilters,
-  type Filters,
-} from './components/FilterDialog';
+import { FilterDialog } from './components/FilterDialog';
+import { AddressSheet } from './components/AddressSheet';
+import { DEFAULT_STORE } from '../shared/store';
+import { buyerAnalyticsSource, trackAnalytics } from './analytics';
+import { ProductDetail, initialProductSize } from './components/ProductDetail';
+import { CartView } from './components/CartView';
+import { CollectionView } from './components/CollectionView';
 import { useCatalog } from './hooks/useCatalog';
 import { useSession } from './hooks/useSession';
 import { AdminPanel } from './components/AdminPanel';
@@ -44,14 +45,21 @@ import { Wordmark } from './components/Wordmark';
 import { readDestination } from './deepLinks';
 import { OrderSnapshot } from './components/OrderSnapshot';
 type View =
-  'Каталог' | 'Избранное' | 'Корзина' | 'Профиль' | 'Управление' | 'Заявка';
+  | 'Каталог'
+  | 'Избранное'
+  | 'Корзина'
+  | 'Магазин'
+  | 'Управление'
+  | 'Заявка'
+  | 'Подборка';
 const routes: Record<View, string> = {
   Каталог: 'catalog',
   Избранное: 'favorites',
   Корзина: 'cart',
-  Профиль: 'profile',
+  Магазин: 'profile',
   Управление: 'admin',
   Заявка: 'order',
+  Подборка: 'collection',
 };
 const routeView = (): View =>
   (Object.entries(routes).find(
@@ -62,10 +70,12 @@ function App() {
     [query, setQuery] = useState(''),
     [category, setCategory] = useState('Всё'),
     [filters, setFilters] = useState(false),
-    [sort, setSort] = useState('edit'),
+    [sizeSetup, setSizeSetup] = useState(false),
+    [addressOpen, setAddressOpen] = useState(false),
     [active, setActive] = useState<Product | null>(null),
     [size, setSize] = useState(''),
     [toast, setToast] = useState('');
+  const [sourcingDraft, setSourcingDraft] = useState('');
   const [mode, setMode] = useState<'demo' | 'commercial'>(() =>
     new URLSearchParams(location.search).get('mode') === 'demo' ||
     import.meta.env.VITE_CATALOG_MODE === 'demo'
@@ -73,26 +83,91 @@ function App() {
       : 'commercial',
   );
   const { products, status, retry, settings, loadedMode } = useCatalog(mode);
+  const store = { ...DEFAULT_STORE, ...settings.store };
+  if (!store.gisUrl && store.address)
+    store.gisUrl = `https://2gis.ru/voronezh/search/${encodeURIComponent(store.address)}`;
+  const catalogPosition = useRef({ y: 0, x: 0 });
+  const categoryRow = useRef<HTMLDivElement>(null);
+  const [mySizes, setMySizes] = useState<MySizes>(() => {
+    try {
+      const parsed =
+        JSON.parse(localStorage.getItem('vitrina:my-sizes:v1') ?? '{}') ?? {};
+      return {
+        top: typeof parsed.top === 'string' ? parsed.top.slice(0, 24) : '',
+        bottom:
+          typeof parsed.bottom === 'string' ? parsed.bottom.slice(0, 24) : '',
+        shoes:
+          typeof parsed.shoes === 'string' ? parsed.shoes.slice(0, 24) : '',
+      };
+    } catch {
+      return { top: '', bottom: '', shoes: '' };
+    }
+  });
+  const updateMySizes = (sizes: MySizes) => {
+    const next = Object.fromEntries(
+      Object.entries(sizes).map(([k, v]) => [k, v.trim()]),
+    ) as MySizes;
+    setMySizes(next);
+    save('vitrina:my-sizes:v1', next);
+    const configured = Object.values(next).some(Boolean);
+    if (sizeSetup && configured) setCategory('Мой размер');
+    if (!configured && category === 'Мой размер') setCategory('Всё');
+  };
+  useLayoutEffect(() => {
+    if (view !== 'Каталог') {
+      window.scrollTo({ top: 0 });
+      return;
+    }
+    if (categoryRow.current)
+      categoryRow.current.scrollLeft = catalogPosition.current.x;
+    window.scrollTo({ top: catalogPosition.current.y });
+    const remember = () => {
+      catalogPosition.current.y = window.scrollY;
+    };
+    window.addEventListener('scroll', remember, { passive: true });
+    return () => window.removeEventListener('scroll', remember);
+  }, [view]);
   const managerConfigured = isManagerConfigured(settings.manager);
   const [quote, setQuote] = useState<Quote | null>(null),
     [checking, setChecking] = useState(false);
   const deepLink = useRef('');
   const [orderId, setOrderId] = useState('');
+  const [collectionId, setCollectionId] = useState('');
+  const [unavailable, setUnavailable] = useState(false);
+  const [inquiryDraft, setInquiryDraft] = useState('');
   const app = useTelegram();
-  const { session, error: authError, logout } = useSession(app?.initData);
+  const { session, logout } = useSession(app?.initData);
+  const startParam = new URLSearchParams(app?.initData).get('start_param');
+  const analyticsContext = {
+    mode,
+    preview: session.isAdmin || (!!app?.initData && !session.user),
+    startParam,
+  };
   useEffect(() => {
     const back = () => {
-      const destination = readDestination(location.search, app?.initData);
+      const destination = readDestination(
+        location.search,
+        app?.initData,
+        location.pathname,
+      );
       if (!location.hash && destination?.kind === 'order') {
         setOrderId(destination.id);
         setView('Заявка');
+      } else if (!location.hash && destination?.kind === 'collection') {
+        setMode('commercial');
+        setCollectionId(destination.id);
+        setView('Подборка');
       } else setView(routeView());
     };
     window.addEventListener('popstate', back);
     return () => window.removeEventListener('popstate', back);
   }, [app?.initData]);
   useEffect(() => {
-    const destination = readDestination(location.search, app?.initData);
+    const destination = readDestination(
+      location.search,
+      app?.initData,
+      location.pathname,
+    );
     if (!destination) return;
     const key = `${destination.kind}:${destination.id}`;
     if (deepLink.current === key) return;
@@ -100,18 +175,31 @@ function App() {
     if (destination.kind === 'order') {
       setOrderId(destination.id);
       setView('Заявка');
-    } else {
+    } else if (destination.kind === 'collection' && !location.hash) {
+      setMode('commercial');
+      setCollectionId(destination.id);
+      setView('Подборка');
+    } else if (destination.kind === 'product') {
       void api<Product>(`/api/products/${encodeURIComponent(destination.id)}`)
         .then((p) => {
           setMode(p.isDemo ? 'demo' : 'commercial');
-          setSize(p.hasSizes ? '' : NO_SIZE);
+          trackAnalytics(
+            { kind: 'product_view', productId: p.id },
+            { ...analyticsContext, mode: p.isDemo ? 'demo' : 'commercial' },
+          );
+          setInquiryDraft('');
+          setSize(initialProductSize(p));
           setActive(p);
         })
-        .catch((e) => setToast(e.message));
+        .catch((e) => {
+          if (e?.status === 404 || e?.message === 'Товар недоступен')
+            setUnavailable(true);
+          else setToast(e.message);
+        });
     }
   }, [app?.initData]);
   const [appliedFilters, setAppliedFilters] = useState<Filters>(defaultFilters);
-  const { brand, size: sizeFilter, price } = appliedFilters;
+  const { brand, size: sizeFilter, price, sort } = appliedFilters;
   const [favorites, setFavorites] = useState(() =>
       readSaved('vitrina:favorites:v1', [], validFavorites),
     ),
@@ -130,7 +218,7 @@ function App() {
     if (next.version > active.version) {
       setActive(next);
       if (!next.hasSizes) setSize(NO_SIZE);
-      else if (!next.stock[size]) setSize('');
+      else if (!next.stock[size]) setSize(initialProductSize(next));
     }
   }, [products, status, active, size, mode, loadedMode]);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -155,18 +243,20 @@ function App() {
     else d?.close();
   }, [active]);
   useEffect(() => {
-    if (active || filters) {
+    if (active || filters || addressOpen) {
       const previous = document.body.style.overflow;
       document.body.style.overflow = 'hidden';
       return () => {
         document.body.style.overflow = previous;
       };
     }
-  }, [active, filters]);
+  }, [active, filters, addressOpen]);
   useEffect(() => {
-    if (!active && !filters && view === 'Каталог') return;
+    if (!active && !filters && !addressOpen && view === 'Каталог') return;
     const back = () => {
-      const panel = document.querySelector<HTMLDialogElement>('dialog[open]');
+      const panel = Array.from(
+        document.querySelectorAll<HTMLDialogElement>('dialog[open]'),
+      ).at(-1);
       if (panel) {
         panel.dispatchEvent(new Event('cancel', { cancelable: true }));
         return;
@@ -175,7 +265,11 @@ function App() {
       setFilters(false);
       if (!active && !filters) {
         setView('Каталог');
-        history.replaceState(null, '', '#catalog');
+        history.replaceState(
+          null,
+          '',
+          view === 'Подборка' ? '/#catalog' : '#catalog',
+        );
       }
     };
     const b = app?.BackButton;
@@ -185,26 +279,34 @@ function App() {
       b?.offClick(back);
       b?.hide();
     };
-  }, [active, filters, app, view]);
+  }, [active, filters, addressOpen, app, view]);
   const navigate = (v: View) => {
     haptic();
-    if (v !== view) {
-      reset();
-    }
+    if (v === view) return;
     setView(v);
-    history.pushState(null, '', `#${routes[v]}`);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    history.pushState(
+      null,
+      '',
+      `${view === 'Подборка' ? '/' : ''}#${routes[v]}`,
+    );
   };
   const favorite = (id: string) => {
     haptic();
+    if (!favorites.includes(id))
+      trackAnalytics({ kind: 'favorite_add', productId: id }, analyticsContext);
     setFavorites((f) =>
       f.includes(id) ? f.filter((x) => x !== id) : [...f, id],
     );
   };
   const open = (p: Product) => {
     haptic();
+    trackAnalytics(
+      { kind: 'product_view', productId: p.id },
+      { ...analyticsContext, mode: p.isDemo ? 'demo' : 'commercial' },
+    );
     setActive(p);
-    setSize(p.hasSizes ? '' : NO_SIZE);
+    setInquiryDraft('');
+    setSize(initialProductSize(p));
   };
   const add = () => {
     if (!active || !size || !active.stock[size]) return;
@@ -234,6 +336,10 @@ function App() {
           )
         : [...c, { id: active.id, size, quantity: 1, unitPrice: active.price }];
     });
+    trackAnalytics(
+      { kind: 'cart_add', productId: active.id, size },
+      analyticsContext,
+    );
     setToast('Товар добавлен в корзину');
     setActive(null);
   };
@@ -242,37 +348,73 @@ function App() {
     setQuery('');
     setCategory('Всё');
   };
-  const filtered = products
-    .filter(
-      (p) =>
-        (view !== 'Избранное' || favorites.includes(p.id)) &&
-        matchesCategory(p, category) &&
-        `${p.brand} ${p.name} ${p.sku}`
-          .toLowerCase()
-          .includes(query.trim().toLowerCase()) &&
-        (!brand || p.brand === brand) &&
-        (!sizeFilter ||
-          (p.availability === 'available' &&
-            p.stock[sizeFilter] > 0 &&
-            (p.hasSizes
-              ? p.sizes.includes(sizeFilter)
-              : sizeFilter === NO_SIZE))) &&
-        p.price <= price,
+  const sections = storefrontCategories(products, store, mySizes);
+  const effectiveCategory = sections.includes(category) ? category : 'Всё';
+  const baseResults = products.filter(
+    (p) =>
+      (view === 'Избранное'
+        ? favorites.includes(p.id)
+        : p.availability === 'available') &&
+      (view === 'Избранное' ||
+        matchesCategory(p, effectiveCategory, store, mySizes)) &&
+      (view === 'Избранное' || searchProduct(p, query, store)),
+  );
+  const filtered =
+    view === 'Избранное'
+      ? baseResults
+      : filterProducts(baseResults, appliedFilters);
+  const count = cart.reduce((s, i) => s + i.quantity, 0);
+  const filterCount =
+    Number(!!brand) +
+    Number(!!sizeFilter) +
+    Number(price !== null) +
+    Number(sort !== 'edit');
+  const catalogTracked = useRef(false);
+  useEffect(() => {
+    if (
+      view === 'Каталог' &&
+      mode === 'commercial' &&
+      loadedMode === mode &&
+      status === 'ready' &&
+      !analyticsContext.preview &&
+      !catalogTracked.current
+    ) {
+      catalogTracked.current = true;
+      trackAnalytics({ kind: 'catalog_view' }, analyticsContext);
+    }
+  }, [view, mode, loadedMode, status, analyticsContext.preview, startParam]);
+  useEffect(() => {
+    if (
+      view !== 'Каталог' ||
+      !query.trim() ||
+      filtered.length ||
+      status !== 'ready' ||
+      loadedMode !== mode ||
+      mode === 'demo'
     )
-    .sort((a, b) =>
-      sort === 'asc'
-        ? a.price - b.price
-        : sort === 'desc'
-          ? b.price - a.price
-          : 0,
+      return;
+    const t = setTimeout(
+      () => trackAnalytics({ kind: 'search_empty' }, analyticsContext),
+      650,
     );
-  const count = cart.reduce((s, i) => s + i.quantity, 0),
-    filterCount =
-      Number(!!brand) + Number(!!sizeFilter) + Number(price < 100000000);
+    return () => clearTimeout(t);
+  }, [
+    view,
+    query,
+    filtered.length,
+    status,
+    loadedMode,
+    mode,
+    analyticsContext.preview,
+    startParam,
+  ]);
   const checkQuote = async (snapshot = false) =>
     api<Quote>(snapshot ? '/api/cart/checkout' : '/api/cart/quote', {
       method: 'POST',
       body: JSON.stringify({
+        ...(snapshot
+          ? { source: buyerAnalyticsSource(startParam ?? undefined) }
+          : {}),
         items: cart.map((i) => ({
           ...i,
           expectedPrice:
@@ -319,6 +461,7 @@ function App() {
         return;
       }
       haptic();
+      trackAnalytics({ kind: 'manager_click' }, analyticsContext);
       if (telegram()?.openTelegramLink)
         telegram()?.openTelegramLink(result.url);
       else window.location.assign(result.url);
@@ -332,8 +475,8 @@ function App() {
     if (!active || checking) return;
     setChecking(true);
     try {
-      const result = await api<{ url: string | null }>(
-        `/api/products/${active.id}/inquiry`,
+      const result = await api<{ url: string | null; message: string }>(
+        `/api/products/${encodeURIComponent(active.id)}/inquiry`,
         {
           method: 'POST',
           body: JSON.stringify({
@@ -345,7 +488,16 @@ function App() {
         setToast('Менеджер ещё не подключён');
         return;
       }
+      setInquiryDraft(result.message);
       haptic();
+      trackAnalytics(
+        {
+          kind: 'manager_click',
+          productId: active.id,
+          ...(size ? { size } : {}),
+        },
+        analyticsContext,
+      );
       if (telegram()?.openTelegramLink)
         telegram()?.openTelegramLink(result.url);
       else window.location.assign(result.url);
@@ -355,18 +507,23 @@ function App() {
       setChecking(false);
     }
   };
-  const customOrder = async () => {
+  const customOrder = async (term = query) => {
     if (checking) return;
     setChecking(true);
     try {
-      const result = await api<{ url: string | null }>('/api/contact', {
-        method: 'POST',
-        body: JSON.stringify({ query: query.slice(0, 300) }),
-      });
+      const result = await api<{ url: string | null; message?: string }>(
+        '/api/contact',
+        {
+          method: 'POST',
+          body: JSON.stringify({ query: term.slice(0, 300) }),
+        },
+      );
+      setSourcingDraft(result.message ?? '');
       if (!result.url) {
         setToast('Менеджер ещё не подключён');
         return;
       }
+      trackAnalytics({ kind: 'under_order_click' }, analyticsContext);
       haptic();
       if (telegram()?.openTelegramLink)
         telegram()?.openTelegramLink(result.url);
@@ -377,6 +534,30 @@ function App() {
       setChecking(false);
     }
   };
+  const sourcingCopy = sourcingDraft && (
+    <details className="store-info-box">
+      <summary>Скопировать текст запроса</summary>
+      <textarea
+        aria-label="Запрос под заказ"
+        value={sourcingDraft}
+        readOnly
+        onFocus={(e) => e.currentTarget.select()}
+      />
+      <button
+        className="reset"
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(sourcingDraft);
+            setToast('Запрос скопирован');
+          } catch {
+            setToast('Выделите и скопируйте текст вручную');
+          }
+        }}
+      >
+        Скопировать
+      </button>
+    </details>
+  );
   const missing = (id: string): Product => ({
     id,
     sku: id,
@@ -410,20 +591,15 @@ function App() {
             <Wordmark />
           </button>
 
-          <div className="header-actions">
-            <button
-              aria-label="Избранное"
-              onClick={() => navigate('Избранное')}
-            >
-              <Heart size={20} />
-            </button>
-            <button aria-label="Корзина" onClick={() => navigate('Корзина')}>
-              <ShoppingBag size={20} />
-              <span className="counter" key={count}>
-                {count}
-              </span>
-            </button>
-          </div>
+          <button
+            className="header-address"
+            onClick={() => {
+              haptic();
+              setAddressOpen(true);
+            }}
+          >
+            АДРЕС
+          </button>
         </header>
       )}
       <main
@@ -440,68 +616,71 @@ function App() {
                 Избранное <sup>{favorites.length}</sup>
               </h2>
             )}
-            <div className="toolbar">
-              <label className="search">
-                <Search size={18} />
-                <input
-                  aria-label="Поиск товаров"
-                  placeholder="Название или бренд"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                />
-                {query && (
+            {view === 'Каталог' && (
+              <>
+                <div className="toolbar">
+                  <label className="search">
+                    <input
+                      aria-label="Поиск товаров"
+                      aria-description="По названию, бренду, типу и артикулу"
+                      placeholder="Название или артикул"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                    />
+                    {query && (
+                      <button
+                        aria-label="Очистить поиск"
+                        onClick={() => setQuery('')}
+                      >
+                        <X size={15} />
+                      </button>
+                    )}
+                  </label>
                   <button
-                    aria-label="Очистить поиск"
-                    onClick={() => setQuery('')}
+                    className={`filter-button ${filterCount ? 'has-filters' : ''}`}
+                    onClick={() => {
+                      setSizeSetup(false);
+                      setFilters(true);
+                    }}
                   >
-                    <X size={15} />
+                    <SlidersHorizontal size={19} aria-hidden="true" />
+                    <span className="sr-only">Фильтры</span>
+                    {filterCount > 0 && (
+                      <span className="filter-count">{filterCount}</span>
+                    )}
                   </button>
-                )}
-              </label>
-              <button
-                className={`filter-button ${filterCount ? 'has-filters' : ''}`}
-                onClick={() => setFilters(true)}
-              >
-                <SlidersHorizontal size={17} />
-                Фильтры{filterCount > 0 && ` (${filterCount})`}
-              </button>
-            </div>
-            <div className="category-row">
-              {storefrontCategories(products).map((c) => (
-                <button
-                  key={c}
-                  aria-pressed={category === c}
-                  className={category === c ? 'selected' : ''}
-                  onClick={() => {
-                    haptic();
-                    setCategory(c);
+                </div>
+                <div
+                  className="category-row"
+                  ref={categoryRow}
+                  onScroll={(e) => {
+                    catalogPosition.current.x = e.currentTarget.scrollLeft;
                   }}
                 >
-                  {c}
-                  {c === 'SALE' && <span className="sale-dot" />}
-                </button>
-              ))}
-            </div>
-            <div className="results-line">
-              {(filterCount > 0 || query || category !== 'Всё') && (
-                <button onClick={reset}>
-                  Сбросить всё <X size={12} />
-                </button>
-              )}
-            </div>
-            {view === 'Каталог' && (
-              <button
-                className="sourcing-tile"
-                onClick={() => void customOrder()}
-                disabled={checking}
-              >
-                <Search size={23} />
-                <span>
-                  <strong>Не нашли то, что искали?</strong>
-                  <small>Привезём нужный товар под заказ</small>
-                </span>
-                <ArrowUpRight size={22} />
-              </button>
+                  {sections.map((c) => (
+                    <button
+                      key={c}
+                      aria-pressed={effectiveCategory === c}
+                      className={effectiveCategory === c ? 'selected' : ''}
+                      onClick={() => {
+                        haptic();
+                        if (
+                          c === 'Мой размер' &&
+                          !Object.values(mySizes).some(Boolean)
+                        ) {
+                          setSizeSetup(true);
+                          setFilters(true);
+                          return;
+                        }
+                        setCategory(c);
+                      }}
+                    >
+                      {c}
+                      {c === 'SALE' && <span className="sale-dot" />}
+                    </button>
+                  ))}
+                </div>
+              </>
             )}
             <div className="product-grid" aria-busy={status === 'loading'}>
               {status === 'loading' &&
@@ -517,74 +696,76 @@ function App() {
                     <div className="skeleton-line short" />
                   </div>
                 ))}
-              {filtered.map((p, index) => (
-                <article
-                  key={p.id}
-                  className="product-card"
-                  style={{ animationDelay: `${Math.min(index, 4) * 40}ms` }}
-                >
-                  <div className="product-visual">
-                    <button
-                      className="image-button"
-                      aria-label={`Открыть ${p.name}`}
-                      onClick={() => open(p)}
-                    >
-                      <ProductImage
-                        src={p.images[0]}
-                        alt={p.name}
-                        loading="lazy"
-                      />
-                    </button>
-                    <span className="product-tag">
-                      {p.isDemo
-                        ? 'ДЕМО'
-                        : p.availability === 'sold_out'
-                          ? 'НЕТ В НАЛИЧИИ'
-                          : p.oldPrice
-                            ? 'SALE'
-                            : 'В НАЛИЧИИ'}
-                    </span>
-                    <button
-                      className={`favorite ${favorites.includes(p.id) ? 'is-favorite' : ''}`}
-                      aria-label={`${favorites.includes(p.id) ? 'Убрать из избранного' : 'Добавить в избранное'}: ${p.name}`}
-                      onClick={() => favorite(p.id)}
-                    >
-                      <Heart
-                        size={20}
-                        fill={
-                          favorites.includes(p.id) ? 'currentColor' : 'none'
-                        }
-                      />
-                    </button>
-                  </div>
-                  <button className="product-info" onClick={() => open(p)}>
-                    {p.brand && p.brand.toLowerCase() !== 'не указан' && (
-                      <span className="brand">{p.brand}</span>
-                    )}
-                    <h3>{p.name}</h3>
-                    <span className="sizes">
-                      {p.availability === 'sold_out'
-                        ? 'Нет в наличии'
-                        : p.hasSizes
-                          ? p.sizes.filter((s) => p.stock[s] > 0).join(' · ')
-                          : 'Без размера'}
-                    </span>
-                    <div className="prices">
-                      <strong>{money(p.price)}</strong>
-                      {p.oldPrice && <del>{money(p.oldPrice)}</del>}
-                    </div>
-                  </button>
-                  <button
-                    className="choose-size"
-                    disabled={p.availability === 'sold_out'}
-                    onClick={() => open(p)}
-                    aria-label={`${p.hasSizes ? 'Выбрать размер' : 'Открыть товар'}: ${p.name}`}
+              {filtered.map((p, index) => {
+                const shownSizes =
+                  p.availability === 'sold_out'
+                    ? 'Нет в наличии'
+                    : p.hasSizes
+                      ? p.sizes.filter((s) => p.stock[s] > 0).join(' · ')
+                      : 'Без размера';
+                return (
+                  <article
+                    key={p.id}
+                    className="product-card"
+                    style={{ animationDelay: `${Math.min(index, 4) * 40}ms` }}
                   >
-                    {p.hasSizes ? 'Выбрать размер' : 'Смотреть товар'}{' '}
-                    <Plus size={16} />
-                  </button>
-                </article>
-              ))}
+                    <div className="product-visual">
+                      <button
+                        className="image-button"
+                        aria-label={`Открыть ${p.name}`}
+                        onClick={() => open(p)}
+                      >
+                        <ProductImage
+                          src={p.images[0]}
+                          alt={p.name}
+                          loading="lazy"
+                          thumbnail
+                        />
+                      </button>
+                      {(p.isDemo ||
+                        p.availability === 'sold_out' ||
+                        hasDiscount(p)) && (
+                        <span className="product-tag">
+                          {p.isDemo
+                            ? 'ДЕМО'
+                            : p.availability === 'sold_out'
+                              ? 'НЕТ В НАЛИЧИИ'
+                              : 'SALE'}
+                        </span>
+                      )}
+                      <button
+                        className={`favorite ${favorites.includes(p.id) ? 'is-favorite' : ''}`}
+                        aria-label={`${favorites.includes(p.id) ? 'Убрать из избранного' : 'Добавить в избранное'}: ${p.name}`}
+                        onClick={() => favorite(p.id)}
+                      >
+                        <Heart
+                          size={20}
+                          fill={
+                            favorites.includes(p.id) ? 'currentColor' : 'none'
+                          }
+                        />
+                      </button>
+                    </div>
+                    <button className="product-info" onClick={() => open(p)}>
+                      {p.brand && p.brand.toLowerCase() !== 'не указан' && (
+                        <span className="brand">{p.brand}</span>
+                      )}
+                      <div
+                        className={`product-caption${shownSizes.length > 13 ? ' product-caption-stacked' : ''}`}
+                      >
+                        <h3>{displayName(p)}</h3>
+                        <span className="sizes">{shownSizes}</span>
+                      </div>
+                      <div className="prices">
+                        <strong>{money(p.price)}</strong>
+                        {p.oldPrice !== undefined && hasDiscount(p) && (
+                          <del>{money(p.oldPrice)}</del>
+                        )}
+                      </div>
+                    </button>
+                  </article>
+                );
+              })}
             </div>
             {status === 'loading' && (
               <div className="catalog-status" role="status">
@@ -612,7 +793,7 @@ function App() {
                 </h3>
                 <p>
                   {view === 'Каталог'
-                    ? 'Даже если товара нет в нашем каталоге, мы можем привезти его специально для вас'
+                    ? 'Спросите менеджера, можно ли найти эту вещь под заказ.'
                     : 'Попробуйте другие параметры или загляните в каталог.'}
                 </p>
                 <button
@@ -638,11 +819,8 @@ function App() {
               filtered.length > 0 && (
                 <div className="sourcing-end">
                   <span className="brand">ВИТРИНА US? / ПОД ЗАКАЗ</span>
-                  <h3>Любой бренд. Любая модель.</h3>
-                  <p>
-                    Не ограничивайтесь нашим ассортиментом. Найдём, выкупим и
-                    привезём нужную вам вещь под заказ
-                  </p>
+                  <h3>Есть конкретная вещь?</h3>
+                  <p>Уточните у менеджера, что можно привезти.</p>
                   <button
                     className="primary"
                     disabled={checking}
@@ -652,7 +830,15 @@ function App() {
                   </button>
                 </div>
               )}
+            {view === 'Каталог' && sourcingCopy}
           </section>
+        )}
+        {view === 'Подборка' && collectionId && (
+          <CollectionView
+            id={collectionId}
+            onProduct={open}
+            onClose={() => navigate('Каталог')}
+          />
         )}
         {view === 'Заявка' && (
           <OrderSnapshot
@@ -661,199 +847,63 @@ function App() {
             }
           />
         )}
-        {view === 'Корзина' && (
-          <section className="collection">
-            <h2>
-              Корзина <sup>{count}</sup>
-            </h2>
-            {cart.length ? (
-              <div className="cart-layout">
-                <div>
-                  {cart.map((i) => {
-                    const p =
-                      products.find((p) => p.id === i.id) ?? missing(i.id);
-                    return (
-                      <article className="cart-item" key={i.id + i.size}>
-                        <button onClick={() => open(p)}>
-                          <ProductImage src={p.images[0]} alt={p.name} />
-                        </button>
-                        <div>
-                          {p.brand && p.brand.toLowerCase() !== 'не указан' && (
-                            <span className="brand">{p.brand}</span>
-                          )}
-                          <h3>{p.name}</h3>
-                          <p>
-                            {p.hasSizes ? `Размер: ${i.size}` : 'Без размера'}
-                          </p>
-                          <strong>{money(p.price * i.quantity)}</strong>
-                          <div className="quantity">
-                            <button
-                              aria-label={`Уменьшить количество ${p.name}`}
-                              disabled={i.quantity === 1}
-                              onClick={() =>
-                                setCart((c) =>
-                                  c.map((x) =>
-                                    x === i
-                                      ? { ...x, quantity: x.quantity - 1 }
-                                      : x,
-                                  ),
-                                )
-                              }
-                            >
-                              <Minus size={14} />
-                            </button>
-                            <span>{i.quantity}</span>
-                            <button
-                              aria-label={`Увеличить количество ${p.name}`}
-                              disabled={
-                                i.quantity >=
-                                Math.min(
-                                  99,
-                                  p.stock[p.hasSizes ? i.size : NO_SIZE] ?? 0,
-                                )
-                              }
-                              onClick={() =>
-                                setCart((c) =>
-                                  c.map((x) =>
-                                    x === i
-                                      ? { ...x, quantity: x.quantity + 1 }
-                                      : x,
-                                  ),
-                                )
-                              }
-                            >
-                              <Plus size={14} />
-                            </button>
-                          </div>
-                        </div>
-                        <button
-                          aria-label={`Удалить ${p.name}`}
-                          onClick={() =>
-                            setCart((c) => c.filter((x) => x !== i))
-                          }
-                        >
-                          <X size={18} />
-                        </button>
-                      </article>
-                    );
-                  })}
-                </div>
-                <aside className="summary">
-                  <div>
-                    <span>Товары ({count})</span>
-                    <span>{money(total(cart, products))}</span>
-                  </div>
-                  <div className="summary-total">
-                    <strong>Итого</strong>
-                    <strong>{money(total(cart, products))}</strong>
-                  </div>
-                  <p>
-                    Оплата и доставка согласовываются лично с менеджером.
-                    Наличие требует подтверждения.
-                  </p>
-                  {quote && !quote.ok && (
-                    <div className="checkout-notice" role="alert">
-                      {quote.issues.map((issue, index) => (
-                        <p key={index}>{issue.message}</p>
-                      ))}
-                      {quote.issues.some((i) => i.price !== undefined) && (
-                        <button
-                          className="copy-order"
-                          onClick={() => {
-                            setCart((items) =>
-                              items.map((i) => ({
-                                ...i,
-                                unitPrice:
-                                  quote.issues.find(
-                                    (x) =>
-                                      x.id === i.id && x.price !== undefined,
-                                  )?.price ?? i.unitPrice,
-                              })),
-                            );
-                            setQuote(null);
-                            retry();
-                          }}
-                        >
-                          Принять актуальные цены
-                        </button>
-                      )}
-                    </div>
-                  )}
-                  <button
-                    className="primary"
-                    disabled={!managerConfigured || checking}
-                    onClick={checkout}
-                  >
-                    {checking
-                      ? 'Проверяем наличие…'
-                      : 'Оформить заказ с менеджером'}
-                    <ArrowUpRight size={18} />
-                  </button>
-                  <button className="copy-order" onClick={copyOrder}>
-                    Скопировать текст заказа
-                  </button>
-                  <details
-                    className="order-preview"
-                    onToggle={(e) => {
-                      if (e.currentTarget.open)
-                        void checkQuote()
-                          .then(setQuote)
-                          .catch((e) => setToast(e.message));
-                    }}
-                  >
-                    <summary>Посмотреть текст заказа</summary>
-                    <textarea
-                      aria-label="Текст заказа"
-                      readOnly
-                      value={
-                        quote?.message ??
-                        cart
-                          .map((i) => {
-                            const p = products.find((p) => p.id === i.id);
-                            return `${p?.name ?? 'Товар недоступен'} · ${p?.sku ?? i.id} · размер ${i.size} · ${i.quantity} шт.`;
-                          })
-                          .join('\n')
-                      }
-                    />
-                  </details>
-                  {!managerConfigured && (
-                    <p role="status">
-                      Менеджер ещё не подключён. Корзина сохранена на
-                      устройстве.
-                    </p>
-                  )}
-                </aside>
-              </div>
-            ) : (
-              <div className="empty">
-                <ShoppingBag size={36} />
-                <h3>Корзина пуста</h3>
-                <p>Добавьте понравившиеся вещи из каталога.</p>
-                <button className="primary" onClick={() => navigate('Каталог')}>
-                  Смотреть каталог <ArrowRight size={18} />
-                </button>
-              </div>
-            )}
+        {unavailable && view === 'Каталог' && (
+          <section className="empty unavailable-product" role="status">
+            <h2>Товар больше недоступен</h2>
+            <p>Посмотрите другие вещи в наличии.</p>
+            <button
+              className="copy-order"
+              onClick={() => setUnavailable(false)}
+            >
+              Закрыть уведомление
+            </button>
           </section>
         )}
-        {view === 'Профиль' && (
-          <section className="collection profile">
-            <h2>Ваш профиль</h2>
-            <div className="profile-intro">
-              <User size={36} />
-              <h3>
-                {session.user
-                  ? `${session.user.first_name} ${session.user.last_name ?? ''}`
-                  : 'Гостевой профиль'}
-              </h3>
-              <p>Корзина и избранное сохраняются на этом устройстве.</p>
-              <span className="badge">
-                {session.user
-                  ? 'Telegram подтверждён сервером'
-                  : 'Гостевой режим'}
-              </span>
-              {authError && <p role="status">{authError}</p>}
-            </div>
+        {view === 'Корзина' && (
+          <CartView
+            cart={cart}
+            products={products}
+            quote={quote}
+            checking={checking}
+            managerConfigured={managerConfigured}
+            onOpen={open}
+            onChangeQuantity={(item, quantity) =>
+              setCart((list) =>
+                list.map((row) => (row === item ? { ...row, quantity } : row)),
+              )
+            }
+            onRemove={(item) =>
+              setCart((list) => list.filter((row) => row !== item))
+            }
+            onAcceptPrices={() => {
+              if (!quote) return;
+              setCart((items) =>
+                items.map((item) => ({
+                  ...item,
+                  unitPrice:
+                    quote.issues.find(
+                      (issue) =>
+                        issue.id === item.id && issue.price !== undefined,
+                    )?.price ?? item.unitPrice,
+                })),
+              );
+              setQuote(null);
+              retry();
+            }}
+            onCheckout={checkout}
+            onCopy={copyOrder}
+            onPreview={() =>
+              void checkQuote()
+                .then(setQuote)
+                .catch((e) => setToast(e.message))
+            }
+            onEmptyAction={() => navigate('Каталог')}
+          />
+        )}
+        {view === 'Магазин' && (
+          <section className="collection profile storefront-info">
+            <h1>Магазин US?</h1>
+            {store.about && <p>{store.about}</p>}
             {session.isAdmin && (
               <button
                 className="staff-link"
@@ -862,24 +912,76 @@ function App() {
                 Управление магазином <ArrowRight size={16} />
               </button>
             )}
-            {settings.allowDemo && (
+            <button
+              className="staff-link"
+              onClick={() => {
+                haptic();
+                setAddressOpen(true);
+              }}
+            >
+              {store.city}, {store.address} <ArrowRight size={16} />
+            </button>
+            {(
+              [
+                ['Часы работы', store.hours],
+                ['Примерка', store.fitting],
+                ['Доставка', store.delivery],
+                ['Оплата', store.payment],
+                ['Возврат', store.returns],
+              ] as const
+            ).map(
+              ([label, value]) =>
+                value && (
+                  <div key={label} className="store-info-box">
+                    <h2>{label}</h2>
+                    <p>{value}</p>
+                  </div>
+                ),
+            )}
+            <div className="store-links">
+              {(
+                [
+                  ['Отзывы', store.reviewsUrl],
+                  ['Telegram', store.telegramUrl],
+                  ['ВК', store.vkUrl],
+                ] as const
+              ).map(
+                ([label, url]) =>
+                  url && (
+                    <a
+                      key={label}
+                      href={url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {label} <ArrowUpRight size={16} />
+                    </a>
+                  ),
+              )}
+            </div>
+            <div className="sourcing-end">
+              <h2>Под заказ</h2>
+              {store.orderText && <p>{store.orderText}</p>}
+              <button
+                className="primary"
+                disabled={checking || !managerConfigured}
+                onClick={() => void customOrder('')}
+              >
+                Связаться с менеджером <ArrowUpRight size={18} />
+              </button>
+            </div>
+            {sourcingCopy}
+            {(session.isAdmin || mode === 'demo') && settings.allowDemo && (
               <div className="demo-switch">
-                Каталог:
                 <button
                   aria-pressed={mode === 'commercial'}
-                  onClick={() => {
-                    setMode('commercial');
-                    setQuote(null);
-                  }}
+                  onClick={() => setMode('commercial')}
                 >
                   Ассортимент
                 </button>
                 <button
                   aria-pressed={mode === 'demo'}
-                  onClick={() => {
-                    setMode('demo');
-                    setQuote(null);
-                  }}
+                  onClick={() => setMode('demo')}
                 >
                   Демо
                 </button>
@@ -893,39 +995,6 @@ function App() {
                 Выйти из аккаунта
               </button>
             )}
-            <div className="profile-links">
-              <button onClick={() => navigate('Избранное')}>
-                Избранное{' '}
-                <span>
-                  {favorites.length} <ArrowRight size={16} />
-                </span>
-              </button>
-              <button onClick={() => navigate('Корзина')}>
-                Моя корзина{' '}
-                <span>
-                  {count} <ArrowRight size={16} />
-                </span>
-              </button>
-            </div>
-            <details>
-              <summary>Как оформить заказ?</summary>
-              <p>
-                Выберите товар и размер, добавьте его в корзину и нажмите
-                «Оформить заказ с менеджером». Telegram откроет диалог с текстом
-                заказа. Отправьте сообщение самостоятельно. Оплата и доставка
-                обсуждаются лично.
-              </p>
-            </details>
-            {(settings.allowDemo || mode === 'demo') && (
-              <details>
-                <summary>О демонстрационном каталоге</summary>
-                <p>
-                  Только карточки с отметкой «Демо» являются демонстрационными и
-                  не входят в реальный ассортимент. Наличие и стоимость
-                  коммерческих товаров проверяются сервером перед оформлением.
-                </p>
-              </details>
-            )}
           </section>
         )}
         {view === 'Управление' && (
@@ -934,27 +1003,28 @@ function App() {
       </main>
       {view !== 'Управление' && (
         <nav className="bottom-nav" aria-label="Основная навигация">
-          {(
-            [
-              ['Каталог', Grid2X2],
-              ['Избранное', Heart],
-              ['Корзина', ShoppingBag],
-              ['Профиль', User],
-            ] as const
-          ).map(([v, Icon]) => (
-            <button
-              key={v}
-              aria-current={view === v ? 'page' : undefined}
-              className={view === v ? 'active' : ''}
-              onClick={() => navigate(v)}
-            >
-              <span>
-                <Icon size={20} />
-                {v === 'Корзина' && count > 0 && <b key={count}>{count}</b>}
-              </span>
-              {v}
-            </button>
-          ))}
+          {(['Каталог', 'Избранное', 'Корзина', 'Магазин'] as const).map(
+            (v) => (
+              <button
+                key={v}
+                aria-current={view === v ? 'page' : undefined}
+                aria-label={
+                  v === 'Корзина' && count > 0
+                    ? `Корзина, товаров: ${count}`
+                    : undefined
+                }
+                className={view === v ? 'active' : ''}
+                onClick={() => navigate(v)}
+              >
+                {v}
+                {v === 'Корзина' && count > 0 && (
+                  <b key={count} aria-hidden="true">
+                    {count > 99 ? '99+' : count}
+                  </b>
+                )}
+              </button>
+            ),
+          )}
         </nav>
       )}
       <dialog
@@ -966,88 +1036,49 @@ function App() {
         }}
       >
         {active && (
-          <div className="detail">
-            <button
-              className="close-dialog"
-              aria-label="Закрыть товар"
-              onClick={() => setActive(null)}
-            >
-              <X />
-            </button>
-            <ProductGallery key={active.id} product={active} />
-            <div className="detail-info">
-              {active.isDemo && <span className="detail-demo">Демо</span>}
-              {active.brand && active.brand.toLowerCase() !== 'не указан' && (
-                <span className="brand">{active.brand}</span>
-              )}
-              <h2 id="product-title">{active.name}</h2>
-              <div className="prices">
-                <strong>{money(active.price)}</strong>
-                {active.oldPrice && <del>{money(active.oldPrice)}</del>}
-              </div>
-              <p>Артикул: {active.sku}</p>
-              {active.color && <p>Цвет: {active.color}</p>}
-              {active.sizeNote && <p>{active.sizeNote}</p>}
-              {active.hasSizes && (
-                <>
-                  <label>Выберите размер</label>
-                  <div className="size-options">
-                    {active.sizes.map((s) => (
-                      <button
-                        key={s}
-                        disabled={!active.stock[s]}
-                        aria-pressed={size === s}
-                        className={size === s ? 'selected' : ''}
-                        onClick={() => {
-                          setSize(s);
-                          haptic();
-                        }}
-                      >
-                        {s}
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
-              <button
-                className="primary"
-                disabled={!size || !active.stock[size]}
-                onClick={add}
-              >
-                {size ? 'Добавить в корзину' : 'Выберите размер'}
-                <ShoppingBag size={18} />
-              </button>
-              <button
-                className="details-manager"
-                disabled={!managerConfigured || checking}
-                onClick={() => void askDetails()}
-              >
-                Узнать детали у менеджера
-                <ArrowUpRight size={17} />
-              </button>
-              <button
-                className="detail-favorite"
-                onClick={() => favorite(active.id)}
-              >
-                <Heart
-                  size={17}
-                  fill={favorites.includes(active.id) ? 'currentColor' : 'none'}
-                />
-                {favorites.includes(active.id)
-                  ? 'В избранном'
-                  : 'Сохранить в избранное'}
-              </button>
-              <small>Наличие, оплата и доставка — через менеджера.</small>
-            </div>
-          </div>
+          <ProductDetail
+            key={active.id}
+            product={active}
+            size={size}
+            favorite={favorites.includes(active.id)}
+            checking={checking}
+            canContact={managerConfigured}
+            inquiryDraft={inquiryDraft}
+            onSize={(value) => {
+              setSize(value);
+              haptic();
+            }}
+            onFavorite={() => favorite(active.id)}
+            onAdd={add}
+            onAsk={askDetails}
+            onClose={() => setActive(null)}
+            onToast={setToast}
+          />
         )}
       </dialog>
+      <AddressSheet
+        open={addressOpen}
+        store={store}
+        onClose={() => setAddressOpen(false)}
+        onToast={setToast}
+        onContact={
+          managerConfigured
+            ? () => {
+                const url = `https://t.me/${settings.manager.replace(/^@/, '')}`;
+                if (telegram()?.openTelegramLink)
+                  telegram()?.openTelegramLink(url);
+                else window.location.assign(url);
+              }
+            : undefined
+        }
+      />
       <FilterDialog
         open={filters}
+        focusSizes={sizeSetup}
         value={appliedFilters}
-        products={products}
-        sort={sort}
-        onSortChange={setSort}
+        products={baseResults}
+        mySizes={mySizes}
+        onMySizesChange={updateMySizes}
         onClose={() => setFilters(false)}
         onApply={(value) => {
           setAppliedFilters(value);

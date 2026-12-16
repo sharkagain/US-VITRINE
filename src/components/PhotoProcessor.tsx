@@ -102,6 +102,18 @@ export function PhotoProcessor({
       onClose();
       return;
     }
+    // Opening and confirming an existing mask without edits must not
+    // regenerate it, duplicate a variant, or compound alpha refinement.
+    if (
+      mask === image &&
+      mode === photoBackground(image) &&
+      !cleanup &&
+      !strokes.length
+    ) {
+      onApply(image);
+      onClose();
+      return;
+    }
     setBusy(true);
     controller.current = new AbortController();
     try {

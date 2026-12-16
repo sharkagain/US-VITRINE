@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { total, orderText, managerUrl, demoProducts } from './catalog';
+import { total, orderText, managerUrl, demoProducts, money } from './catalog';
 import { validCart, validFavorites, readSaved } from './storage';
 describe('Заказ', () => {
   const items = [
@@ -33,6 +33,13 @@ describe('Сохранённые данные', () => {
       [{ id: 'nk-01', size: '42', quantity: 1.5 }],
     ])
       expect(validCart(v)).toBe(false);
+  });
+  it('сохраняет цену с копейками и не выводит нулевые копейки для целых цен', () => {
+    const item = { id: 'nk-01', size: '42', quantity: 1, unitPrice: 24990.5 };
+    expect(validCart([item])).toBe(true);
+    expect(validCart([{ ...item, unitPrice: Infinity }])).toBe(false);
+    expect(money(item.unitPrice)).toBe('24\u00a0990,50\u00a0₽');
+    expect(money(24990)).toBe('24\u00a0990\u00a0₽');
   });
   it('проверяет избранное', () => {
     expect(validFavorites([demoProducts[0].id])).toBe(true);

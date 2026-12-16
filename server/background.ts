@@ -9,6 +9,7 @@ import type { Store } from './database';
 import type { User } from '../shared/types';
 import { photoSuffix } from '../shared/photo';
 import { editAlpha } from './photo-edits';
+import { registerPhotoBatch, type PhotoBatchOptions } from './photo-batch';
 const imagePath = z.string().regex(/^\/uploads\/[a-f0-9-]+\.webp$/);
 const backgroundSchema = z.enum(['stone', 'white', 'transparent']);
 const strokeSchema = z
@@ -26,6 +27,7 @@ export function registerBackground(
   store: Store,
   url: string | undefined,
   actor: (req: Request) => User,
+  batch?: PhotoBatchOptions,
 ) {
   let busy = false;
   const enabled = () =>
@@ -108,6 +110,107 @@ export function registerBackground(
     legacyHeaders: false,
     message: { error: 'Слишком много обработок. Повторите через минуту.' },
   });
+  async function infer(original: string, cleanup: number, signal: AbortSignal) {
+    if (!url || !enabled()) throw new Error('Processor unavailable');
+    const input = await readFile(filename(original));
+    if (input.length > 16 * 1024 * 1024) throw new Error('File limit');
+    const result = await fetch(
+      `${url.replace(/\/$/, '')}/process/transparent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'image/webp',
+          'X-Edge-Cleanup': String(cleanup),
+        },
+        body: new Uint8Array(input),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(45000)]),
+      },
+    );
+    if (!result.ok || !result.body) throw new Error('Processor unavailable');
+    const reader = result.body.getReader(),
+      chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > 16 * 1024 * 1024) {
+        await reader.cancel();
+        throw new Error('Output limit');
+      }
+      chunks.push(value);
+    }
+
+    const warnings = (result.headers.get('X-Mask-Warnings') ?? '')
+      .split(',')
+      .filter((v) => /^[a-z_]{1,60}$/.test(v))
+      .slice(0, 8);
+    return { output: Buffer.concat(chunks), warnings };
+  }
+  if (batch)
+    registerPhotoBatch(
+      app,
+      store,
+      batch,
+      actor,
+      async (image, req) => {
+        if (busy)
+          throw Object.assign(new Error('Photo processor busy'), {
+            status: 429,
+          });
+        busy = true;
+        try {
+          const original = source(image);
+          if (original !== image) {
+            // A stored clean mask is reused verbatim; segmentation is not repeated.
+            const mask = await readFile(filename(image));
+            if (
+              !/-a[234]\.webp$/.test(image) ||
+              !(await sharp(mask).metadata()).hasAlpha
+            )
+              throw new Error('Missing reusable alpha');
+            const prior = store.db
+              .prepare(
+                'SELECT cleanup,warnings FROM photo_processing WHERE path=?',
+              )
+              .get(image) as { cleanup: number; warnings: string } | undefined;
+            return await save(
+              mask,
+              original,
+              'stone',
+              prior?.cleanup ?? 0,
+              prior ? JSON.parse(prior.warnings) : [],
+              req,
+            );
+          }
+          const { output, warnings } = await infer(
+            original,
+            0.4,
+            AbortSignal.timeout(45000),
+          );
+          return await save(output, original, 'stone', 0.4, warnings, req);
+        } finally {
+          busy = false;
+        }
+      },
+      async (image) => {
+        if (store.list().some((p) => p.images.includes(image))) return;
+        try {
+          await unlink(filename(image));
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+        }
+        store.db.exec('BEGIN IMMEDIATE');
+        try {
+          for (const table of ['photo_processing', 'image_variants', 'media'])
+            store.db.prepare(`DELETE FROM ${table} WHERE path=?`).run(image);
+          store.db.exec('COMMIT');
+        } catch (e) {
+          store.db.exec('ROLLBACK');
+          throw e;
+        }
+      },
+    );
   app.post('/api/admin/images/process', limiter, async (req, res) => {
     const { image, background, cleanup } = z
       .object({
@@ -134,54 +237,15 @@ export function registerBackground(
     };
     res.on('close', cancel);
     try {
-      const input = await readFile(filename(original));
-      if (input.length > 16 * 1024 * 1024) throw new Error('File limit');
-      const result = await fetch(
-        `${url.replace(/\/$/, '')}/process/transparent`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'image/webp',
-            'X-Edge-Cleanup': String(cleanup),
-          },
-          body: new Uint8Array(input),
-          signal: AbortSignal.any([
-            controller.signal,
-            AbortSignal.timeout(45000),
-          ]),
-        },
+      const { output, warnings } = await infer(
+        original,
+        cleanup,
+        controller.signal,
       );
-      if (!result.ok || !result.body) throw new Error('Processor unavailable');
-      const reader = result.body.getReader(),
-        chunks: Uint8Array[] = [];
-      let size = 0;
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        size += value.length;
-        if (size > 16 * 1024 * 1024) {
-          controller.abort();
-          throw new Error('Output limit');
-        }
-        chunks.push(value);
-      }
       if (res.destroyed) return;
-      const warnings = (result.headers.get('X-Mask-Warnings') ?? '')
-        .split(',')
-        .filter((v) => /^[a-z_]{1,60}$/.test(v))
-        .slice(0, 8);
       res
         .status(201)
-        .json(
-          await save(
-            Buffer.concat(chunks),
-            original,
-            background,
-            cleanup,
-            warnings,
-            req,
-          ),
-        );
+        .json(await save(output, original, background, cleanup, warnings, req));
     } catch {
       if (!res.destroyed)
         res.status(503).json({

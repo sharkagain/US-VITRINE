@@ -178,6 +178,8 @@ test('US WINTER: глобальный переключатель, открыта
   page,
   browser,
 }) => {
+  // The actual 15 s polling interval runs alongside two browser sessions.
+  test.setTimeout(60_000);
   await page.route('https://telegram.org/js/telegram-web-app.js', (r) =>
     r.fulfill({
       contentType: 'application/javascript',

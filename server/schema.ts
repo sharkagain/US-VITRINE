@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { analyticsSources } from '../shared/analytics';
 import { NO_SIZE } from '../shared/types';
 z.config(z.locales.ru());
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -48,8 +49,12 @@ export const productInput = z
   })
   .strict()
   .refine(
-    (v) => !v.published || (v.images.length > 0 && v.stockConfirmed !== false),
-    'Перед публикацией нужны фото и подтверждённое наличие',
+    (v) =>
+      !v.published ||
+      (v.images.length > 0 &&
+        v.category !== 'Без категории' &&
+        v.stockConfirmed !== false),
+    'Перед публикацией нужны фото, категория и подтверждённое наличие',
   )
   .refine(
     (v) =>
@@ -64,6 +69,7 @@ export const productInput = z
   );
 export const quoteInput = z
   .object({
+    source: z.enum(analyticsSources).optional(),
     items: z
       .array(
         z

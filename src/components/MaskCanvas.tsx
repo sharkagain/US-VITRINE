@@ -123,34 +123,37 @@ export function MaskCanvas({
   };
   return (
     <>
-      <canvas
-        ref={canvas}
-        role="img"
-        aria-label="Редактируемая маска товара"
-        className={`mask-canvas surface-${background} ${tool ? 'painting' : ''}`}
-        data-mask-url={mask}
-        onPointerDown={(e) => {
-          if (!tool || strokes.length >= 80) return;
-          e.currentTarget.setPointerCapture(e.pointerId);
-          current.current = { mode: tool, radius, points: [point(e)] };
-          setRevision((v) => v + 1);
-        }}
-        onPointerMove={(e) => {
-          if (!current.current || current.current.points.length >= 200) return;
-          current.current.points.push(point(e));
-          setRevision((v) => v + 1);
-        }}
-        onPointerUp={() => {
-          if (current.current) {
-            onStroke(current.current);
+      <span className={`mask-preview surface-${background}`}>
+        <canvas
+          ref={canvas}
+          role="img"
+          aria-label="Редактируемая маска товара"
+          className={`mask-canvas surface-${background} ${tool ? 'painting' : ''}`}
+          data-mask-url={mask}
+          onPointerDown={(e) => {
+            if (!tool || strokes.length >= 80) return;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            current.current = { mode: tool, radius, points: [point(e)] };
+            setRevision((v) => v + 1);
+          }}
+          onPointerMove={(e) => {
+            if (!current.current || current.current.points.length >= 200)
+              return;
+            current.current.points.push(point(e));
+            setRevision((v) => v + 1);
+          }}
+          onPointerUp={() => {
+            if (current.current) {
+              onStroke(current.current);
+              current.current = null;
+            }
+          }}
+          onPointerCancel={() => {
             current.current = null;
-          }
-        }}
-        onPointerCancel={() => {
-          current.current = null;
-          setRevision((v) => v + 1);
-        }}
-      />
+            setRevision((v) => v + 1);
+          }}
+        />
+      </span>
       {error && <p role="alert">{error}</p>}
     </>
   );
