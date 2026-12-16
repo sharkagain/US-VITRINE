@@ -1,4 +1,5 @@
 import { registerIllustrations } from './illustrations';
+import { validManufacturerSku } from '../shared/media-identity';
 import express, {
   type Request,
   type Response,
@@ -64,6 +65,7 @@ export type Config = {
   photoAutoImport?: boolean;
   photoSpinImport?: boolean;
   buyerIllustrations?: boolean;
+  adminIllustrations?: boolean;
   sabyCredentialFile?: string;
   aiServiceUrl?: string;
   aiUsageMode?: 'internal-test';
@@ -91,9 +93,10 @@ export function createApp(config: Config) {
   );
   const photoSearch = selectPhotoSearchProvider(config);
   const approvedOrigins = photoImportOrigins(config.photoImportHosts);
-  const internetSpins = config.photoSpinImport
-    ? loadInternetSpins(config.dataDir, approvedOrigins)
-    : new Map();
+  const internetSpins = loadInternetSpins(config.dataDir, approvedOrigins, {
+    spins: config.photoSpinImport === true,
+    photos: config.photoAutoImport === true,
+  });
   const importOrigins =
     photoSearch || internetSpins.size ? approvedOrigins : [];
   const base = config.publicUrl.replace(/\/$/, '');
@@ -113,10 +116,8 @@ export function createApp(config: Config) {
     store.setSetting('demoSeeded', '1');
   }
   app.disable('x-powered-by');
-  if (!config.buyerIllustrations)
-    app.set('json replacer', (key: string, value: unknown) =>
-      key === 'illustration360' ? undefined : value,
-    );
+  const publicProduct = (p: Product) =>
+    config.buyerIllustrations ? p : { ...p, illustration360: undefined };
   app.set('trust proxy', config.production ? 1 : false);
   app.use(
     helmet({
@@ -316,7 +317,8 @@ export function createApp(config: Config) {
         .json({ error: 'Демонстрационный каталог выключен' });
     const products = store
       .list()
-      .filter((p) => !p.archivedAt && p.published && p.isDemo === demo);
+      .filter((p) => !p.archivedAt && p.published && p.isDemo === demo)
+      .map(publicProduct);
     res.json({
       products,
       brands: [...new Set(products.map((p) => p.brand))],
@@ -350,7 +352,7 @@ export function createApp(config: Config) {
       (p.isDemo && !config.allowDemo)
     )
       return res.status(404).json({ error: 'Товар недоступен' });
-    res.json(p);
+    res.json(publicProduct(p));
   });
   const snapshotLimit = rateLimit({
     windowMs: 60000,
@@ -543,8 +545,12 @@ export function createApp(config: Config) {
     importOrigins,
     automaticEnabled: config.photoAutoImport,
   });
-  if (config.buyerIllustrations)
-    registerIllustrations(app, store, ownerOnly, config.allowDemo);
+  const adminIllustrations = config.adminIllustrations === true;
+  if (adminIllustrations || config.buyerIllustrations)
+    registerIllustrations(app, store, ownerOnly, config.allowDemo, {
+      admin: adminIllustrations,
+      buyer: !!config.buyerIllustrations,
+    });
   mountStoreRoutes(app, store, config, ownerOnly);
   app.use('/api/admin/saby', ownerOnly);
   app.use('/api/admin/analytics', ownerOnly);
@@ -643,8 +649,17 @@ export function createApp(config: Config) {
       products: store
         .list()
         .filter((p) => p.archivedAt || saby.info(p.id)?.hidden !== 2),
-      illustrationEnabled: Boolean(config.buyerIllustrations),
+      illustrationEnabled: adminIllustrations,
       localAutoPublish: saby.config().autoPublish,
+      supplierCatalog: internetSpins.size > 0,
+      manufacturerSkus: Object.fromEntries(
+        store.db
+          .prepare(
+            "SELECT substr(key,5) AS id,value FROM settings WHERE key GLOB 'mpn:*' AND value <> ''",
+          )
+          .all()
+          .map((row) => [row.id, row.value]),
+      ),
       photoWarnings: Object.fromEntries(
         (
           store.db
@@ -713,17 +728,37 @@ export function createApp(config: Config) {
         status: 400,
       });
   }
+  // A verified label code belongs to the staff catalogue only. Persist it
+  // atomically with the card, separate from the public product and Saby ID.
+  const labelSku = z
+    .string()
+    .trim()
+    .refine(validManufacturerSku, 'Проверьте артикул производителя.')
+    .nullable()
+    .optional();
   app.post('/api/admin/products', (req: AuthRequest, res) => {
-    const input = productInput.parse(req.body);
+    const { manufacturerSku, ...raw } = z
+      .object({ manufacturerSku: labelSku })
+      .passthrough()
+      .parse(req.body);
+    const input = productInput.parse(raw);
     assertNewPublication(input);
     validateImages(input);
-    const p = store.write(input);
-    store.audit(req.identity!.user, 'create', p.id);
+    const p = store.transaction(() => {
+      const created = store.write(input);
+      if (manufacturerSku)
+        store.setSetting('mpn:' + created.id, manufacturerSku);
+      store.audit(req.identity!.user, 'create', created.id);
+      return created;
+    });
     res.status(201).json(p);
   });
   app.put('/api/admin/products/:id', (req: AuthRequest, res) => {
-    const { version, ...raw } = z
-      .object({ version: z.number().int().positive() })
+    const { version, manufacturerSku, ...raw } = z
+      .object({
+        version: z.number().int().positive(),
+        manufacturerSku: labelSku,
+      })
       .passthrough()
       .parse(req.body);
     const previous = store.get(String(req.params.id));
@@ -737,6 +772,8 @@ export function createApp(config: Config) {
         error: 'Карточка изменена другим сотрудником.',
         current: previous,
       });
+    const clearColor = raw.color === null;
+    if (clearColor) delete raw.color;
     let input = productInput.parse(raw);
     if (previous && source) {
       const stockChanged =
@@ -746,7 +783,7 @@ export function createApp(config: Config) {
       input = productInput.parse({
         ...input,
         sizeNote: input.sizeNote ?? previous.sizeNote,
-        color: input.color ?? previous.color,
+        color: clearColor ? undefined : (input.color ?? previous.color),
         stockConfirmed: source.localStock
           ? input.stockConfirmed === true ||
             stockChanged ||
@@ -759,6 +796,8 @@ export function createApp(config: Config) {
     if (previous) saby.guardEdit(previous, input);
     const p = store.transaction(() => {
       const updated = store.write(input, String(req.params.id), version);
+      if (manufacturerSku !== undefined)
+        store.setSetting('mpn:' + updated.id, manufacturerSku ?? '');
       if (previous) saby.afterEdit(previous, updated);
       store.audit(req.identity!.user, 'update', updated.id, previous);
       return updated;
@@ -1280,7 +1319,15 @@ export function createApp(config: Config) {
           throw e;
         }
         store.audit(req.identity!.user, 'upload', url);
-        res.status(201).json({ url });
+        res.status(201).json(
+          frame
+            ? {
+                url,
+                bytes: output.length,
+                digest: createHash('sha256').update(output).digest('hex'),
+              }
+            : { url },
+        );
       } catch {
         res.status(400).json({
           error: isSpinFrame(req)

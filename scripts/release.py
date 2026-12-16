@@ -56,6 +56,27 @@ const c=row?JSON.parse(row.value):{};c.enabled=false;c.paused=true;
 db.prepare("INSERT INTO settings(key,value) VALUES('saby_config',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(c));
 if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='saby_runs'").get())db.exec("UPDATE saby_runs SET status='paused' WHERE status='running'");db.close();"""
 
+# Stream every named file; don't print manifest names or contents.
+VERIFY_BACKUP_JS=r'''
+const {readFileSync,createReadStream,lstatSync}=require('node:fs');
+const {join}=require('node:path');
+const {createHash}=require('node:crypto');
+const dir=process.argv[1];
+(async()=>{
+ const data=JSON.parse(readFileSync(join(dir,'manifest.json'),'utf8'));
+ if (!/^[a-f0-9]{64}$/.test(data.hashes?.['store.sqlite'])) throw Error('SQLite hash missing');
+ for (const [file,expected] of Object.entries(data.hashes)) {
+   if (!/^(?:store\.sqlite|uploads\/[a-zA-Z0-9._-]+)$/.test(file) ||
+       !/^[a-f0-9]{64}$/.test(expected)) throw Error('Invalid manifest entry');
+   const p=join(dir,file);
+   if (!lstatSync(p).isFile()) throw Error('Not a regular file');
+   const h=createHash('sha256');
+   for await (const chunk of createReadStream(p)) h.update(chunk);
+   if (h.digest('hex')!==expected) throw Error('Hash mismatch');
+ }
+})().catch(err=>{console.error(err.message);process.exit(1)});
+'''
+
 class Release:
     def __init__(self, project=None):
         self.repo = Path(run('git','rev-parse','--show-toplevel')).resolve()
@@ -108,12 +129,23 @@ class Release:
         self.state['status']=status
         atomic_json(self.state_path,self.state)
 
-    def runtime(self, app_image, ai_image, url, mode, commit, credential_file=None):
+    def runtime(self, app_image, ai_image, url, mode, commit, credential_file=None, illustration=None):
         services={'app':{'image':app_image,'environment':{'AI_SERVICE_URL':url,'AI_USAGE_MODE':mode},
                          'labels':{'com.vitrina.release.commit':commit}}}
         if credential_file:
             services['app']['environment']['SABY_CREDENTIAL_FILE']='/run/secrets/vitrina-saby.json'
             services['app']['volumes']=[{'type':'bind','source':credential_file,'target':'/run/secrets/vitrina-saby.json','read_only':True,'bind':{'create_host_path':False}}]
+        if illustration is not None:
+            services['app']['environment'].update({
+                'ASTRA_ADMIN_ILLUSTRATIONS': illustration['admin'],
+                'ASTRA_BUYER_ILLUSTRATIONS': illustration['buyer'],
+            })
+            if illustration.get('build_private'):
+                services['app']['build']={'args':{
+                    'VITE_ASTRA_ILLUSTRATION_PILOT':'1',
+                    'VITE_ASTRA_LAB_CATEGORY_PROFILES':'1',
+                    'VITE_ASTRA_BUYER_ILLUSTRATIONS':'0',
+                }}
         if ai_image: services['background']={'image':ai_image}
         atomic_json(self.override,{'services':services})
 
@@ -141,7 +173,7 @@ class Release:
         return {m['Destination']:(m['Type'],m.get('Name') or m['Source'])
                 for m in value['Mounts'] if m['Destination'] in ['/data','/backups']}
 
-    def update(self, target, with_ai=True, credential_file=None, preserve_ai=False):
+    def update(self, target, with_ai=True, credential_file=None, preserve_ai=False, private_360=False):
         self.check_clean()
         for executable in ['docker','git','python3','curl']:
             if not shutil.which(executable): raise ReleaseError(f'Не найден {executable}')
@@ -160,6 +192,10 @@ class Release:
             output.flush();os.fsync(output.fileno())
         os.replace(operator_temp,operator)
         previous=run('git','rev-parse','HEAD')
+        if private_360:
+            try: run('git','merge-base','--is-ancestor',previous,target)
+            except ReleaseError:
+                raise ReleaseError('Приватный релиз не содержит текущую версию. Сначала объедините изменения.') from None
         previous_credentials=next((m['Source'] for m in current['Mounts'] if m['Destination']=='/run/secrets/vitrina-saby.json' and m['Type']=='bind'),None)
         credential_file=credential_file or previous_credentials
         if credential_file:
@@ -191,12 +227,13 @@ class Release:
             raise ReleaseError('Доступно меньше 768 MiB RAM. Магазин не изменён.')
         env_values=dict(entry.split('=',1) for entry in current['Config'].get('Env',[]) if '=' in entry)
         bg_id=self.container('background');bg=inspect(bg_id) if bg_id else None
-        if preserve_ai: with_ai=bool(bg and bg['State'].get('Running'))
+        if preserve_ai: with_ai=bool(bg and bg['State'].get('Running')) and not private_360
         stamp=time.strftime('%Y%m%dT%H%M%SZ',time.gmtime())+f'-{os.getpid()}'
         self.state={'previous_commit':previous,'previous_branch':run('git','branch','--show-current'),
                     'project':self.project,'files':self.files,'target':target,'env_hash':file_hash(self.repo/'.env'),
                     'previous_app_image':current['Image'],'previous_ai_url':env_values.get('AI_SERVICE_URL',''),
                     'previous_ai_mode':env_values.get('AI_USAGE_MODE','off'),'previous_credentials':previous_credentials,'credential_file':credential_file,'with_ai':with_ai,
+                    'previous_illustration':{'admin': env_values.get('ASTRA_ADMIN_ILLUSTRATIONS','0'), 'buyer': env_values.get('ASTRA_BUYER_ILLUSTRATIONS','0')},
                     'previous_gate':json.loads(self.gate(cid,'read')),
                     'previous_bg_image':bg['Image'] if bg else None,
                     'previous_bg_running':bool(bg and bg['State'].get('Running')),
@@ -209,6 +246,8 @@ class Release:
         backup=run('docker','exec',cid,'node','--import','tsx','scripts/backup.ts').splitlines()[-1]
         if not backup.startswith('/backups/') or '\n' in backup: raise ReleaseError('Не подтверждён путь резервной копии')
         run('docker','exec',cid,'test','-f',backup+'/manifest.json')
+        if private_360:
+            run('docker','exec',cid,'node','-e',VERIFY_BACKUP_JS,backup)
         self.state['backup']=backup
         if self.state_path.exists():
             history=self.directory/'history';history.mkdir(exist_ok=True,mode=0o700)
@@ -219,7 +258,8 @@ class Release:
             self.changed_code=True
             if with_ai: run(sys.executable,'ai/download-model.py',capture=False)
             use_ai=with_ai or bool(bg and bg['State'].get('Running'))
-            self.runtime(self.state['app_image'],self.state['ai_image'] if use_ai else None,'http://background:9000' if with_ai and not preserve_ai else self.state['previous_ai_url'],'internal-test' if with_ai and not preserve_ai else self.state['previous_ai_mode'],target,credential_file)
+            self.runtime(self.state['app_image'],self.state['ai_image'] if use_ai else None,'http://background:9000' if with_ai and not preserve_ai else self.state['previous_ai_url'],'internal-test' if with_ai and not preserve_ai else self.state['previous_ai_mode'],target,credential_file,
+                         {'admin':'1','buyer':'0','build_private':True} if private_360 else None)
             self.compose(use_ai,'config','-q')
             self.compose(use_ai,'build',*(['app','background'] if with_ai else ['app']),capture=False)
             if file_hash(self.repo/'.env')!=self.state['env_hash']: raise ReleaseError('.env изменён сторонним процессом; активация отменена')
@@ -234,6 +274,10 @@ class Release:
             new=self.healthy('app')
             if self.mounts(inspect(new))!=mounts: raise ReleaseError('Изменились источники /data или /backups; выполняется откат')
             run('docker','exec',new,'node','-e',"fetch('http://127.0.0.1:3000/api/health').then(async r=>{if(!r.ok||!(await r.json()).ok)process.exit(1)}).catch(()=>process.exit(1))")
+            if private_360:
+                env=dict(v.split('=',1) for v in inspect(new)['Config'].get('Env',[]) if '=' in v)
+                if (env.get('ASTRA_ADMIN_ILLUSTRATIONS'),env.get('ASTRA_BUYER_ILLUSTRATIONS'))!=('1','0'):
+                    raise ReleaseError('Не подтверждены приватный режим 360° и отключённая витрина')
             public=run('docker','exec',new,'node','-e',"console.log(process.env.PUBLIC_URL||'')")
             if not public.startswith('https://'): raise ReleaseError('Production PUBLIC_URL должен оставаться HTTPS')
             public_result=run('curl','--fail','--silent','--show-error','--retry','3','--max-time','15',public.rstrip('/')+'/api/health')
@@ -271,7 +315,7 @@ class Release:
             if bg: run('docker','stop','--time','45',bg)
         run('git','switch','--detach',s['previous_commit'])
         self.runtime(s['previous_app_image'],s['previous_bg_image'] if s['previous_bg_running'] else None,
-                     s['previous_ai_url'],s['previous_ai_mode'],s['previous_commit'],s.get('previous_credentials'))
+                     s['previous_ai_url'],s['previous_ai_mode'],s['previous_commit'],s.get('previous_credentials'),s.get('previous_illustration'))
         if self.activated or not automatic:
             if s['previous_bg_running']:
                 self.compose(True,'up','-d','--no-deps','--no-build','--pull','never','--force-recreate','background',capture=False)
@@ -340,15 +384,18 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action',choices=['update','update-3','update-ai-internal','disable-ai','enable-ai-internal','disable-saby','rollback','status'])
     parser.add_argument('--target',default=None)
+    parser.add_argument('--private-360',action='store_true')
     parser.add_argument('--saby-credentials',default=None)
     parser.add_argument('--project',default=os.environ.get('COMPOSE_PROJECT_NAME'))
     args=parser.parse_args()
     try:
         release=Release(args.project)
+        if args.private_360 and args.action!='update-3':
+            raise ReleaseError('Флаг --private-360 допускается только для update-3')
         if args.action in ['update','update-3','update-ai-internal']:
             if args.action=='update-3' and (not args.target or not re.fullmatch(r'[0-9a-f]{40}',args.target)):
                 raise ReleaseError('Для update-3 нужен точный 40-символьный SHA проверенного релиза')
-            release.update(args.target,args.action=='update-ai-internal',args.saby_credentials,preserve_ai=args.action=='update-3')
+            release.update(args.target,args.action=='update-ai-internal',args.saby_credentials,preserve_ai=args.action=='update-3', private_360=args.private_360)
         elif args.action=='disable-saby': release.disable_saby()
         elif args.action=='disable-ai': release.disable()
         elif args.action=='enable-ai-internal': release.enable()

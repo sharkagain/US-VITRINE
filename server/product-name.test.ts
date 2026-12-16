@@ -13,6 +13,9 @@ test.each([
   ['Табу, Бутсы, булавка', 'Табу, Бутсы, булавка'],
   ['Куртка(б/у)', 'Куртка'],
   ['Шорты [БУ]', 'Шорты'],
+  ['JORDAN Пуховик б\\у', 'JORDAN Пуховик'],
+  ['Бутсы Б\\У цвет', 'Бутсы цвет'],
+  ['АБ\\У123', 'АБ\\У123'],
   ['Carhartt BY', 'Carhartt BY'],
   ['Артикул БУ123', 'Артикул БУ123'],
   ['б/у', 'б/у'],
@@ -50,7 +53,7 @@ test('existing published, draft and archived products change only in name; later
         .run(JSON.stringify(p), p.id);
     store.db
       .prepare(
-        "DELETE FROM settings WHERE key='cleanup_product_name_markers_v1'",
+        "DELETE FROM settings WHERE key LIKE 'cleanup_product_name_markers_v%'",
       )
       .run();
     store.db.close();

@@ -149,6 +149,149 @@ it('matches only exact SKU/color behind Telegram staff/CSRF; manifests have no p
   }
 });
 
+it('isolates malformed records, rejects internal identifiers and ambiguous releases, and honours separate import switches', () => {
+  const product = {
+    ...record,
+    brand: 'C.P. Company',
+    photos: { front: host + '/front.jpg', back: host + '/back.jpg' },
+  };
+  const parse = (data: unknown[]) =>
+    parseInternetSpins(JSON.stringify(data), [host]);
+  expect(
+    parse([product, { ...product, sku: 'OTHER23', license: '' }]).size,
+  ).toBe(1);
+  expect(
+    parse([product, { ...product, brand: 'c.p. company', license: '' }]).size,
+  ).toBe(0);
+  expect(parse([product, { ...product, brand: 'Other' }]).size).toBe(2);
+  expect(parse([product, { ...product, color: 'Синий' }]).size).toBe(2);
+  for (const sku of ['X3408389', '2000000000411', 'US-000392'])
+    expect(parse([{ ...product, sku }]).size).toBe(0);
+  expect(
+    parse([{ ...product, photos: { front: 'https://unknown.example.com/a' } }])
+      .size,
+  ).toBe(0);
+  expect(
+    parse([{ ...product, photos: { front: host + '/f', back: host + '/f' } }])
+      .size,
+  ).toBe(0);
+  const read = (spins: boolean, photos: boolean) =>
+    [
+      ...parseInternetSpins(JSON.stringify([product]), [host], {
+        spins,
+        photos,
+      }).values(),
+    ][0];
+  expect(read(false, false)).toBeUndefined();
+  expect(read(true, false)?.photos).toBeUndefined();
+  expect(read(false, true)).toMatchObject({
+    frames: [],
+    photos: [{ role: 'front' }, { role: 'back' }],
+  });
+  expect(read(true, true).frames).toHaveLength(12);
+  expect(parseInternetSpins('invalid', [host]).size).toBe(0);
+});
+
+it('an approved variant works without a search key and never crosses a brand, season or colour', async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'supplier-index-'));
+  const model = {
+    ...record,
+    brand: 'Cav Empt',
+    sku: 'CES30CS18',
+    color: 'Navy',
+    photos: {
+      front: host + '/a.jpg',
+      back: host + '/b.jpg',
+      detail: host + '/c.jpg',
+    },
+  };
+  await writeFile(
+    path.join(dataDir, 'authorized-spins.json'),
+    JSON.stringify([model]),
+  );
+  const service = createApp({
+    dataDir,
+    botToken: testBotToken,
+    adminIds: [1001],
+    publicUrl: 'http://localhost:3000',
+    manager: 'usmanagerus',
+    photoImportHosts: 'supplier.example.com',
+    photoAutoImport: true,
+    photoSpinImport: true,
+    allowDemo: false,
+    production: false,
+  });
+  try {
+    const client = request.agent(service.app);
+    const auth = await client
+      .post('/api/auth/telegram')
+      .send({ initData: testInitData() })
+      .expect(200);
+    const variant = { brand: 'CAV EMPT', sku: 'ces30cs18', color: 'navy' };
+    const lookup = (fields: object) =>
+      client
+        .post('/api/admin/internet-spin')
+        .set('X-CSRF-Token', auth.body.csrfToken)
+        .send({ ...variant, ...fields });
+    const result = await lookup({}).expect(200);
+    expect(result.body).toMatchObject({
+      state: 'ready',
+      photos: [{ role: 'front' }, { role: 'back' }, { role: 'detail' }],
+    });
+    expect(result.body.frames).toHaveLength(12);
+    expect(result.text).not.toContain('договор');
+    for (const fields of [
+      { brand: 'Other' },
+      { color: 'Blue' },
+      { sku: 'CES29CS18' },
+      { brand: undefined },
+    ])
+      expect((await lookup(fields).expect(200)).body).toEqual({
+        state: 'not-found',
+      });
+    await lookup({ sku: 'X3408389' }).expect(400);
+    const card = {
+      name: 'Тест',
+      brand: 'Cav Empt',
+      category: 'Одежда',
+      price: 1000,
+      hasSizes: true,
+      stock: { L: 1 },
+      images: [],
+      published: false,
+      isDemo: false,
+    };
+    const token = auth.body.csrfToken;
+    const saved = await client
+      .post('/api/admin/products')
+      .set('X-CSRF-Token', token)
+      .send({ ...card, manufacturerSku: model.sku })
+      .expect(201);
+    const id = saved.body.id;
+    expect(service.store.get(id)).not.toHaveProperty('manufacturerSku');
+    expect(
+      (await client.get('/api/admin/products')).body.manufacturerSkus[id],
+    ).toBe(model.sku);
+    const update = (version: number, manufacturerSku: string | null) =>
+      client
+        .put('/api/admin/products/' + id)
+        .set('X-CSRF-Token', token)
+        .send({ ...card, manufacturerSku, version });
+    await update(1, 'X3408389').expect(400);
+    await update(3, null).expect(409);
+    expect(
+      (await client.get('/api/admin/products')).body.manufacturerSkus[id],
+    ).toBe(model.sku);
+    await update(1, null).expect(200);
+    expect(
+      (await client.get('/api/admin/products')).body.manufacturerSkus[id],
+    ).toBeUndefined();
+  } finally {
+    service.store.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
 const shoe = {
   ...record,
   brand: 'Example Sport',

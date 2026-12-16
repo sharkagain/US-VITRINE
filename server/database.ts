@@ -80,7 +80,7 @@ export class Store {
       .run(max);
   }
   private cleanExistingNames() {
-    const migration = 'cleanup_product_name_markers_v1';
+    const migration = 'cleanup_product_name_markers_v2';
     if (this.setting(migration)) return;
     this.transaction(() => {
       if (this.setting(migration)) return;
@@ -157,8 +157,13 @@ export class Store {
         { status: 409 },
       );
     const now = new Date().toISOString();
+    const modelImages = input.images.filter(
+      (url) =>
+        input.modelImages?.includes(url) || old?.modelImages?.includes(url),
+    );
     const value: Product = {
       ...input,
+      modelImages: modelImages.length ? modelImages : undefined,
       name: cleanProductName(input.name),
       spin360:
         input.spin360 === null ? undefined : (input.spin360 ?? old?.spin360),
@@ -177,7 +182,10 @@ export class Store {
           ? old.illustration360
           : undefined,
       photoAngles:
-        input.images.length >= 2 && input.images[0] !== input.images[1]
+        input.images.length >= 2 &&
+        input.images[0] !== input.images[1] &&
+        modelImages.includes(input.images[0]) ===
+          modelImages.includes(input.images[1])
           ? (input.photoAngles ??
             (input.images[0] === old?.images[0] &&
             input.images[1] === old?.images[1]

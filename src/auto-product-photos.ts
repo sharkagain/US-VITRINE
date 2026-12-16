@@ -10,7 +10,7 @@ const ambiguous = new Set([
 ]);
 const roles = ['front', 'back', 'detail'] as const;
 type Role = (typeof roles)[number];
-type Candidate = {
+export type Candidate = {
   role: Role;
   importUrl: string;
   sourceUrl?: string;
@@ -28,7 +28,11 @@ type Search = {
     reason?: string;
   };
 };
-type Options = { signal?: AbortSignal; existing?: readonly string[] };
+type Options = {
+  signal?: AbortSignal;
+  existing?: readonly string[];
+  approved?: Candidate[];
+};
 export type AutoPhotoResult = {
   images: string[];
   added: number;
@@ -193,15 +197,17 @@ export function prepareExistingProductPhotos(
 }
 
 export async function findPhotoReferenceLinks(
-  query: { name: string; color: string },
+  query: { name: string; color: string; sku?: string; brand?: string },
   signal?: AbortSignal,
 ) {
   const result = await post<Search>(
     '/api/admin/image-search',
     {
-      name: query.name.trim().slice(0, 120),
+      name: query.name.trim().slice(0, 180),
       color: query.color.trim().slice(0, 36),
       references: true,
+      ...(query.sku ? { sku: query.sku } : {}),
+      ...(query.brand ? { brand: query.brand } : {}),
     },
     signal,
   );
@@ -272,22 +278,39 @@ function orderedSupplierPair(name: string, candidates: Candidate[]) {
 }
 
 export async function prepareAutoProductPhotos(
-  query: { name: string; color: string },
-  { signal, existing = [] }: Options = {},
+  query: { name: string; color: string; sku?: string; brand?: string },
+  { signal, existing = [], approved }: Options = {},
 ): Promise<AutoPhotoResult> {
   if (signal?.aborted)
     throw signal.reason ?? new DOMException('Aborted', 'AbortError');
-  const name = query.name.trim().slice(0, 120);
+  const name = query.name.trim().slice(0, 180);
   const color = query.color.trim().slice(0, 36);
   if (!name || !color) return noMatch(existing, 'Укажите название и цвет.');
   if (existing.length >= 8) return noMatch(existing, 'В галерее уже 8 фото.');
   let response: Search;
   try {
-    response = await post<Search>(
-      '/api/admin/image-search',
-      { name, color, automatic: true },
-      signal,
-    );
+    response = approved
+      ? {
+          automatic: {
+            state: 'ready',
+            candidates: approved,
+            partial: approved.length < 3,
+          },
+        }
+      : await post<Search>(
+          '/api/admin/image-search',
+          {
+            name,
+            color,
+            automatic: true,
+            ...(query.sku ? { sku: query.sku } : {}),
+            ...(query.brand &&
+            !name.toLocaleLowerCase().includes(query.brand.toLocaleLowerCase())
+              ? { brand: query.brand }
+              : {}),
+          },
+          signal,
+        );
   } catch (error) {
     if (signal?.aborted)
       throw signal.reason ?? new DOMException('Aborted', 'AbortError');

@@ -9,7 +9,8 @@ ARG VITE_ASTRA_BUYER_ILLUSTRATIONS=0
 RUN npm run build && npm prune --omit=dev --ignore-scripts --no-audit --no-fund && \
     mkdir -p /runtime/src && \
     cp -a node_modules dist public server shared scripts package.json package-lock.json /runtime/ && \
-    cp src/catalog.ts /runtime/src/catalog.ts
+    cp src/catalog.ts /runtime/src/catalog.ts && \
+    cp -a src/illustration /runtime/src/illustration
 
 FROM node:24-bookworm-slim AS runtime
 WORKDIR /app

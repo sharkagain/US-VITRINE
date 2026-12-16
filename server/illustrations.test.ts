@@ -14,6 +14,7 @@ it('approves distinct illustrations only for the current saved pair and revokes 
   const config = {
     dataDir,
     buyerIllustrations: true,
+    adminIllustrations: true,
     botToken: testBotToken,
     adminIds: [1001],
     publicUrl: 'http://localhost:3000',
@@ -112,6 +113,13 @@ it('approves distinct illustrations only for the current saved pair and revokes 
     expect(pub.illustration360.frames).toHaveLength(24);
     const first = pub.illustration360.frames[0];
     expect((await request(app).get(first).expect(200)).body).toEqual(files[0]);
+    const privateFrame = url + '/frames/0';
+    await request(app).get(privateFrame).expect(401);
+    await employee
+      .get(privateFrame)
+      .expect(200)
+      .expect('Cache-Control', 'private, no-store');
+    await employee.get(url + '/frames/24').expect(404);
     const snapshot = await makeBackup(dataDir, path.join(dataDir, 'backups'));
     const restoredDir = path.join(dataDir, 'restored');
     await restoreBackup(snapshot, restoredDir);
@@ -136,6 +144,49 @@ it('approves distinct illustrations only for the current saved pair and revokes 
       expect(body.illustration360).toBeUndefined();
     } finally {
       disabled.store.close();
+    }
+    const privateOnly = createApp({
+      ...config,
+      dataDir: restoredDir,
+      adminIllustrations: true,
+      buyerIllustrations: false,
+    });
+    try {
+      const session = await request(privateOnly.app)
+        .post('/api/auth/telegram')
+        .send({ initData: testInitData() })
+        .expect(200);
+      const admin = request(privateOnly.app);
+      const auth = { Authorization: 'Bearer ' + session.body.sessionToken };
+      const list = await admin.get('/api/admin/products').set(auth).expect(200);
+      expect(list.body.illustrationEnabled).toBe(true);
+      expect(
+        list.body.products.find((item: { id: string }) => item.id === p.id)
+          .illustration360.frames,
+      ).toHaveLength(24);
+      await admin
+        .get(privateFrame)
+        .set(auth)
+        .expect(200)
+        .expect('Cache-Control', 'private, no-store');
+      await request(privateOnly.app).get(first).expect(404);
+      const buyer = await request(privateOnly.app)
+        .get('/api/products/' + p.id)
+        .expect(200);
+      expect(buyer.body.illustration360).toBeUndefined();
+      privateOnly.store.db
+        .prepare(
+          "UPDATE products SET data=json_set(data,'$.published',json('false')) WHERE id=?",
+        )
+        .run(p.id);
+      await admin.get(privateFrame).set(auth).expect(200);
+      await request(privateOnly.app).get(privateFrame).expect(401);
+      await request(privateOnly.app).get(first).expect(404);
+      await request(privateOnly.app)
+        .get('/api/products/' + p.id)
+        .expect(404);
+    } finally {
+      privateOnly.store.close();
     }
     const cleared = (
       await employee

@@ -15,6 +15,7 @@ jobs:
       - run: npm test
       - run: node --test scripts/tee-profile.test.mjs scripts/jacket-profile.test.mjs scripts/category-engine.test.mjs scripts/preview-cache.test.mjs
       - run: python3 -m unittest ai.test_install scripts.test_release
+      - run: bash -n scripts/launch-private-draft-release.sh && node --test scripts/import-draft-illustrations.test.mjs
       - name: Synthetic mask geometry tests (not model quality)
         run: |
           python3 -m venv /tmp/vitrina-mask-tests

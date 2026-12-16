@@ -1,7 +1,7 @@
 import type { Presentation } from '../illustration/admin-shoe';
 import { useEffect, useRef, useState } from 'react';
-import { api } from '../api';
-import { downloadApprovedPhoto } from '../admin-photo-import';
+import { validManufacturerSku } from '../../shared/media-identity';
+import { supplierMedia, supplierFrames, uploadSpin } from '../supplier-media';
 import {
   canExtractSpinVideo,
   extractSpinFrames,
@@ -22,20 +22,25 @@ export function Spin360Editor({
   disabled,
   onChange,
   onUploadingChange,
-  productName,
+  exactSku,
+  onSkuChange,
+  productBrand,
+  skuShown,
   productColor,
   shoe,
 }: {
   value: Spin360 | null;
   disabled: boolean;
   onChange: (value: Spin360 | null, source?: 'internet') => void;
-  productName: string;
+  skuShown: boolean;
+  exactSku: string;
+  onSkuChange: (value: string) => void;
+  productBrand: string;
   productColor: string;
   shoe?: {
     sku: string;
     presentation: Presentation;
     setPresentation: (value: Presentation) => void;
-    setShoeSku: (sku: string) => void;
     find: () => Promise<void>;
   };
   onUploadingChange: (uploading: boolean) => void;
@@ -44,14 +49,10 @@ export function Spin360Editor({
   const input = useRef<HTMLInputElement>(null);
   const videoInput = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState('');
-  const [manufacturerSku, setManufacturerSku] = useState<string>();
-  const codes =
-    productName
-      .match(/\b(?=[a-z\d-]*\d)[a-z\d-]{5,}\b/gi)
-      ?.filter((part) => /[a-z]/i.test(part) && !/^US-\d+$/i.test(part)) ?? [];
-  const exactSku =
-    shoe?.sku ?? manufacturerSku ?? (codes.length === 1 ? codes[0] : '');
   useEffect(() => () => operation.current?.abort(), []);
+  useEffect(() => {
+    setMessage('');
+  }, [exactSku, productColor, productBrand]);
   async function upload(files: FileList | null) {
     if (!files || operation.current) return;
     const ordered = Array.from(files).sort((a, b) =>
@@ -95,29 +96,11 @@ export function Spin360Editor({
           setMessage(`Извлечено кадров: ${done} из ${spinVideoFrameCount}`),
         );
       }
-      const frames: string[] = [];
-      for (const file of ordered) {
-        if (controller.signal.aborted)
-          throw new DOMException('Загрузка отменена', 'AbortError');
-        setMessage(`Загружено кадров: ${frames.length} из ${ordered.length}`);
-        const body = new FormData();
-        body.append('image', file);
-        const { url } = await api<{ url: string }>(
-          '/api/admin/images/spin-frame',
-          {
-            method: 'POST',
-            body,
-            signal: controller.signal,
-          },
-        );
-        if (controller.signal.aborted)
-          throw new DOMException('Загрузка отменена', 'AbortError');
-        frames.push(url);
-      }
-      onChange(
-        { kind: 'frames', frames },
-        typeof input === 'function' ? 'internet' : undefined,
-      );
+      const spin = await uploadSpin(ordered, controller.signal, setMessage);
+      if (controller.signal.aborted) return;
+      if (typeof input === 'function')
+        onChange({ ...spin, modelPhoto: true }, 'internet');
+      else onChange(spin);
       setMessage(
         'Серия готова. Чтобы добавить её к товару, сохраните карточку.',
       );
@@ -136,65 +119,32 @@ export function Spin360Editor({
   }
   async function importOnline(signal: AbortSignal) {
     setMessage('Ищем серию по артикулу и цвету…');
-    const result = await api<{
-      state: 'ready' | 'disabled' | 'not-found';
-      frames?: string[];
-    }>('/api/admin/internet-spin', {
-      method: 'POST',
+    const result = await supplierMedia(
+      exactSku,
+      productColor,
+      productBrand,
       signal,
-      body: JSON.stringify({
-        sku: exactSku.trim(),
-        color: productColor.trim(),
-      }),
-    });
+    );
     if (result.state === 'disabled')
       throw Error(
         'Каталог серий 360° не подключён. Добавьте своё видео или кадры.',
       );
-    const urls = result.frames;
-    if (
-      result.state !== 'ready' ||
-      !urls ||
-      urls.length < spinMinFrames ||
-      urls.length > spinMaxFrames
-    )
-      throw Error(
-        'Точная серия 360° для этого артикула и цвета не найдена. Добавьте своё видео или кадры.',
-      );
-    let size = 0;
-    const seen = new Set<string>();
-    const photos: File[] = [];
-    for (const url of urls) {
-      setMessage(`Кадры поставщика: ${photos.length} из ${urls.length}`);
-      const file = await downloadApprovedPhoto(url, signal);
-      size += file.size;
-      if (size > spinSeriesInputBytes)
-        throw Error('Серия поставщика превышает 72 МБ.');
-      const digest = new Uint8Array(
-        await crypto.subtle.digest('SHA-256', await file.arrayBuffer()),
-      ).join(',');
-      if (seen.has(digest))
-        throw Error('Серия поставщика содержит одинаковые кадры.');
-      seen.add(digest);
-      photos.push(file);
-    }
-    return photos;
+    return supplierFrames(result.frames, signal, setMessage);
   }
   return (
     <details className="notice">
       <summary>360°{value ? ` (${value.frames.length})` : ''}</summary>
-      <label>
-        Артикул производителя для 360°
-        <input
-          value={exactSku}
-          readOnly={!!shoe && !!value}
-          maxLength={64}
-          disabled={disabled}
-          onChange={(event) =>
-            (shoe?.setShoeSku ?? setManufacturerSku)(event.currentTarget.value)
-          }
-        />
-      </label>
+      {!skuShown && (
+        <label>
+          Артикул производителя для 360°
+          <input
+            value={exactSku}
+            maxLength={64}
+            disabled={disabled}
+            onChange={(event) => onSkuChange(event.currentTarget.value)}
+          />
+        </label>
+      )}
       {shoe && (
         <label>
           Ракурс обуви
@@ -217,10 +167,7 @@ export function Spin360Editor({
         aria-describedby="supplier-spin-feedback"
         onClick={() => {
           if (disabled || operation.current) return;
-          if (
-            (!shoe && !exactSku.trim()) ||
-            /^US-\d+$/i.test(exactSku.trim())
-          ) {
+          if (!validManufacturerSku(exactSku)) {
             setMessage(
               'Укажите артикул с бирки производителя, не артикул магазина.',
             );

@@ -62,6 +62,7 @@ test('Tiger Camo: save a reviewed 24-frame preview and rotate as a different buy
     production: false,
     allowDemo: false,
     buyerIllustrations: true,
+    adminIllustrations: true,
   };
   const { app, store } = createApp(opts);
   const server = app.listen(0, '127.0.0.1');

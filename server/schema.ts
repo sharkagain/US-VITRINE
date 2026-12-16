@@ -31,10 +31,12 @@ export const productInput = z
       )
       .max(8),
     photoAngles: z.boolean().optional(),
+    modelImages: z.array(z.string().max(256)).max(8).optional(),
     spin360: z
       .object({
         kind: z.literal('frames'),
         modelPhoto: z.literal(true).optional(),
+        modelOnly: z.literal(true).optional(),
         frames: z
           .array(z.string().regex(spinFramePath))
           .min(spinMinFrames)
@@ -45,6 +47,9 @@ export const productInput = z
           ),
       })
       .strict()
+      .transform(({ modelOnly, modelPhoto, ...spin }) =>
+        modelOnly || modelPhoto ? { ...spin, modelPhoto: true as const } : spin,
+      )
       .nullable()
       .optional(),
     stock: z
@@ -67,6 +72,14 @@ export const productInput = z
     isDemo: z.boolean(),
   })
   .strict()
+  .refine(
+    ({ modelImages, images, photoAngles }) =>
+      !modelImages ||
+      (modelImages.every((image) => images.includes(image)) &&
+        (!photoAngles ||
+          modelImages.includes(images[0]) === modelImages.includes(images[1]))),
+    'Для пары нельзя смешивать снимки экземпляра и модели',
+  )
   .refine(
     ({ photoAngles, images }) =>
       !photoAngles || (images.length >= 2 && images[0] !== images[1]),

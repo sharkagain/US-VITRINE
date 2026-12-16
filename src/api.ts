@@ -49,6 +49,27 @@ export async function api<T>(
   }
   return data as T;
 }
+export async function savedIllustrationFrame(
+  product: string,
+  index: number,
+  signal: AbortSignal,
+): Promise<Blob> {
+  const headers = new Headers();
+  if (sessionToken) headers.set('Authorization', `Bearer ${sessionToken}`);
+  const response = await fetch(
+    `/api/admin/products/${encodeURIComponent(product)}/illustration/frames/${index}`,
+    {
+      headers,
+      signal,
+      credentials: 'same-origin',
+      cache: 'no-store',
+      redirect: 'error',
+    },
+  );
+  if (!response.ok || response.headers.get('Content-Type') !== 'image/webp')
+    throw new Error('Сохранённый ракурс недоступен.');
+  return response.blob();
+}
 export function applySession(value: Session) {
   csrfToken = value.csrfToken ?? '';
   sessionToken = value.sessionToken ?? '';

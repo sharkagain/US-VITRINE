@@ -55,6 +55,10 @@ export function registerIllustrations(
   store: Store,
   owner: RequestHandler,
   allowDemo: boolean,
+  { admin, buyer }: { admin: boolean; buyer: boolean } = {
+    admin: true,
+    buyer: true,
+  },
 ) {
   store.db.exec(`CREATE TABLE IF NOT EXISTS illustration_frames(
  url TEXT PRIMARY KEY,product TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE, bytes BLOB NOT NULL);
@@ -62,34 +66,54 @@ export function registerIllustrations(
  CREATE TRIGGER IF NOT EXISTS illustration_gc AFTER UPDATE OF data ON products
  WHEN json_extract(OLD.data,'$.illustration360') IS NOT NULL AND json_extract(NEW.data,'$.illustration360') IS NULL
  BEGIN DELETE FROM illustration_frames WHERE product=OLD.id; END;`);
-  app.use(
-    '/api/illustrations',
-    rateLimit({ windowMs: 60000, limit: 1200, legacyHeaders: false }),
-  );
-  app.get('/api/illustrations/:pack/:frame', (req, res) => {
-    const url = req.path;
-    const row = store.db
-      .prepare('SELECT product FROM illustration_frames WHERE url=?')
-      .get(url) as { product: string } | undefined;
-    const p = row && store.get(row.product);
-    if (
-      !p ||
-      !p.published ||
-      p.archivedAt ||
-      p.spin360 ||
-      p.availability !== 'available' ||
-      (p.isDemo && !allowDemo) ||
-      !p.illustration360?.approved ||
-      !p.illustration360.frames.includes(url)
-    )
+  if (buyer) {
+    app.use(
+      '/api/illustrations',
+      rateLimit({ windowMs: 60000, limit: 1200, legacyHeaders: false }),
+    );
+    app.get('/api/illustrations/:pack/:frame', (req, res) => {
+      const url = req.path;
+      const row = store.db
+        .prepare('SELECT product FROM illustration_frames WHERE url=?')
+        .get(url) as { product: string } | undefined;
+      const p = row && store.get(row.product);
+      if (
+        !p ||
+        !p.published ||
+        p.archivedAt ||
+        p.spin360 ||
+        p.availability !== 'available' ||
+        (p.isDemo && !allowDemo) ||
+        !p.illustration360?.approved ||
+        !p.illustration360.frames.includes(url)
+      )
+        return res.sendStatus(404);
+      const frame = store.db
+        .prepare('SELECT bytes FROM illustration_frames WHERE url=?')
+        .get(url) as { bytes: Uint8Array };
+      res
+        .set('Cache-Control', 'private, no-cache')
+        .type('image/webp')
+        .send(Buffer.from(frame.bytes));
+    });
+  }
+  if (!admin) return;
+  app.get(endpoint + '/frames/:index', owner, (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const index = String(req.params.index);
+    if (!/^(?:[0-9]|1[0-9]|2[0-3])$/.test(index)) return res.sendStatus(404);
+    const id = String(req.params.id);
+    const p = store.get(id);
+    const url = p?.illustration360?.frames[Number(index)];
+    if (!p || p.archivedAt || !p.illustration360?.approved || !url)
       return res.sendStatus(404);
     const frame = store.db
-      .prepare('SELECT bytes FROM illustration_frames WHERE url=?')
-      .get(url) as { bytes: Uint8Array };
-    res
-      .set('Cache-Control', 'private, no-cache')
-      .type('image/webp')
-      .send(Buffer.from(frame.bytes));
+      .prepare(
+        'SELECT bytes FROM illustration_frames WHERE url=? AND product=?',
+      )
+      .get(url, id) as { bytes: Uint8Array } | undefined;
+    if (!frame) return res.sendStatus(404);
+    res.type('image/webp').send(Buffer.from(frame.bytes));
   });
   const save = (
     req: Request,

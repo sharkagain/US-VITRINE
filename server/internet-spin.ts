@@ -1,3 +1,4 @@
+import { validManufacturerSku } from '../shared/media-identity';
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Express } from 'express';
@@ -6,25 +7,25 @@ import { z } from 'zod';
 import { spinMaxFrames, spinMinFrames } from '../shared/spin360';
 
 const maxManifestBytes = 2 * 1024 * 1024;
-const sku = z
+const sku = z.string().trim().refine(validManufacturerSku);
+const brand = z
   .string()
   .trim()
-  .min(4)
-  .max(64)
-  .regex(/^[A-Za-z0-9][A-Za-z0-9._\/-]*$/)
-  .refine((value) => /\d/.test(value) && !/^US-\d+$/i.test(value));
+  .min(2)
+  .max(80)
+  .refine((value) => value.toLocaleLowerCase('ru') !== 'не указан');
 const color = z
   .string()
   .trim()
   .min(2)
   .max(36)
   .regex(/^[\p{L}\p{M}\p{N}\s._\/-]+$/u);
-const identity = z.object({ sku, color });
+const identity = z.object({ sku, color, brand: brand.optional() });
 const shoeFields = {
-  brand: z.string().trim().min(1).max(80),
+  brand,
   presentation: z.enum(['left-shoe', 'right-shoe', 'pair']),
 };
-const shoeIdentity = identity.extend(shoeFields).strict();
+const shoeIdentity = identity.extend(shoeFields);
 const supplierTitle = z
   .string()
   .trim()
@@ -34,42 +35,55 @@ const supplierTitle = z
 const titleIdentity = z
   .object({ ...shoeFields, color, name: supplierTitle })
   .strict();
-const query = z.union([shoeIdentity, titleIdentity, identity.strict()]);
-const baseEntry = identity
-  .extend({
-    origin: z.string().max(512),
-    license: z.string().trim().min(6).max(200),
-    frames: z
-      .array(
-        z
-          .object({
-            angle: z.number().finite().min(0).lt(360),
-            url: z.string().max(1600),
-          })
-          .strict(),
-      )
-      .min(spinMinFrames)
-      .max(spinMaxFrames),
+const query = z.union([
+  shoeIdentity.strict(),
+  titleIdentity,
+  identity.strict(),
+]);
+const remote = z.string().min(1).max(1600);
+const shot = z
+  .object({
+    angle: z.number().finite().min(0).lt(360),
+    url: remote,
   })
   .strict();
-const manifest = z
-  .array(
-    z.union([
-      baseEntry,
-      baseEntry.extend({
-        ...shoeFields,
-        licensed: z.literal(true),
-        evidence: z.literal('real-ordered'),
-        aliases: z.array(supplierTitle).max(20).optional(),
-      }),
-    ]),
-  )
-  .max(1000);
+const item = identity
+  .extend({
+    origin: z.string().min(1).max(512),
+    license: z.string().trim().min(6).max(200),
+    frames: z.array(shot).min(spinMinFrames).max(spinMaxFrames).optional(),
+    photos: z
+      .object({
+        front: remote,
+        back: remote.optional(),
+        detail: remote.optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+const regularItem = item.refine((row) => !row.photos || Boolean(row.brand));
+const shoeItem = item.extend({
+  ...shoeFields,
+  licensed: z.literal(true),
+  evidence: z.literal('real-ordered'),
+  aliases: z.array(supplierTitle).max(20).optional(),
+});
+const aliasInput = shoeIdentity.extend({
+  aliases: z.array(supplierTitle).max(20).optional(),
+});
 
+const normalize = (value: string) =>
+  value
+    .normalize('NFKC')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .toLowerCase()
+    .replaceAll('ё', 'е');
 const canonical = (s: string) =>
   s.normalize('NFKC').trim().replace(/\s+/gu, ' ').toUpperCase();
 const exactKey = (row: z.infer<typeof query>) =>
-  'brand' in row
+  'presentation' in row
     ? JSON.stringify([
         'name' in row ? 'shoe-title' : 'shoe',
         canonical(row.brand),
@@ -77,13 +91,11 @@ const exactKey = (row: z.infer<typeof query>) =>
         canonical(row.color),
         row.presentation,
       ])
-    : row.sku.normalize('NFKC').toUpperCase() +
-      ':' +
-      row.color
-        .normalize('NFKC')
-        .replace(/\s+/gu, ' ')
-        .toLowerCase()
-        .replaceAll('ё', 'е');
+    : JSON.stringify([
+        normalize(row.brand ?? ''),
+        row.sku.toUpperCase(),
+        normalize(row.color),
+      ]);
 type Entry = {
   frames: string[];
   origin: string;
@@ -99,17 +111,47 @@ type Entry = {
     angles: number[];
     label: 'Фото модели';
   };
+  photos?: { role: 'front' | 'back' | 'detail'; importUrl: string }[];
 };
+type Modes = { spins: boolean; photos: boolean };
+function completeTurn(frames: z.infer<typeof shot>[]) {
+  const maxGap = (360 / frames.length) * 1.5;
+  return (
+    frames[0].angle === 0 &&
+    frames.every(
+      ({ angle }, i) =>
+        i === 0 ||
+        (angle > frames[i - 1].angle && angle - frames[i - 1].angle <= maxGap),
+    ) &&
+    360 - frames.at(-1)!.angle <= maxGap
+  );
+}
 
-export function parseInternetSpins(text: string, origins: readonly string[]) {
-  const validated = manifest.safeParse(JSON.parse(text));
-  if (!validated.success) return new Map<string, Entry>();
+export function parseInternetSpins(
+  text: string,
+  origins: readonly string[],
+  modes: Modes = { spins: true, photos: true },
+) {
   const entries = new Map<string, Entry>();
-  const rejected = new Set<string>();
+  let rows: unknown;
+  try {
+    rows = JSON.parse(text);
+  } catch {
+    return entries;
+  }
+  if (!Array.isArray(rows) || rows.length > 1000) return entries;
+  const seen = new Set<string>();
   const aliasOwners = new Map<string, string | null>();
-  for (const row of validated.data) {
-    const key = exactKey(row);
-    if ('brand' in row) {
+  for (const raw of rows) {
+    // A bad row must not switch off the other models. A collision, even
+    // with an invalid record, disqualifies this exact variant in either order.
+    const isShoe = raw && typeof raw === 'object' && 'presentation' in raw;
+    const parsed = (isShoe ? shoeIdentity : identity).safeParse(raw);
+    if (!parsed.success) continue;
+    const key = exactKey(parsed.data);
+    const aliasRow = isShoe ? aliasInput.safeParse(raw) : undefined;
+    if (aliasRow?.success) {
+      const row = aliasRow.data;
       for (const name of row.aliases ?? []) {
         const alias = exactKey({
           brand: row.brand,
@@ -122,27 +164,15 @@ export function parseInternetSpins(text: string, origins: readonly string[]) {
         else if (owner !== key) aliasOwners.set(alias, null);
       }
     }
-    if (rejected.has(key) || entries.has(key)) {
+    if (seen.has(key)) {
       entries.delete(key);
-      rejected.add(key);
       continue;
     }
-    const maxGap = (360 / row.frames.length) * 1.5;
-    const validAngles =
-      row.frames[0].angle === 0 &&
-      row.frames.every(
-        ({ angle }, i) =>
-          i === 0 ||
-          (angle > row.frames[i - 1].angle &&
-            angle - row.frames[i - 1].angle <= maxGap),
-      ) &&
-      360 - row.frames.at(-1)!.angle <= maxGap;
-    if (!validAngles) {
-      rejected.add(key);
-      continue;
-    }
+    seen.add(key);
+    const checked = (isShoe ? shoeItem : regularItem).safeParse(raw);
+    if (!checked.success) continue;
+    const row = checked.data;
     try {
-      const urls = row.frames.map(({ url }) => new URL(url));
       const origin = new URL(row.origin);
       const valid = (u: URL) =>
         u.protocol === 'https:' &&
@@ -151,29 +181,47 @@ export function parseInternetSpins(text: string, origins: readonly string[]) {
         !u.port &&
         !u.search &&
         !u.hash &&
-        origins.includes(u.origin);
-      if (
-        !valid(origin) ||
-        urls.some((u) => !valid(u) || u.origin !== origin.origin) ||
-        new Set(urls.map((u) => u.pathname)).size !== urls.length
-      ) {
-        rejected.add(key);
-        continue;
+        origins.includes(u.origin) &&
+        u.origin === origin.origin;
+      if (!valid(origin)) continue;
+      function approved(url: string) {
+        const media = new URL(url);
+        if (!valid(media)) throw Error('Unapproved source');
+        return media.href;
       }
+      const frames =
+        modes.spins && row.frames && completeTurn(row.frames)
+          ? row.frames.map((f) => approved(f.url))
+          : [];
+      const photos =
+        modes.photos && row.photos
+          ? (['front', 'back', 'detail'] as const).flatMap((role) => {
+              const url = row.photos?.[role];
+              return url ? [{ role, importUrl: approved(url) }] : [];
+            })
+          : [];
+      if (
+        (!frames.length && !photos.length) ||
+        new Set(frames).size !== frames.length ||
+        new Set(photos.map((p) => p.importUrl)).size !== photos.length
+      )
+        continue;
+      const footwear = isShoe ? shoeIdentity.safeParse(row) : undefined;
       entries.set(key, {
-        frames: urls.map((u) => u.href),
+        frames,
         origin: origin.origin,
-        ...('brand' in row
+        ...(photos.length ? { photos } : {}),
+        ...(footwear?.success && row.frames && frames.length
           ? {
               shoe: {
                 identity: {
-                  brand: row.brand,
+                  brand: footwear.data.brand,
                   manufacturerStyle: row.sku,
                   manufacturerColor: row.color,
-                  presentation: row.presentation,
+                  presentation: footwear.data.presentation,
                 },
-                licensed: row.licensed,
-                evidence: row.evidence,
+                licensed: true as const,
+                evidence: 'real-ordered' as const,
                 angles: row.frames.map((f) => f.angle),
                 label: 'Фото модели' as const,
               },
@@ -181,18 +229,23 @@ export function parseInternetSpins(text: string, origins: readonly string[]) {
           : {}),
       });
     } catch {
-      rejected.add(key);
+      continue;
     }
   }
   for (const [alias, owner] of aliasOwners) {
     const entry = owner === null ? undefined : entries.get(owner);
-    if (entry) entries.set(alias, entry);
+    if (entry?.shoe) entries.set(alias, entry);
   }
   return entries;
 }
 
-export function loadInternetSpins(dataDir: string, origins: readonly string[]) {
-  if (!origins.length) return new Map<string, Entry>();
+export function loadInternetSpins(
+  dataDir: string,
+  origins: readonly string[],
+  modes: Modes = { spins: true, photos: false },
+) {
+  if (!origins.length || (!modes.spins && !modes.photos))
+    return new Map<string, Entry>();
   let file: number | undefined;
   try {
     file = openSync(
@@ -209,6 +262,7 @@ export function loadInternetSpins(dataDir: string, origins: readonly string[]) {
     return parseInternetSpins(
       buffer.subarray(0, count).toString('utf8'),
       origins,
+      modes,
     );
   } catch {
     return new Map<string, Entry>();
@@ -233,10 +287,9 @@ export function registerInternetSpins(
       res.set('Cache-Control', 'no-store');
       const parsed = query.safeParse(req.body);
       if (!parsed.success)
-        return res.status(400).json({
-          error:
-            'Нужны артикул производителя или точное название, а также цвет.',
-        });
+        return res
+          .status(400)
+          .json({ error: 'Нужны артикул производителя и точный цвет.' });
       if (!catalogue.size) return res.json({ state: 'disabled' });
       const found = catalogue.get(exactKey(parsed.data));
       if (!found) return res.json({ state: 'not-found' });

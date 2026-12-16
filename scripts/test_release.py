@@ -47,8 +47,9 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(args[0],'docker')
         if args[1]=='inspect':
             bg=args[-1]=='bg';new=self.app_new and not bg
+            illustration=[] if not new else [f'{k}={v}' for k,v in json.loads(self.updater.override.read_text())['services']['app']['environment'].items() if k.startswith('ASTRA_')]
             return json.dumps([{'Image':'sha256:background' if bg else 'sha256:new' if new else 'sha256:old',
-                'Config':{'Labels':{'com.docker.compose.project.working_dir':str(self.root),'com.docker.compose.project':'existing_project','com.docker.compose.project.config_files':str(self.root/'compose.yaml')},'Env':['AI_SERVICE_URL=','AI_USAGE_MODE=off','TELEGRAM_BOT_TOKEN=never-stored']},
+                'Config':{'Labels':{'com.docker.compose.project.working_dir':str(self.root),'com.docker.compose.project':'existing_project','com.docker.compose.project.config_files':str(self.root/'compose.yaml')},'Env':['AI_SERVICE_URL=','AI_USAGE_MODE=off','TELEGRAM_BOT_TOKEN=never-stored']+illustration},
                 'Mounts':self.fake_mounts,'State':{'Running':True,'Status':'running','Health':{'Status':'healthy'}}}])
         if args[1]=='ps':
             service=next((x for x in args if 'compose.service=' in x),'')
@@ -77,6 +78,20 @@ class ReleaseTests(unittest.TestCase):
             return ''
         if args[1]=='stop':self.background=False
         return ''
+    def test_private_rollout_keeps_background_and_public_off(self):
+        self.background=True
+        self.updater.update(self.target,False,preserve_ai=True,private_360=True)
+        app=json.loads(self.updater.override.read_text())['services']['app']
+        self.assertEqual(app['environment']['ASTRA_ADMIN_ILLUSTRATIONS'],'1')
+        self.assertEqual(app['environment']['ASTRA_BUYER_ILLUSTRATIONS'],'0')
+        self.assertEqual(app['build']['args']['VITE_ASTRA_BUYER_ILLUSTRATIONS'],'0')
+        self.assertTrue(any(release.VERIFY_BACKUP_JS in cmd for cmd in self.events))
+        self.assertFalse(any('background' in cmd and ('up' in cmd or 'build' in cmd) for cmd in self.events))
+        self.assertTrue(self.background)
+        self.updater.restore()
+        env=json.loads(self.updater.override.read_text())['services']['app']['environment']
+        self.assertEqual(env['ASTRA_ADMIN_ILLUSTRATIONS'],'0')
+        self.assertEqual(env['ASTRA_BUYER_ILLUSTRATIONS'],'0')
     def test_update_disable_without_app_restart_and_manual_rollback(self):
         self.updater.update(self.target)
         self.assertTrue(self.app_new);self.assertEqual(self.gate,'1')

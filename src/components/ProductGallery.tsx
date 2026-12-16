@@ -46,7 +46,13 @@ export function ProductGallery({ product }: { product: Product }) {
     !spinFailed && !availableSpin && product.images[0]
       ? approvedFrames(product.illustration360)
       : undefined;
-  const model = Boolean(availableSpin && product.spin360?.modelPhoto === true);
+  const spin = product.spin360;
+  const model = Boolean(
+    availableSpin &&
+    spin &&
+    (('modelOnly' in spin && spin.modelOnly === true) ||
+      ('modelPhoto' in spin && spin.modelPhoto === true)),
+  );
   const photoAngles =
     !spinFailed &&
     !availableSpin &&
@@ -89,10 +95,11 @@ export function ProductGallery({ product }: { product: Product }) {
     setIndex(0);
     setSpinFailed(true);
   };
-  const caption = label && (
+  const modelStill = !frameSrc && product.modelImages?.includes(displaySrc);
+  const caption = (label || modelStill) && (
     <span className="gallery-spin-caption">
-      {label}
-      {illustration && <small>Боковые ракурсы приблизительные</small>}
+      {label || 'Фото модели'}
+      {label && illustration && <small>Боковые ракурсы приблизительные</small>}
     </span>
   );
   const distance = (touches: React.TouchList) =>
@@ -278,7 +285,7 @@ export function ProductGallery({ product }: { product: Product }) {
           </div>
         </dialog>
         {caption}
-        {product.isDemo && !label && (
+        {product.isDemo && !caption && (
           <span className="gallery-disclaimer">Демо</span>
         )}
         {slotCount > 1 && (

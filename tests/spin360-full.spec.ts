@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { readFileSync } from 'node:fs';
+import sharp from 'sharp';
 import { testInitData } from './telegram-fixture';
 test('сотрудник сохраняет серию 360°, покупатель листает загруженные кадры', async ({
   page,
@@ -39,11 +39,17 @@ test('сотрудник сохраняет серию 360°, покупател
   await (
     await chooser
   ).setFiles(
-    Array.from({ length: 12 }, (_, i) => ({
-      name: String(12 - i).padStart(2, '0') + '.jpg',
-      mimeType: 'image/jpeg',
-      buffer: readFileSync('public/images/shoe-' + ((i % 3) + 1) + '.jpg'),
-    })),
+    await Promise.all(
+      Array.from({ length: 12 }, async (_, i) => ({
+        name: String(12 - i).padStart(2, '0') + '.jpg',
+        mimeType: 'image/jpeg',
+        // Separate synthetic frames to exercise ordering and file transport.
+        buffer: await sharp('public/images/shoe-' + ((i % 3) + 1) + '.jpg')
+          .resize({ width: 450 + i * 10 })
+          .jpeg()
+          .toBuffer(),
+      })),
+    ),
   );
   await expect(
     page.getByText(
