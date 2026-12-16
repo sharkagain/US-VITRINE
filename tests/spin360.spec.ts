@@ -174,17 +174,33 @@ test('подпись поставщика видна на серии модел�
   await page
     .getByRole('button', { name: 'Открыть Кроссовки Court Low', exact: true })
     .click();
-  const badge = page.locator('.gallery > .gallery-disclaimer');
+  const gallery = page.getByRole('region', { name: 'Фотографии товара' });
+  const image = gallery.locator('.gallery-image-button img');
+  const badge = gallery.locator(':scope > .gallery-spin-caption');
+  const slider = page.getByRole('slider', { name: 'Обзор 360°' });
+  const next = gallery.getByRole('button', { name: 'Следующее фото' });
+  await expect(image).toHaveAttribute('src', '/images/shoe-white1.png');
   await expect(badge).toHaveCount(0);
-  await page.getByRole('slider', { name: 'Обзор 360°' }).press('ArrowRight');
+  await expect(slider).toHaveCount(0);
+  await next.click();
+  await expect(image).toHaveAttribute('src', frames[0]);
   await expect(badge).toHaveText('Фото модели');
-  await page.getByRole('button', { name: 'Увеличить фотографию' }).click();
-  await expect(page.locator('.gallery-zoom .gallery-disclaimer')).toHaveText(
-    'Фото модели',
-  );
-  await page.getByRole('button', { name: 'Закрыть увеличенное фото' }).click();
-  await page.getByRole('button', { name: 'Следующее фото' }).click();
+  await slider.press('ArrowRight');
+  await expect(image).toHaveAttribute('src', frames[1]);
+  await expect(badge).toHaveText('Фото модели');
+  await gallery.getByRole('button', { name: 'Увеличить фотографию' }).click();
+  await expect(
+    gallery.locator('.gallery-zoom .gallery-spin-caption'),
+  ).toHaveText('Фото модели');
+  await gallery
+    .getByRole('button', { name: 'Закрыть увеличенное фото' })
+    .click();
+  await gallery.getByRole('button', { name: 'Фото 1', exact: true }).click();
+  await expect(image).toHaveAttribute('src', '/images/shoe-white1.png');
   await expect(badge).toHaveCount(0);
-  await page.getByRole('button', { name: 'Следующее фото' }).click();
+  await next.click();
+  await next.click();
+  await expect(slider).toHaveCount(0);
+  await expect(image).toHaveAttribute('src', '/images/shoe-white2.png');
   await expect(badge).toHaveText('Фото модели');
 });

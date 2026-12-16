@@ -40,5 +40,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t vitrina-us:ci .
-      - run: docker build -f ai/Dockerfile -t vitrina-ai:ci .
+      - name: Build with a clean Docker config for the public base images
+        run: |
+          export DOCKER_CONFIG
+          DOCKER_CONFIG="$(mktemp -d)"
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          docker build -t vitrina-us:ci .
+          docker build -f ai/Dockerfile -t vitrina-ai:ci .
