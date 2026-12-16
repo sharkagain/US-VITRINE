@@ -223,6 +223,20 @@ it('updates authoritative price/stock, zero prevents sale, restock restores, loc
   expect(t.store.get(p.id)?.published).toBe(false);
   expect(() => t.service.guardEdit(p, { ...p, price: 8 })).toThrow('СБИС');
 });
+it('keeps a removed Saby product excluded after a full resynchronization', async () => {
+  const t = await setup(1);
+  t.service.begin('test');
+  await t.drain();
+  const p = t.store.list()[0];
+  t.service.hide(p, true);
+  t.setStock(3);
+  t.service.begin('full', true);
+  await t.drain();
+  expect(t.store.list()).toHaveLength(1);
+  expect(t.store.get(p.id)?.sku).toBe(p.sku);
+  expect(t.store.get(p.id)?.published).toBe(false);
+  expect(t.service.info(p.id)?.hidden).toBe(2);
+});
 it('never treats incomplete balances as zero or archives products on failed/incomplete scan', async () => {
   const t = await setup(2);
   t.service.begin('test');

@@ -447,7 +447,8 @@ export function createApp(config: Config) {
   );
   app.get('/api/admin/products', (_req, res) =>
     res.json({
-      products: store.list(),
+      products: store.list().filter((p) => saby.info(p.id)?.hidden !== 2),
+      localAutoPublish: saby.config().autoPublish,
       photoWarnings: Object.fromEntries(
         (
           store.db
@@ -498,9 +499,26 @@ export function createApp(config: Config) {
       .object({ version: z.number().int().positive() })
       .passthrough()
       .parse(req.body);
-    const input = productInput.parse(raw);
-    validateImages(input);
     const previous = store.get(String(req.params.id));
+    const source = previous && saby.info(previous.id);
+    let input = productInput.parse(raw);
+    if (previous && source) {
+      const stockChanged =
+        previous.hasSizes !== input.hasSizes ||
+        JSON.stringify(Object.entries(previous.stock).sort()) !==
+          JSON.stringify(Object.entries(input.stock).sort());
+      input = productInput.parse({
+        ...input,
+        sizeNote: input.sizeNote ?? previous.sizeNote,
+        color: input.color ?? previous.color,
+        stockConfirmed: source.localStock
+          ? input.stockConfirmed === true ||
+            stockChanged ||
+            previous.stockConfirmed
+          : previous.stockConfirmed,
+      });
+    }
+    validateImages(input);
     if (previous) saby.guardEdit(previous, input);
     const p = store.write(input, String(req.params.id), version);
     if (previous) saby.afterEdit(previous, p);
@@ -606,10 +624,127 @@ export function createApp(config: Config) {
     if (!p) return res.sendStatus(404);
     if (p.version !== version)
       return res.status(409).json({ error: 'Товар изменён. Обновите список.' });
-    if (!saby.hide(p))
+    if (!saby.hide(p, true))
       store.db.prepare('DELETE FROM products WHERE id=?').run(p.id);
     store.audit(req.identity!.user, 'delete', p.id);
     res.json({ ok: true });
+  });
+  app.post('/api/admin/products/bulk', (req: AuthRequest, res) => {
+    const { action, items } = z
+      .object({
+        action: z.enum(['publish', 'delete']),
+        items: z
+          .array(
+            z
+              .object({
+                id: z.string().min(1).max(80),
+                version: z.number().int().positive(),
+              })
+              .strict(),
+          )
+          .min(1)
+          .max(2000)
+          .refine(
+            (items) =>
+              new Set(items.map((item) => item.id)).size === items.length,
+          ),
+      })
+      .strict()
+      .parse(req.body);
+    const skipped: Record<string, number> = {};
+    const skip = (reason: string) => {
+      skipped[reason] = (skipped[reason] ?? 0) + 1;
+    };
+    let done = 0;
+    store.db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const { id, version } of items) {
+        const p = store.get(id);
+        const source = p && saby.info(id);
+        if (!p || source?.hidden === 2 || p.version !== version) {
+          if (action === 'delete')
+            throw Object.assign(
+              new Error(
+                'Список товаров изменился. Обновите список и повторите удаление.',
+              ),
+              { status: 409 },
+            );
+          skip('товар изменён');
+          continue;
+        }
+        if (action === 'delete') {
+          if (!saby.hide(p, true))
+            store.db.prepare('DELETE FROM products WHERE id=?').run(p.id);
+          store.audit(req.identity!.user, 'delete', p.id);
+          done++;
+          continue;
+        }
+        if (p.published) {
+          skip('уже опубликован');
+          continue;
+        }
+        if (
+          !p.images.length ||
+          p.category === 'Без категории' ||
+          p.stockConfirmed === false ||
+          !Object.values(p.stock).some((n) => n > 0) ||
+          source?.archived
+        ) {
+          skip(
+            !p.images.length
+              ? 'без фото'
+              : p.category === 'Без категории'
+                ? 'без категории'
+                : p.stockConfirmed === false
+                  ? 'наличие не подтверждено'
+                  : source?.archived
+                    ? 'исключён из СБИС'
+                    : 'нет в наличии',
+          );
+          continue;
+        }
+        const {
+          id: _id,
+          sku,
+          sizes,
+          availability,
+          createdAt,
+          updatedAt,
+          version: _version,
+          ...raw
+        } = p;
+        const checked = productInput.safeParse({ ...raw, published: true });
+        if (!checked.success) {
+          skip('требуется проверка карточки');
+          continue;
+        }
+        const input = checked.data;
+        try {
+          validateImages(input);
+          saby.guardEdit(p, input);
+        } catch (error) {
+          // Known validation failures leave the card as a draft.
+          if (
+            error instanceof Error &&
+            'status' in error &&
+            (error.status === 400 || error.status === 409)
+          ) {
+            skip('требуется проверка карточки');
+            continue;
+          }
+          throw error;
+        }
+        const next = store.write(input, p.id, version);
+        saby.afterEdit(p, next);
+        store.audit(req.identity!.user, 'publish', p.id);
+        done++;
+      }
+      store.db.exec('COMMIT');
+      res.json({ done, skipped });
+    } catch (error) {
+      store.db.exec('ROLLBACK');
+      throw error;
+    }
   });
   const upload = multer({
     storage: multer.memoryStorage(),

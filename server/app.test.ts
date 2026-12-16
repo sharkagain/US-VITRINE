@@ -1374,3 +1374,116 @@ it('protects local Saby availability actions and permits versioned local stock e
     .send({ version: current.version, stock })
     .expect(409);
 });
+
+it('confirms local catalogue stock and publishes directly from the product editor', async () => {
+  const t = await setup();
+  t.saby.saveConfig({ ...t.saby.config(), inventoryMode: 'catalogue' });
+  const photo = (await upload(t.agent, t.csrf)).body.url as string;
+  const p = t.store.write({
+    ...input(photo),
+    hasSizes: true,
+    stock: { L: 0 },
+    stockConfirmed: false,
+    published: false,
+    color: 'Чёрный',
+  });
+  t.store.db
+    .prepare('INSERT INTO saby_groups(key,product_id) VALUES(?,?)')
+    .run('external:editor-local', p.id);
+  const edit = { ...input(photo), stock: { L: 0 }, version: p.version };
+  await t.agent
+    .put('/api/admin/products/' + p.id)
+    .set('X-CSRF-Token', t.csrf)
+    .send(edit)
+    .expect(400);
+  const response = await t.agent
+    .put('/api/admin/products/' + p.id)
+    .set('X-CSRF-Token', t.csrf)
+    .send({ ...edit, stock: { L: 1 } })
+    .expect(200);
+  expect(response.body).toMatchObject({
+    id: p.id,
+    sku: p.sku,
+    stock: { L: 1 },
+    stockConfirmed: true,
+    published: true,
+    availability: 'available',
+    color: 'Чёрный',
+  });
+  expect(JSON.parse(t.store.setting('saby_local_' + p.id))).toMatchObject({
+    stock: { L: 1 },
+    stockConfirmed: true,
+  });
+});
+
+it('bulk publishes eligible cards, skips incomplete ones and removes selected cards atomically', async () => {
+  const t = await setup();
+  t.saby.saveConfig({ ...t.saby.config(), inventoryMode: 'catalogue' });
+  const photo = (await upload(t.agent, t.csrf)).body.url as string;
+  const ready = t.store.write({
+    ...input(photo),
+    published: false,
+    stockConfirmed: true,
+  });
+  const noPhoto = t.store.write({
+    ...input(photo),
+    images: [],
+    published: false,
+  });
+  const unknown = t.store.write({
+    ...input(photo),
+    published: false,
+    stockConfirmed: false,
+  });
+  t.store.db
+    .prepare('INSERT INTO saby_groups(key,product_id) VALUES(?,?)')
+    .run('external:bulk-ready', ready.id);
+  const items = [ready, noPhoto, unknown].map(({ id, version }) => ({
+    id,
+    version,
+  }));
+  const body = { action: 'publish', items };
+  await request(t.app).post('/api/admin/products/bulk').send(body).expect(401);
+  await t.agent.post('/api/admin/products/bulk').send(body).expect(403);
+  const published = await t.agent
+    .post('/api/admin/products/bulk')
+    .set('X-CSRF-Token', t.csrf)
+    .send(body)
+    .expect(200);
+  expect(published.body).toEqual({
+    done: 1,
+    skipped: { 'без фото': 1, 'наличие не подтверждено': 1 },
+  });
+  expect(t.store.get(ready.id)?.published).toBe(true);
+  expect(t.store.get(unknown.id)?.published).toBe(false);
+  expect(t.store.get(noPhoto.id)?.published).toBe(false);
+  await t.agent
+    .post('/api/admin/products/bulk')
+    .set('X-CSRF-Token', t.csrf)
+    .send({ action: 'delete', items: [items[1], items[0]] })
+    .expect(409);
+  expect(t.store.get(noPhoto.id)).toBeDefined();
+  const current = t.store.get(ready.id)!;
+  const removed = await t.agent
+    .post('/api/admin/products/bulk')
+    .set('X-CSRF-Token', t.csrf)
+    .send({
+      action: 'delete',
+      items: [items[1], { id: current.id, version: current.version }],
+    })
+    .expect(200);
+  expect(removed.body.done).toBe(2);
+  expect(t.store.get(noPhoto.id)).toBeUndefined();
+  expect(t.store.get(ready.id)?.published).toBe(false);
+  expect(t.saby.info(ready.id)?.hidden).toBe(2);
+  const admin = await t.agent.get('/api/admin/products').expect(200);
+  expect(
+    admin.body.products.some((p: { id: string }) => p.id === ready.id),
+  ).toBe(false);
+  expect(
+    admin.body.products.some((p: { id: string }) => p.id === unknown.id),
+  ).toBe(true);
+  expect(
+    await readFile(path.join(t.config.dataDir, photo.slice(1))),
+  ).toBeTruthy();
+});

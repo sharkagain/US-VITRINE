@@ -585,7 +585,9 @@ export class SabyService {
     try {
       const result = items.map(({ id, version }) => {
         const p = this.store.get(id);
-        if (!p || !this.info(id)) throw new SabyError('mapping_item_missing');
+        const source = this.info(id);
+        if (!p || !source || source.hidden === 2)
+          throw new SabyError('mapping_item_missing');
         if (p.version !== version)
           throw Object.assign(
             new Error('Карточка изменена. Обновите список.'),
@@ -615,6 +617,10 @@ export class SabyService {
   guardEdit(p: Product, input: z.infer<typeof productInput>) {
     const source = this.info(p.id);
     if (!source) return;
+    if (source.hidden === 2)
+      throw Object.assign(new Error('Товар удалён из витрины'), {
+        status: 409,
+      });
     if (
       input.price !== p.price ||
       (!source.localStock &&
@@ -661,11 +667,13 @@ export class SabyService {
         previous.id,
       );
   }
-  hide(product: Product) {
+  hide(product: Product, removeFromAdmin = false) {
     if (!this.info(product.id)) return false;
+    // 1 = hidden draft; 2 = removed from the local admin catalogue.
+    // Keep source identity and media so subsequent imports cannot recreate it.
     this.store.db
-      .prepare('UPDATE saby_groups SET hidden=1 WHERE product_id=?')
-      .run(product.id);
+      .prepare('UPDATE saby_groups SET hidden=MAX(hidden,?) WHERE product_id=?')
+      .run(removeFromAdmin ? 2 : 1, product.id);
     this.store.write(
       { ...product, published: false },
       product.id,
@@ -739,7 +747,7 @@ export class SabyService {
         if (p) this.store.write({ ...p, published: false }, p.id, p.version);
         this.store.db
           .prepare(
-            "UPDATE saby_groups SET hidden=1,archived=1,issue='merged_variant' WHERE key=?",
+            "UPDATE saby_groups SET hidden=MAX(hidden,1),archived=1,issue='merged_variant' WHERE key=?",
           )
           .run(oldKey);
       }

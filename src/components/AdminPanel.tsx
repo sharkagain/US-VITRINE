@@ -24,7 +24,24 @@ type AdminData = {
   categories: string[];
   manager: string;
   winterSnow?: boolean;
+  localAutoPublish?: boolean;
 };
+type BulkAction = 'publish' | 'delete';
+type BulkTarget = {
+  action: BulkAction;
+  items: { id: string; version: number }[];
+};
+function productCount(n: number) {
+  const form =
+    n % 100 >= 11 && n % 100 <= 14
+      ? 'товаров'
+      : n % 10 === 1
+        ? 'товар'
+        : n % 10 >= 2 && n % 10 <= 4
+          ? 'товара'
+          : 'товаров';
+  return `${n} ${form}`;
+}
 type Draft = {
   name: string;
   brand: string;
@@ -72,11 +89,17 @@ export function AdminPanel({
     [search, setSearch] = useState(''),
     [category, setCategory] = useState(''),
     [publication, setPublication] = useState(''),
+    [photoFilter, setPhotoFilter] = useState('all'),
+    [selecting, setSelecting] = useState(false),
+    [selected, setSelected] = useState<string[]>([]),
+    [bulkTarget, setBulkTarget] = useState<BulkTarget | null>(null),
     [error, setError] = useState(''),
     [notice, setNotice] = useState(''),
     [loading, setLoading] = useState(false),
     [editing, setEditing] = useState<Product | null | undefined>(undefined),
     [draft, setDraft] = useState<Draft>(initial),
+    [stockTouched, setStockTouched] = useState(false),
+    [publicationTouched, setPublicationTouched] = useState(false),
     [uploading, setUploading] = useState(false),
     [manager, setManager] = useState(''),
     [kind, setKind] = useState('brands'),
@@ -127,7 +150,10 @@ export function AdminPanel({
       </section>
     );
   const open = (p?: Product) => {
+    const locallyManaged = p && data.sources?.[p.id]?.localStock;
     setEditing(p ?? null);
+    setStockTouched(false);
+    setPublicationTouched(false);
     setError('');
     setNotice('');
     setDraft(
@@ -137,13 +163,13 @@ export function AdminPanel({
             brand: p.brand,
             category: p.category,
             hasSizes: p.hasSizes,
-            quantity: String(p.stock[NO_SIZE] ?? 1),
+            quantity: String(p.stock[NO_SIZE] ?? (locallyManaged ? 0 : 1)),
             price: String(p.price),
             oldPrice: p.oldPrice ? String(p.oldPrice) : '',
             images: p.images,
             sizes: (p.hasSizes
               ? Object.entries(p.stock)
-              : [['M', 1] as [string, number]]
+              : [['M', locallyManaged ? 0 : 1] as [string, number]]
             ).map(([size, n]) => ({
               size,
               quantity: String(n),
@@ -154,6 +180,25 @@ export function AdminPanel({
         : { ...initial, images: [], sizes: [{ size: 'M', quantity: '1' }] },
     );
   };
+  const localSource = editing ? data.sources?.[editing.id] : undefined;
+  const localStock = Boolean(localSource?.localStock);
+  const stockLocked = Boolean(localSource && !localStock);
+  const draftStock = draft.hasSizes
+    ? Object.fromEntries(
+        draft.sizes.map((s) => [s.size.trim(), Number(s.quantity)]),
+      )
+    : { [NO_SIZE]: Number(draft.quantity) };
+  const autoPublish =
+    localStock &&
+    stockTouched &&
+    data.localAutoPublish === true &&
+    (!localSource?.hidden || editing?.stockConfirmed === false) &&
+    !localSource?.archived &&
+    draft.category.trim() !== 'Без категории' &&
+    Boolean(draft.category.trim()) &&
+    draft.images.length > 0 &&
+    Object.values(draftStock).some((n) => n > 0);
+  const publishDraft = draft.published || (!publicationTouched && autoPublish);
   const save = async (e: FormEvent) => {
     e.preventDefault();
     if (uploading || loading) return;
@@ -169,11 +214,9 @@ export function AdminPanel({
       ...rest,
       price: Number(price),
       ...(oldPrice ? { oldPrice: Number(oldPrice) } : {}),
-      stock: draft.hasSizes
-        ? Object.fromEntries(
-            sizes.map((s) => [s.size.trim(), Number(s.quantity)]),
-          )
-        : { [NO_SIZE]: Number(quantity) },
+      stock: draftStock,
+      published: publishDraft,
+      ...(localStock && stockTouched ? { stockConfirmed: true } : {}),
       ...(editing ? { version: editing.version } : {}),
     };
     if (
@@ -222,7 +265,9 @@ export function AdminPanel({
   const priceControl = (p: Product) =>
     data.sources?.[p.id] ? (
       <p className="notice">
-        СБИС · Цена и остатки обновляются автоматически
+        {data.sources[p.id].localStock
+          ? 'СБИС · Цена обновляется автоматически, наличие управляется вручную'
+          : 'СБИС · Цена и остатки обновляются автоматически'}
         {data.sources[p.id].issue ? ` · ${data.sources[p.id].issue}` : ''}
       </p>
     ) : (
@@ -248,6 +293,11 @@ export function AdminPanel({
         .toLowerCase()
         .includes(search.toLowerCase()) &&
       (!category || p.category === category) &&
+      (tab !== 'Товары' ||
+        photoFilter === 'all' ||
+        (photoFilter === 'with'
+          ? p.images.length > 0
+          : p.images.length === 0)) &&
       (!publication ||
         (publication === 'published'
           ? p.published
@@ -257,6 +307,50 @@ export function AdminPanel({
               ? p.isDemo
               : p.availability === 'sold_out')),
   );
+  const picked = list.filter((p) => selected.includes(p.id));
+  const unpublished = data.products.filter((p) => !p.published);
+  const resetSelection = () => {
+    setSelected([]);
+    setBulkTarget(null);
+  };
+  const prepareBulk = (action: BulkAction, products: Product[]) => {
+    if (!products.length) return;
+    setBulkTarget({
+      action,
+      items: products.map(({ id, version }) => ({ id, version })),
+    });
+  };
+  const applyBulk = async () => {
+    if (!bulkTarget || loading) return;
+    const target = bulkTarget;
+    if (target.items.length > 2000) {
+      setError('Выберите не более 2000 товаров за одну операцию.');
+      return;
+    }
+    let message = '';
+    const ok = await run(async () => {
+      const result = await api<{
+        done: number;
+        skipped: Record<string, number>;
+      }>('/api/admin/products/bulk', {
+        method: 'POST',
+        body: JSON.stringify(target),
+      });
+      message = `${target.action === 'publish' ? 'Опубликовано' : 'Удалено'}: ${result.done}`;
+      const skipped = Object.entries(result.skipped);
+      if (skipped.length)
+        message +=
+          '. Пропущено: ' +
+          skipped.map(([reason, count]) => `${reason} — ${count}`).join(', ');
+    });
+    if (ok) {
+      setNotice(message);
+      resetSelection();
+      setSelecting(false);
+    } else {
+      setBulkTarget(null);
+    }
+  };
   return (
     <section className="admin">
       {processingPhoto && (
@@ -307,6 +401,8 @@ export function AdminPanel({
                   className={tab === t ? 'selected' : ''}
                   onClick={() => {
                     setTab(t);
+                    setSelecting(false);
+                    resetSelection();
                     setError('');
                     setNotice('');
                   }}
@@ -471,6 +567,7 @@ export function AdminPanel({
                 min="1"
                 max="100000000"
                 value={draft.price}
+                readOnly={Boolean(localSource)}
                 onChange={(e) => setDraft({ ...draft, price: e.target.value })}
               />
             </label>
@@ -481,6 +578,7 @@ export function AdminPanel({
                 min="1"
                 max="100000000"
                 value={draft.oldPrice}
+                readOnly={Boolean(localSource)}
                 onChange={(e) =>
                   setDraft({ ...draft, oldPrice: e.target.value })
                 }
@@ -492,9 +590,11 @@ export function AdminPanel({
             <input
               type="checkbox"
               checked={draft.hasSizes}
-              onChange={(e) =>
-                setDraft({ ...draft, hasSizes: e.target.checked })
-              }
+              disabled={stockLocked}
+              onChange={(e) => {
+                if (localStock) setStockTouched(true);
+                setDraft({ ...draft, hasSizes: e.target.checked });
+              }}
             />
             У товара есть размеры
           </label>
@@ -507,9 +607,11 @@ export function AdminPanel({
                 min="0"
                 max="99999"
                 value={draft.quantity}
-                onChange={(e) =>
-                  setDraft({ ...draft, quantity: e.target.value })
-                }
+                readOnly={stockLocked}
+                onChange={(e) => {
+                  if (localStock) setStockTouched(true);
+                  setDraft({ ...draft, quantity: e.target.value });
+                }}
               />
             </label>
           )}
@@ -524,6 +626,7 @@ export function AdminPanel({
                       required
                       maxLength={24}
                       value={s.size}
+                      readOnly={stockLocked}
                       onChange={(e) =>
                         setDraft((d) => ({
                           ...d,
@@ -542,7 +645,9 @@ export function AdminPanel({
                       min="0"
                       max="99999"
                       value={s.quantity}
-                      onChange={(e) =>
+                      readOnly={stockLocked}
+                      onChange={(e) => {
+                        if (localStock) setStockTouched(true);
                         setDraft((d) => ({
                           ...d,
                           sizes: d.sizes.map((x, i) =>
@@ -550,14 +655,14 @@ export function AdminPanel({
                               ? { ...x, quantity: e.target.value }
                               : x,
                           ),
-                        }))
-                      }
+                        }));
+                      }}
                     />
                   </label>
                   <button
                     type="button"
                     aria-label={`Удалить размер ${index + 1}`}
-                    disabled={draft.sizes.length === 1}
+                    disabled={stockLocked || draft.sizes.length === 1}
                     onClick={() =>
                       setDraft((d) => ({
                         ...d,
@@ -571,11 +676,14 @@ export function AdminPanel({
               ))}
               <button
                 type="button"
-                disabled={draft.sizes.length >= 30}
+                disabled={stockLocked || draft.sizes.length >= 30}
                 onClick={() =>
                   setDraft((d) => ({
                     ...d,
-                    sizes: [...d.sizes, { size: '', quantity: '1' }],
+                    sizes: [
+                      ...d.sizes,
+                      { size: '', quantity: localStock ? '0' : '1' },
+                    ],
                   }))
                 }
               >
@@ -583,13 +691,25 @@ export function AdminPanel({
               </button>
             </>
           )}
+          {localStock &&
+            editing?.stockConfirmed === false &&
+            (stockTouched ? (
+              <p className="notice">
+                Введённое наличие будет подтверждено при сохранении.
+              </p>
+            ) : (
+              <button type="button" onClick={() => setStockTouched(true)}>
+                Подтвердить введённое наличие
+              </button>
+            ))}
           <label className="check">
             <input
               type="checkbox"
-              checked={draft.published}
-              onChange={(e) =>
-                setDraft({ ...draft, published: e.target.checked })
-              }
+              checked={publishDraft}
+              onChange={(e) => {
+                setPublicationTouched(true);
+                setDraft({ ...draft, published: e.target.checked });
+              }}
             />
             Опубликовать в каталоге
           </label>
@@ -604,7 +724,7 @@ export function AdminPanel({
           <button
             className="primary"
             disabled={
-              loading || uploading || (draft.published && !draft.images.length)
+              loading || uploading || (publishDraft && !draft.images.length)
             }
           >
             {loading ? 'Сохраняем…' : 'Сохранить товар'}
@@ -619,7 +739,10 @@ export function AdminPanel({
                   aria-label="Поиск в админ-панели"
                   placeholder="Поиск, артикул, бренд"
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    resetSelection();
+                  }}
                 />
                 <button
                   aria-label="Обновить ассортимент"
@@ -634,7 +757,10 @@ export function AdminPanel({
                 <select
                   aria-label="Категория в админ-панели"
                   value={category}
-                  onChange={(e) => setCategory(e.target.value)}
+                  onChange={(e) => {
+                    setCategory(e.target.value);
+                    resetSelection();
+                  }}
                 >
                   <option value="">Все категории</option>
                   {data.categories.map((c) => (
@@ -644,7 +770,10 @@ export function AdminPanel({
                 <select
                   aria-label="Статус товара"
                   value={publication}
-                  onChange={(e) => setPublication(e.target.value)}
+                  onChange={(e) => {
+                    setPublication(e.target.value);
+                    resetSelection();
+                  }}
                 >
                   <option value="">Все статусы</option>
                   <option value="published">В каталоге</option>
@@ -654,9 +783,153 @@ export function AdminPanel({
                 </select>
               </div>
               {tab === 'Товары' && (
-                <button className="primary" onClick={() => open()}>
-                  Добавить товар
-                </button>
+                <div className="admin-bulk">
+                  <div
+                    className="admin-photo-filter"
+                    role="group"
+                    aria-label="Фотографии товаров"
+                  >
+                    {[
+                      ['all', 'Все товары', data.products.length],
+                      [
+                        'with',
+                        'С фото',
+                        data.products.filter((p) => p.images.length > 0).length,
+                      ],
+                      [
+                        'without',
+                        'Без фото',
+                        data.products.filter((p) => !p.images.length).length,
+                      ],
+                    ].map(([value, name, count]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        aria-pressed={photoFilter === value}
+                        onClick={() => {
+                          setPhotoFilter(String(value));
+                          resetSelection();
+                        }}
+                      >
+                        {name}
+                        <span>{count}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {!selecting ? (
+                    <>
+                      <button className="primary" onClick={() => open()}>
+                        Добавить товар
+                      </button>
+                      <div className="admin-bulk-grid">
+                        <button
+                          disabled={loading || !list.length}
+                          onClick={() => {
+                            resetSelection();
+                            setSelecting(true);
+                          }}
+                        >
+                          Выбрать товары
+                        </button>
+                        <button
+                          disabled={loading || !unpublished.length}
+                          onClick={() => prepareBulk('publish', unpublished)}
+                        >
+                          Опубликовать все
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="admin-selection-heading">
+                        <strong>Выбрано: {picked.length}</strong>
+                        <button
+                          onClick={() => {
+                            setSelecting(false);
+                            resetSelection();
+                          }}
+                        >
+                          Отмена
+                        </button>
+                      </div>
+                      <div className="admin-bulk-grid">
+                        <button
+                          disabled={loading || !list.length}
+                          onClick={() => {
+                            setBulkTarget(null);
+                            setSelected(
+                              picked.length === list.length
+                                ? []
+                                : list.map((p) => p.id),
+                            );
+                          }}
+                        >
+                          {picked.length === list.length && list.length
+                            ? 'Снять выделение'
+                            : 'Выбрать все показанные'}
+                        </button>
+                        <button
+                          disabled={loading || !picked.length}
+                          onClick={() => prepareBulk('publish', picked)}
+                        >
+                          Опубликовать выбранные
+                        </button>
+                        <button
+                          className="admin-danger"
+                          disabled={loading || !picked.length}
+                          onClick={() => prepareBulk('delete', picked)}
+                        >
+                          Удалить выбранные
+                        </button>
+                        <button
+                          className="admin-danger"
+                          disabled={loading || !data.products.length}
+                          onClick={() => prepareBulk('delete', data.products)}
+                        >
+                          Удалить все товары
+                        </button>
+                      </div>
+                    </>
+                  )}
+                  {bulkTarget && (
+                    <div
+                      className="admin-bulk-confirm"
+                      role="group"
+                      aria-label="Подтверждение массового действия"
+                    >
+                      <strong>
+                        {bulkTarget.action === 'delete'
+                          ? 'Удалить'
+                          : 'Опубликовать'}{' '}
+                        {productCount(bulkTarget.items.length)}?
+                      </strong>
+                      <p>
+                        {bulkTarget.action === 'delete'
+                          ? 'Товары исчезнут из нашей витрины. В СБИС данные останутся.'
+                          : 'Без фото, категории или подтверждённого наличия товары останутся скрытыми.'}
+                      </p>
+                      <button
+                        className={
+                          bulkTarget.action === 'delete'
+                            ? 'admin-danger'
+                            : 'primary'
+                        }
+                        disabled={loading}
+                        onClick={() => void applyBulk()}
+                      >
+                        {bulkTarget.action === 'delete'
+                          ? 'Подтвердить удаление'
+                          : 'Подтвердить публикацию'}
+                      </button>
+                      <button
+                        disabled={loading}
+                        onClick={() => setBulkTarget(null)}
+                      >
+                        Отмена действия
+                      </button>
+                    </div>
+                  )}
+                </div>
               )}
               {tab === 'Наличие' &&
                 list.some(
@@ -746,8 +1019,28 @@ export function AdminPanel({
                     }
                   />
                 ) : (
-                  <article className="admin-card product-admin-card" key={p.id}>
+                  <article
+                    className={`admin-card product-admin-card${selecting && selected.includes(p.id) ? ' admin-card-selected' : ''}`}
+                    key={p.id}
+                  >
                     <div className="row">
+                      {selecting && (
+                        <label className="admin-item-select">
+                          <input
+                            type="checkbox"
+                            aria-label={`Выбрать ${p.sku}`}
+                            checked={selected.includes(p.id)}
+                            onChange={(e) => {
+                              setBulkTarget(null);
+                              setSelected((ids) =>
+                                e.target.checked
+                                  ? [...ids, p.id]
+                                  : ids.filter((id) => id !== p.id),
+                              );
+                            }}
+                          />
+                        </label>
+                      )}
                       <ProductImage
                         style={{
                           width: 64,
@@ -779,65 +1072,68 @@ export function AdminPanel({
                             : data.sources?.[p.id]
                               ? 'СБИС'
                               : 'Вручную'}
+                          {!p.images.length && ' · Без фото'}
                         </p>
                       </div>
                     </div>
-                    <div className="row">
-                      <button onClick={() => open(p)}>Редактировать</button>
-                      <details className="admin-more">
-                        <summary
-                          aria-label={`Дополнительные действия: ${p.name}`}
-                        >
-                          ⋯
-                        </summary>
-                        <div className="admin-more-menu">
-                          <button
-                            disabled={loading}
-                            onClick={() => {
-                              const {
-                                id,
-                                sku,
-                                sizes,
-                                availability,
-                                createdAt,
-                                updatedAt,
-                                ...input
-                              } = p;
-                              void run(() =>
-                                api(`/api/admin/products/${p.id}`, {
-                                  method: 'PUT',
-                                  body: JSON.stringify({
-                                    ...input,
-                                    published: !p.published,
-                                  }),
-                                }),
-                              );
-                            }}
+                    {!selecting && (
+                      <div className="row">
+                        <button onClick={() => open(p)}>Редактировать</button>
+                        <details className="admin-more">
+                          <summary
+                            aria-label={`Дополнительные действия: ${p.name}`}
                           >
-                            {p.published ? 'Скрыть' : 'Опубликовать'}
-                          </button>
-                          <button
-                            disabled={loading}
-                            onClick={() => {
-                              if (window.confirm(`Удалить «${p.name}»?`))
-                                void run(
-                                  () =>
-                                    api(`/api/admin/products/${p.id}`, {
-                                      method: 'DELETE',
-                                      body: JSON.stringify({
-                                        version: p.version,
-                                      }),
+                            ⋯
+                          </summary>
+                          <div className="admin-more-menu">
+                            <button
+                              disabled={loading}
+                              onClick={() => {
+                                const {
+                                  id,
+                                  sku,
+                                  sizes,
+                                  availability,
+                                  createdAt,
+                                  updatedAt,
+                                  ...input
+                                } = p;
+                                void run(() =>
+                                  api(`/api/admin/products/${p.id}`, {
+                                    method: 'PUT',
+                                    body: JSON.stringify({
+                                      ...input,
+                                      published: !p.published,
                                     }),
-                                  'Товар удалён',
+                                  }),
                                 );
-                            }}
-                          >
-                            Удалить
-                          </button>
-                        </div>
-                      </details>
-                    </div>
-                    {priceControl(p)}
+                              }}
+                            >
+                              {p.published ? 'Скрыть' : 'Опубликовать'}
+                            </button>
+                            <button
+                              disabled={loading}
+                              onClick={() => {
+                                if (window.confirm(`Удалить «${p.name}»?`))
+                                  void run(
+                                    () =>
+                                      api(`/api/admin/products/${p.id}`, {
+                                        method: 'DELETE',
+                                        body: JSON.stringify({
+                                          version: p.version,
+                                        }),
+                                      }),
+                                    'Товар удалён',
+                                  );
+                              }}
+                            >
+                              Удалить
+                            </button>
+                          </div>
+                        </details>
+                      </div>
+                    )}
+                    {!selecting && priceControl(p)}
                   </article>
                 ),
               )}

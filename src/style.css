@@ -2399,6 +2399,85 @@ header {
   min-width: 0;
   font-size: 13px;
 }
+.admin-bulk {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.admin-bulk .primary {
+  margin-top: 0;
+}
+.admin-photo-filter,
+.admin-bulk-grid {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.admin-photo-filter {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.admin .admin-bulk button {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+  height: auto;
+  padding: 10px 6px;
+}
+.admin-photo-filter button {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+}
+.admin-photo-filter button span {
+  font-size: 12px;
+  opacity: 0.75;
+}
+.admin-photo-filter button[aria-pressed='true'] {
+  color: #111;
+  background: #fff;
+}
+.admin-selection-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.admin-bulk-confirm {
+  display: grid;
+  gap: 10px;
+  border: 1px solid var(--us-line-strong);
+  border-radius: var(--us-radius-card);
+  padding: 12px;
+  background: var(--surface);
+}
+.admin-bulk-confirm p {
+  margin: 0;
+  color: #aaa;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.admin .admin-danger {
+  color: #ff9a9a;
+  border-color: #783e3e;
+}
+.admin .admin-item-select {
+  flex: 0 0 36px;
+  min-height: 44px;
+  align-self: center;
+  margin: 0;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.admin .admin-item-select input {
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+}
+.admin .admin-card-selected {
+  border-color: #eee;
+}
 .product-admin-card .row:first-child {
   flex-wrap: nowrap;
   align-items: start;

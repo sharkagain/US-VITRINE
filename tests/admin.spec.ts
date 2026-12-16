@@ -10,6 +10,175 @@ test.beforeEach(async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
 });
 
+test('локальное наличие из редактора и массовые действия на экране 320px', async ({
+  page,
+}, testInfo) => {
+  const auth = await page.request.post('/api/auth/telegram', {
+    data: { initData: testInitData() },
+  });
+  expect(auth.ok()).toBe(true);
+  const p = {
+    id: 'bulk-photo',
+    sku: 'US-TESTPHOTO',
+    name: 'Товар с фото',
+    brand: 'Бренд',
+    category: 'Одежда',
+    price: 1000,
+    images: ['/images/coat.jpg'],
+    hasSizes: true,
+    sizes: ['L'],
+    stock: { L: 0 },
+    stockConfirmed: false,
+    published: false,
+    isDemo: false,
+    availability: 'sold_out',
+    version: 1,
+  };
+  const missing = {
+    ...p,
+    id: 'bulk-missing',
+    sku: 'US-TESTMISSING',
+    name: 'Товар без фото',
+    images: [] as string[],
+  };
+  let products = [p, missing];
+  const requests: {
+    action: string;
+    items: { id: string; version: number }[];
+  }[] = [];
+  await page.route('**/api/admin/products**', async (route) => {
+    const request = route.request();
+    if (request.method() === 'GET') {
+      return route.fulfill({
+        json: {
+          products,
+          categories: ['Одежда'],
+          brands: ['Бренд'],
+          manager: 'test_manager',
+          localAutoPublish: true,
+          sources: Object.fromEntries(
+            products.map((x) => [
+              x.id,
+              {
+                source: 'saby',
+                localStock: true,
+                hidden: 0,
+                archived: 0,
+                issue: null,
+              },
+            ]),
+          ),
+        },
+      });
+    }
+    if (request.method() === 'PUT') {
+      const body = request.postDataJSON();
+      expect(body).toMatchObject({
+        stock: { L: 1 },
+        stockConfirmed: true,
+        published: true,
+        version: 1,
+      });
+      products = [
+        { ...p, ...body, version: 2, availability: 'available' },
+        missing,
+      ];
+      return route.fulfill({ json: products[0] });
+    }
+    const body = request.postDataJSON();
+    requests.push(body);
+    if (body.action === 'delete')
+      products = products.filter(
+        (item) => !body.items.some((x: { id: string }) => x.id === item.id),
+      );
+    return route.fulfill({ json: { done: body.items.length, skipped: {} } });
+  });
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto('/#admin');
+  await expect(page.locator('.product-admin-card')).toHaveCount(2);
+  await page.getByRole('button', { name: /^С фото/ }).click();
+  await expect(page.locator('.product-admin-card')).toHaveCount(1);
+  await page
+    .getByRole('button', { name: 'Редактировать', exact: true })
+    .click();
+  await page.getByLabel('Количество', { exact: true }).fill('1');
+  await expect(page.getByLabel('Опубликовать в каталоге')).toBeChecked();
+  await page
+    .getByRole('button', { name: 'Сохранить товар', exact: true })
+    .click();
+  await expect(page.getByText('Товар сохранён', { exact: true })).toBeVisible();
+  await page
+    .getByRole('button', { name: 'Опубликовать все', exact: true })
+    .click();
+  await expect(page.getByText('Опубликовать 1 товар?')).toBeVisible();
+  await page
+    .getByRole('button', { name: 'Отмена действия', exact: true })
+    .click();
+  await page.getByRole('button', { name: /^Без фото/ }).click();
+  await expect(page.locator('.product-admin-card')).toHaveCount(1);
+  await page
+    .getByRole('button', { name: 'Выбрать товары', exact: true })
+    .click();
+  await page
+    .getByRole('button', { name: 'Выбрать все показанные', exact: true })
+    .click();
+  await expect(page.getByLabel('Выбрать US-TESTMISSING')).toBeChecked();
+  await page
+    .getByRole('button', { name: 'Опубликовать выбранные', exact: true })
+    .click();
+  await expect(page.getByText('Опубликовать 1 товар?')).toBeVisible();
+  await page
+    .getByRole('button', { name: 'Отмена действия', exact: true })
+    .click();
+  await page
+    .getByRole('button', { name: 'Удалить все товары', exact: true })
+    .click();
+  await expect(page.getByText('Удалить 2 товара?')).toBeVisible();
+  await page
+    .getByRole('button', { name: 'Отмена действия', exact: true })
+    .click();
+  await page
+    .getByRole('button', { name: 'Удалить выбранные', exact: true })
+    .click();
+  await expect(
+    page.getByRole('button', { name: 'Подтвердить удаление', exact: true }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  expect(
+    await page.locator('.admin-bulk-grid button').evaluateAll((buttons) => {
+      const boxes = buttons.map((button) => button.getBoundingClientRect());
+      return boxes.every((a, i) =>
+        boxes.every(
+          (b, j) =>
+            i === j ||
+            a.right <= b.left ||
+            b.right <= a.left ||
+            a.bottom <= b.top ||
+            b.bottom <= a.top,
+        ),
+      );
+    }),
+  ).toBe(true);
+  await page.screenshot({
+    path: testInfo.outputPath('bulk-mobile-320.png'),
+    fullPage: true,
+  });
+  expect(requests).toHaveLength(0);
+  await page
+    .getByRole('button', { name: 'Подтвердить удаление', exact: true })
+    .click();
+  await expect(page.getByText('Удалено: 1', { exact: true })).toBeVisible();
+  expect(requests).toEqual([
+    { action: 'delete', items: [{ id: missing.id, version: 1 }] },
+  ]);
+  await page.getByRole('button', { name: /^Все товары/ }).click();
+  await expect(page.locator('.product-admin-card')).toHaveCount(1);
+});
+
 test('гость не может открыть управление или отправить административный запрос', async ({
   page,
 }) => {
