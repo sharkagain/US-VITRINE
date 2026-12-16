@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { analyticsSources } from '../shared/analytics';
 import { NO_SIZE } from '../shared/types';
 z.config(z.locales.ru());
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -68,6 +69,7 @@ export const productInput = z
   );
 export const quoteInput = z
   .object({
+    source: z.enum(analyticsSources).optional(),
     items: z
       .array(
         z
