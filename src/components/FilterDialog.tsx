@@ -84,9 +84,14 @@ export function FilterDialog({
         >
           <option value="">Все размеры</option>
           {[
-            ...new Set(
-              products.flatMap((p) => (p.hasSizes ? p.sizes : [NO_SIZE])),
-            ),
+            ...new Set([
+              ...products.flatMap((p) =>
+                (p.hasSizes ? p.sizes : [NO_SIZE]).filter(
+                  (s) => p.availability === 'available' && p.stock[s] > 0,
+                ),
+              ),
+              ...(draft.size ? [draft.size] : []),
+            ]),
           ].map((s) => (
             <option key={s}>{s}</option>
           ))}

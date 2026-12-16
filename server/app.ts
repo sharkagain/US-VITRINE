@@ -256,7 +256,7 @@ export function createApp(config: Config) {
       .object({ query: z.string().max(300).optional() })
       .strict()
       .parse(req.body);
-    const message = `Здравствуйте! Хочу заказать товар через ВИТРИНА US${query?.trim() ? `\nПоисковый запрос: ${query.trim()}` : ''}`;
+    const message = `Здравствуйте! Хочу заказать товар через ВИТРИНА US?${query?.trim() ? `\nПоисковый запрос: ${query.trim()}` : ''}`;
     res.json({
       message,
       url: managerLink(store.setting('manager', config.manager), message),
@@ -381,7 +381,7 @@ export function createApp(config: Config) {
         });
       const manager = store.setting('manager', config.manager);
       const isDemo = items.some((i) => store.get(i.id)?.isDemo);
-      let message = `Здравствуйте! Хочу оформить заказ ВИТРИНА US${isDemo ? ' (демонстрационный каталог)' : ''}:\n\n${lines.join('\n\n')}\n\nИтого: ${total.toLocaleString('ru-RU')} ₽\nПодскажите, пожалуйста, наличие, оплату и доставку.`;
+      let message = `Здравствуйте! Хочу оформить заказ ВИТРИНА US?${isDemo ? ' (демонстрационный каталог)' : ''}:\n\n${lines.join('\n\n')}\n\nИтого: ${total.toLocaleString('ru-RU')} ₽\nПодскажите, пожалуйста, наличие, оплату и доставку.`;
       if (req.path.endsWith('/checkout') && issues.length === 0 && manager) {
         store.purgeSnapshots();
         const id = randomBytes(32).toString('hex');
@@ -401,7 +401,7 @@ export function createApp(config: Config) {
         const link = resourceLink(base, config.botUsername, 'order', id);
         message = orderMessage(
           manager,
-          `Здравствуйте! Хочу оформить заказ ВИТРИНА US${isDemo ? ' (демонстрационный каталог)' : ''}:`,
+          `Здравствуйте! Хочу оформить заказ ВИТРИНА US?${isDemo ? ' (демонстрационный каталог)' : ''}:`,
           lines,
           `Итого: ${total.toLocaleString('ru-RU')} ₽\nЗаявка: ${link}\nНаличие, оплату и доставку согласуем с менеджером. Заявка не резервирует товар.`,
         );
@@ -429,7 +429,7 @@ export function createApp(config: Config) {
     if (size && p.hasSizes && !Object.hasOwn(p.stock, size))
       return res.status(400).json({ error: 'Размер не найден' });
     const manager = store.setting('manager', config.manager);
-    const message = `Здравствуйте! Хочу узнать детали о товаре ВИТРИНА US${p.isDemo ? ' (демо)' : ''}:\n${p.name} (${p.brand})\nАртикул: ${p.sku}\n${p.hasSizes ? (size ? `Размер: ${size}\n` : '') : 'Без размера\n'}Цена: ${p.price.toLocaleString('ru-RU')} ₽\n${resourceLink(base, config.botUsername, 'product', p.id, p.isDemo)}`;
+    const message = `Здравствуйте! Хочу узнать детали о товаре ВИТРИНА US?${p.isDemo ? ' (демо)' : ''}:\n${p.name} (${p.brand})\nАртикул: ${p.sku}\n${p.hasSizes ? (size ? `Размер: ${size}\n` : '') : 'Без размера\n'}Цена: ${p.price.toLocaleString('ru-RU')} ₽\n${resourceLink(base, config.botUsername, 'product', p.id, p.isDemo)}`;
     res.json({
       message,
       url: manager ? managerLink(manager, message) : null,

@@ -101,7 +101,7 @@ test('три входа под заказ, кодирование запроса
     new URL(
       await page.evaluate(() => (window as any).links[0]),
     ).searchParams.get('text'),
-  ).toBe('Здравствуйте! Хочу заказать товар через ВИТРИНА US');
+  ).toBe('Здравствуйте! Хочу заказать товар через ВИТРИНА US?');
   await page.getByLabel('Поиск товаров').fill('модель & + #42 🖤');
   await expect(
     page.getByRole('heading', { name: 'Не нашли нужный товар?' }),

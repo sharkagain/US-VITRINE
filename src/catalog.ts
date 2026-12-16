@@ -126,7 +126,7 @@ export function total(items: CartItem[], products = demoProducts) {
 }
 export function orderText(items: CartItem[]) {
   return [
-    'Здравствуйте! Хочу уточнить заказ VITRINA US (демонстрационный каталог):',
+    'Здравствуйте! Хочу уточнить заказ ВИТРИНА US? (демонстрационный каталог):',
     ...items.map((i) => {
       const p = demoProducts.find((p) => p.id === i.id)!;
       return `${p.brand} ${p.name} [${p.id}], размер ${i.size}, ${i.quantity} шт. — ${money(p.price * i.quantity)}`;
@@ -137,4 +137,52 @@ export function orderText(items: CartItem[]) {
 }
 export function managerUrl(username: string, items: CartItem[]) {
   return `https://t.me/${username}?text=${encodeURIComponent(orderText(items))}`;
+}
+
+// Saby folders and product types share a flat field. Keep the specific type
+// and also include known clothing types in the public clothing section.
+const clothingTypes = new Set([
+  'ветровки',
+  'зип-худи',
+  'куртки',
+  'лонгсливы',
+  'поло',
+  'рубашки',
+  'свитшоты',
+  'футболки',
+  'худи',
+  'штаны',
+  'брюки',
+  'джинсы',
+  'шорты',
+  'свитеры',
+  'пуховики',
+  'пальто',
+  'толстовки',
+  'кардиганы',
+  'жилеты',
+]);
+export function matchesCategory(p: Product, category: string) {
+  return (
+    category === 'Всё' ||
+    p.category === category ||
+    (category === 'SALE' && !!p.oldPrice) ||
+    (category === 'Одежда' &&
+      clothingTypes.has(p.category.trim().toLowerCase()))
+  );
+}
+export function storefrontCategories(products: Product[]) {
+  const values = new Set(products.map((p) => p.category));
+  const result = [
+    'Всё',
+    ...['Обувь', 'Одежда', 'Аксессуары'].filter((c) =>
+      products.some((p) => matchesCategory(p, c)),
+    ),
+  ];
+  for (const c of [...values].sort((a, b) => a.localeCompare(b, 'ru'))) {
+    if (c && !result.includes(c) && c !== 'Без категории' && c !== 'SALE')
+      result.push(c);
+  }
+  if (products.some((p) => matchesCategory(p, 'SALE'))) result.push('SALE');
+  return result;
 }

@@ -11,6 +11,10 @@ test('US V2: подписи навигации и геометрия на вос
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/');
   await expect(page.locator('.product-card')).toHaveCount(8);
+  await expect(page.locator('.logo-us')).toHaveText('US?');
+  await expect(
+    page.getByRole('button', { name: 'ВИТРИНА US?', exact: true }),
+  ).toBeVisible();
   await mkdir('docs/screenshots/v2', { recursive: true });
   for (const width of [320, 360, 375, 390, 393, 402, 414, 430]) {
     await page.setViewportSize({ width, height: 852 });
@@ -109,4 +113,56 @@ test('US V2: Telegram safe area, viewport/keyboard и отказ fullscreen', as
       .locator('.logo-us')
       .evaluate((el) => getComputedStyle(el).animationPlayState),
   ).toBe('paused');
+});
+
+test('Размер в наличии, поиск по артикулу и ограниченная задержка длинной ленты', async ({
+  page,
+}) => {
+  await page.route('https://telegram.org/js/telegram-web-app.js', (r) =>
+    r.abort(),
+  );
+  await page.route('**/api/catalog?mode=demo', async (r) => {
+    const response = await r.fetch();
+    const data = await response.json();
+    const sample = data.products.find((p: { hasSizes: boolean }) => p.hasSizes);
+    data.products = Array.from({ length: 32 }, (_, i) => ({
+      ...sample,
+      category: 'Свитшоты',
+      oldPrice: undefined,
+      id: 'audit-' + i,
+      sku: 'US-' + (100000 + i),
+      sizes: ['M', 'L', 'XL'],
+      stock: { M: 1, L: i === 1 ? 1 : 0, XL: 0 },
+    }));
+    await r.fulfill({ response, json: data });
+  });
+  await page.goto('/');
+  const cards = page.locator('.product-card');
+  await expect(cards).toHaveCount(32);
+  await expect(
+    page.getByRole('button', { name: 'SALE', exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Обувь', exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole('button', { name: 'Одежда', exact: true }).click();
+  await expect(cards).toHaveCount(32);
+  await page.getByRole('button', { name: 'Свитшоты', exact: true }).click();
+  await expect(cards).toHaveCount(32);
+  expect(
+    await cards
+      .last()
+      .evaluate((e) => parseFloat(getComputedStyle(e).animationDelay)),
+  ).toBeLessThanOrEqual(0.2);
+  const search = page.getByLabel('Поиск товаров');
+  await search.fill('us-100000');
+  await expect(cards).toHaveCount(1);
+  await search.clear();
+  await page.getByRole('button', { name: 'Фильтры', exact: true }).click();
+  const sizes = page.getByLabel('Размер', { exact: true });
+  await expect(sizes.locator('option[value="XL"]')).toHaveCount(0);
+  await sizes.selectOption('L');
+  await page.getByRole('button', { name: 'Показать товары' }).click();
+  await expect(cards).toHaveCount(1);
+  await expect(cards.locator('.sizes')).toHaveText('M · L');
 });

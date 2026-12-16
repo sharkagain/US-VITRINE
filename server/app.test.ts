@@ -699,7 +699,7 @@ describe('публичные заявки и прямой диалог мене�
     const url = new URL(result.body.url);
     expect(url.pathname).toBe('/usmanagerus');
     expect(url.searchParams.get('text')).toBe(
-      `Здравствуйте! Хочу заказать товар через ВИТРИНА US\nПоисковый запрос: ${query}`,
+      `Здравствуйте! Хочу заказать товар через ВИТРИНА US?\nПоисковый запрос: ${query}`,
     );
     await request(app)
       .post('/api/contact')

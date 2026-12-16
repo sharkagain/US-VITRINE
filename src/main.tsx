@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import {
   money,
+  matchesCategory,
+  storefrontCategories,
   total,
   managerUrl,
   orderText,
@@ -70,8 +72,7 @@ function App() {
       ? 'demo'
       : 'commercial',
   );
-  const { products, status, retry, settings, categories, loadedMode } =
-    useCatalog(mode);
+  const { products, status, retry, settings, loadedMode } = useCatalog(mode);
   const managerConfigured = isManagerConfigured(settings.manager);
   const [quote, setQuote] = useState<Quote | null>(null),
     [checking, setChecking] = useState(false);
@@ -245,16 +246,17 @@ function App() {
     .filter(
       (p) =>
         (view !== 'Избранное' || favorites.includes(p.id)) &&
-        (category === 'Всё' ||
-          (category === 'SALE' && !!p.oldPrice) ||
-          p.category === category) &&
-        `${p.brand} ${p.name}`
+        matchesCategory(p, category) &&
+        `${p.brand} ${p.name} ${p.sku}`
           .toLowerCase()
           .includes(query.trim().toLowerCase()) &&
         (!brand || p.brand === brand) &&
         (!sizeFilter ||
-          p.sizes.includes(sizeFilter) ||
-          (!p.hasSizes && sizeFilter === NO_SIZE)) &&
+          (p.availability === 'available' &&
+            p.stock[sizeFilter] > 0 &&
+            (p.hasSizes
+              ? p.sizes.includes(sizeFilter)
+              : sizeFilter === NO_SIZE))) &&
         p.price <= price,
     )
     .sort((a, b) =>
@@ -400,7 +402,11 @@ function App() {
         settings.winterSnow !== false && <Snowfall />}
       {view !== 'Управление' && (
         <header>
-          <button className="wordmark" onClick={() => navigate('Каталог')}>
+          <button
+            className="wordmark"
+            aria-label="ВИТРИНА US?"
+            onClick={() => navigate('Каталог')}
+          >
             <Wordmark />
           </button>
 
@@ -461,11 +467,7 @@ function App() {
               </button>
             </div>
             <div className="category-row">
-              {[
-                'Всё',
-                ...new Set(['Обувь', 'Одежда', 'Аксессуары', ...categories]),
-                'SALE',
-              ].map((c) => (
+              {storefrontCategories(products).map((c) => (
                 <button
                   key={c}
                   aria-pressed={category === c}
@@ -519,7 +521,7 @@ function App() {
                 <article
                   key={p.id}
                   className="product-card"
-                  style={{ animationDelay: `${index * 40}ms` }}
+                  style={{ animationDelay: `${Math.min(index, 4) * 40}ms` }}
                 >
                   <div className="product-visual">
                     <button
@@ -635,7 +637,7 @@ function App() {
               status === 'ready' &&
               filtered.length > 0 && (
                 <div className="sourcing-end">
-                  <span className="brand">ВИТРИНА US / ПОД ЗАКАЗ</span>
+                  <span className="brand">ВИТРИНА US? / ПОД ЗАКАЗ</span>
                   <h3>Любой бренд. Любая модель.</h3>
                   <p>
                     Не ограничивайтесь нашим ассортиментом. Найдём, выкупим и
@@ -914,14 +916,16 @@ function App() {
                 обсуждаются лично.
               </p>
             </details>
-            <details>
-              <summary>О демонстрационном каталоге</summary>
-              <p>
-                Только карточки с отметкой «Демо» являются демонстрационными и
-                не входят в реальный ассортимент. Наличие и стоимость
-                коммерческих товаров проверяются сервером перед оформлением.
-              </p>
-            </details>
+            {(settings.allowDemo || mode === 'demo') && (
+              <details>
+                <summary>О демонстрационном каталоге</summary>
+                <p>
+                  Только карточки с отметкой «Демо» являются демонстрационными и
+                  не входят в реальный ассортимент. Наличие и стоимость
+                  коммерческих товаров проверяются сервером перед оформлением.
+                </p>
+              </details>
+            )}
           </section>
         )}
         {view === 'Управление' && (

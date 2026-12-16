@@ -3,7 +3,7 @@ export function Wordmark() {
     <>
       <span className="logo-name">ВИТРИНА</span>
       <span className="logo-emblem">
-        <span className="logo-us">US</span>
+        <span className="logo-us">US?</span>
         <svg className="logo-star" viewBox="0 0 16 16" aria-hidden="true">
           <path
             fill="currentColor"

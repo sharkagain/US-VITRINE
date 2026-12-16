@@ -1631,7 +1631,7 @@ h2 {
   position: relative;
   display: inline-block;
   perspective: 160px;
-  width: 1.36em;
+  width: max-content;
 }
 .logo-us {
   display: inline-block;
