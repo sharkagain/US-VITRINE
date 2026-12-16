@@ -111,8 +111,21 @@ it('stores ordered captured frames, preserves the lead photo and refuses unsafe 
         .expect(200)
     ).body;
     expect(publicProduct.spin360).toEqual(payload);
+    const model = { ...payload, modelPhoto: true };
+    const marked = (
+      await put({ ...input, spin360: model, version: updated.version }).expect(
+        200,
+      )
+    ).body;
+    expect(
+      (
+        await request(app)
+          .get('/api/products/' + product.id)
+          .expect(200)
+      ).body.spin360,
+    ).toEqual(model);
     const cleared = (
-      await put({ ...input, spin360: null, version: updated.version }).expect(
+      await put({ ...input, spin360: null, version: marked.version }).expect(
         200,
       )
     ).body;

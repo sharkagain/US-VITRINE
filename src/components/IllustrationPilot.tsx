@@ -21,6 +21,7 @@ export default function IllustrationPilot(props: {
   launchRequest?: IllustrationLaunchRequest;
   profile?: ShapeProfile;
   confirmClosedJacket?: boolean;
+  onApproved?: (frames?: Blob[]) => void;
 }) {
   return <Pilot key={JSON.stringify(props.pair)} {...props} />;
 }
@@ -38,13 +39,19 @@ function Pilot({
   launchRequest,
   profile = 'sweatshirt',
   confirmClosedJacket = false,
+  onApproved,
 }: {
   pair: [string, string];
   trusted: boolean;
   launchRequest?: IllustrationLaunchRequest;
   profile?: ShapeProfile;
   confirmClosedJacket?: boolean;
+  onApproved?: (frames?: Blob[]) => void;
 }) {
+  const [approved, setApproved] = useState(false);
+  const output = useRef<Blob[]>([]);
+  const handler = useRef(onApproved);
+  handler.current = onApproved;
   const [front, back] = pair.map(localUrl);
   const automatic =
     launchRequest &&
@@ -99,7 +106,13 @@ function Pilot({
     urls.current = [];
     gesture.current = null;
   }, []);
-  useEffect(() => () => release(), [release]);
+  useEffect(
+    () => () => {
+      release();
+      handler.current?.();
+    },
+    [release],
+  );
   useEffect(() => {
     const src = frames[index];
     if (!src || index === visibleFrame) return;
@@ -121,6 +134,9 @@ function Pilot({
 
   const reset = useCallback(() => {
     release();
+    handler.current?.();
+    setApproved(false);
+    output.current = [];
     setFrames([]);
     setIndex(0);
     setVisibleFrame(0);
@@ -173,6 +189,7 @@ function Pilot({
             setError(data.error || 'Расчёт не завершён.');
             return;
           }
+          output.current = data.frames;
           urls.current = data.frames.map((blob) => URL.createObjectURL(blob));
           setMethod(data.method);
           setFrames(urls.current);
@@ -242,8 +259,9 @@ function Pilot({
     >
       <strong>3D-визуализация · Боковые стороны приблизительные</strong>
       <p>
-        Только для проверки. Ничего не сохраняется и не показывается
-        покупателям.
+        {onApproved
+          ? 'Без отметки ниже обзор останется только в редакторе.'
+          : 'Только для проверки. Ничего не сохраняется и не показывается покупателям.'}
       </p>
       {fromSupplier && <p>Перед и спинка с фото поставщика.</p>}
       <div className="illustration-originals">
@@ -322,6 +340,19 @@ function Pilot({
       {error && <p role="alert">{error} Исходные фото не изменились.</p>}
       {frames.length > 0 && (
         <>
+          {onApproved && (
+            <label className="illustration-confirm">
+              <input
+                type="checkbox"
+                checked={approved}
+                onChange={(e) => {
+                  setApproved(e.target.checked);
+                  onApproved(e.target.checked ? output.current : undefined);
+                }}
+              />{' '}
+              Добавить 3D-визуализацию при сохранении
+            </label>
+          )}
           <p className="illustration-mode">
             {method === 'estimated-volume'
               ? 'Объём оценён по двум фото; детали сбоку не подтверждены.'

@@ -1,7 +1,7 @@
 import { readFile, mkdir, cp, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { fileSha256 } from './file-hash';
 export async function restoreBackup(source: string, target: string) {
   const manifest = JSON.parse(
     await readFile(path.join(source, 'manifest.json'), 'utf8'),
@@ -14,9 +14,7 @@ export async function restoreBackup(source: string, target: string) {
       !/^uploads\/(?:[a-f0-9-]+\.webp|[a-f0-9]{64}-source\.bin)$/.test(file)
     )
       throw new Error('Недопустимый путь в резервной копии');
-    const actual = createHash('sha256')
-      .update(await readFile(path.join(source, file)))
-      .digest('hex');
+    const actual = await fileSha256(path.join(source, file));
     if (actual !== hash) throw new Error(`Повреждён файл ${file}`);
   }
   await mkdir(target, { recursive: true });

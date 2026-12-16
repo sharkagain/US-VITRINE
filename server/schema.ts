@@ -34,6 +34,7 @@ export const productInput = z
     spin360: z
       .object({
         kind: z.literal('frames'),
+        modelPhoto: z.literal(true).optional(),
         frames: z
           .array(z.string().regex(spinFramePath))
           .min(spinMinFrames)

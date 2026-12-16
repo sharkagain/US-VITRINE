@@ -3,6 +3,9 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci && npm cache clean --force
 COPY . .
+ARG VITE_ASTRA_ILLUSTRATION_PILOT=0
+ARG VITE_ASTRA_LAB_CATEGORY_PROFILES=0
+ARG VITE_ASTRA_BUYER_ILLUSTRATIONS=0
 RUN npm run build && npm prune --omit=dev --ignore-scripts --no-audit --no-fund && \
     mkdir -p /runtime/src && \
     cp -a node_modules dist public server shared scripts package.json package-lock.json /runtime/ && \

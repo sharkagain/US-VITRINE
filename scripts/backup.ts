@@ -5,12 +5,11 @@ import {
   rename,
   writeFile,
   rm,
-  readFile,
   readdir,
   access,
 } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { fileSha256 } from './file-hash';
 
 // SQLite online backup includes committed WAL data. Uploaded media are immutable
 // and retained after product deletion, so the subsequent copy contains every reference.
@@ -86,9 +85,7 @@ export async function makeBackup(dataDir: string, targetDir: string) {
     ];
     const hashes: Record<string, string> = {};
     for (const file of files)
-      hashes[file] = createHash('sha256')
-        .update(await readFile(path.join(staging, file)))
-        .digest('hex');
+      hashes[file] = await fileSha256(path.join(staging, file));
     await writeFile(
       path.join(staging, 'manifest.json'),
       JSON.stringify({ createdAt: new Date().toISOString(), hashes }, null, 2),

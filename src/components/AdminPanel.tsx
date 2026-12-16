@@ -1,4 +1,9 @@
 import {
+  skuInName,
+  fetchShoe,
+  type Presentation,
+} from '../illustration/admin-shoe';
+import {
   lazy,
   Suspense,
   useEffect,
@@ -52,6 +57,7 @@ const IllustrationPilot =
     : null;
 
 type AdminData = {
+  illustrationEnabled?: boolean;
   products: Product[];
   photoWarnings?: Record<string, string[]>;
   sources?: Record<
@@ -158,6 +164,12 @@ export function AdminPanel({
     index: number;
   } | null>(null);
   const acceptedSabyReferencePhotos = useRef(new Set<string>());
+  const approvedPreview = useRef<
+    { key: string; frames: Blob[]; pair: [string, string] } | undefined
+  >(undefined);
+  const [removePack, setRemovePack] = useState(false);
+  const [shoeSku, setShoeSku] = useState<string>();
+  const [presentation, setPresentation] = useState<Presentation>('pair');
   const autoSpinApplied = useRef(false);
   const previousAutoSpin = useRef<Spin360 | null>(null);
   const autoPhotoAbort = useRef<AbortController | null>(null);
@@ -355,6 +367,10 @@ export function AdminPanel({
     setAutoPhotoNotice('');
     setMayFindReferences(false);
     setPhotoReferences([]);
+    approvedPreview.current = undefined;
+    setRemovePack(false);
+    setShoeSku(undefined);
+    setPresentation('pair');
     autoPhotoUrls.current.clear();
     autoSpinApplied.current = false;
     previousAutoSpin.current = null;
@@ -531,16 +547,75 @@ export function AdminPanel({
         : {}),
       ...(editing ? { version: editing.version } : {}),
     };
+    const approved =
+      canApprove && !removePack ? approvedPreview.current : undefined;
+    const pending =
+      approved &&
+      !draft.spin360 &&
+      approved.key === previewKey &&
+      approved.pair.every((url) => draft.images.includes(url))
+        ? approved
+        : undefined;
+    let partial = '';
     if (
       await run(
-        () =>
-          api(`/api/admin/products${editing ? `/${editing.id}` : ''}`, {
-            method: editing ? 'PUT' : 'POST',
-            body: JSON.stringify(input),
-          }),
+        async () => {
+          const saved = await api<Product>(
+            `/api/admin/products${editing ? `/${editing.id}` : ''}`,
+            {
+              method: editing ? 'PUT' : 'POST',
+              body: JSON.stringify(input),
+            },
+          );
+          if (canApprove && removePack && saved.illustration360) {
+            try {
+              await api(
+                '/api/admin/products/' +
+                  encodeURIComponent(saved.id) +
+                  '/illustration',
+                {
+                  method: 'DELETE',
+                  body: JSON.stringify({ version: saved.version }),
+                },
+              );
+            } catch {
+              partial =
+                'Карточка сохранена, но обзор не удалён. Проверьте текущую версию.';
+            }
+          }
+          if (pending) {
+            try {
+              const body = new FormData();
+              body.set('version', String(saved.version));
+              body.set('approved', 'true');
+              body.set('front', pending.pair[0]);
+              body.set('back', pending.pair[1]);
+              pending.frames.forEach((frame, i) =>
+                body.append('frames', frame, i + '.webp'),
+              );
+              await api(
+                '/api/admin/products/' +
+                  encodeURIComponent(saved.id) +
+                  '/illustration',
+                { method: 'POST', body },
+              );
+            } catch (err) {
+              partial =
+                'Карточка сохранена, но 3D-визуализация не добавлена. ' +
+                (err instanceof Error ? err.message : 'Повторите расчёт.');
+            }
+          }
+        },
         desired === true ? 'Товар опубликован' : 'Товар сохранён',
       )
     ) {
+      if (partial) {
+        setNotice('');
+        setError(partial);
+        setEditing(undefined);
+        return;
+      }
+      if (pending) setNotice('Товар и 3D-визуализация сохранены.');
       if (reviewActive) advance(queue, queueIndex + 1);
       else setEditing(undefined);
     } else if (editing) {
@@ -598,6 +673,12 @@ export function AdminPanel({
       hasHoodInName &&
       (shapeProfile === 'sweatshirt' || shapeProfile === 'jacket')
     );
+  const canApprove =
+    session.role === 'owner' &&
+    data.illustrationEnabled === true &&
+    import.meta.env.VITE_ASTRA_BUYER_ILLUSTRATIONS === '1';
+  const shoeEligible = IllustrationPilot !== null && knownProfile === 'shoe';
+  const exactShoeSku = shoeSku ?? skuInName(draft.name);
   const pairIdentity = JSON.stringify([
     editing?.id,
     draft.name,
@@ -633,6 +714,7 @@ export function AdminPanel({
       ? illustrationLaunch
       : undefined;
   const displayedPair = liveIllustrationLaunch?.pair ?? firstPair;
+  const previewKey = JSON.stringify([pairIdentity, displayedPair]);
   const cancelAutomaticPhotos = () => {
     autoPhotoAbort.current?.abort();
     autoPhotoAbort.current = null;
@@ -643,13 +725,16 @@ export function AdminPanel({
   };
   const findAndProcessPhotos = async () => {
     if (
-      (editing !== null && !localSource && !illustrationEligible) ||
+      (editing !== null &&
+        !localSource &&
+        !illustrationEligible &&
+        !shoeEligible) ||
       uploading ||
       loading ||
       autoPhotoAbort.current
     )
       return;
-    if (illustrationEligible && draft.spin360) {
+    if ((illustrationEligible || shoeEligible) && draft.spin360) {
       setIllustrationLaunch(undefined);
       setAutoPhotoNotice(
         'В карточке уже есть настоящая серия 360°. Оставили её без изменений.',
@@ -763,6 +848,69 @@ export function AdminPanel({
     }
     if (!draft.name.trim() || !draft.color.trim()) {
       setAutoPhotoNotice('Укажите название и цвет.');
+      return;
+    }
+    if (
+      shoeEligible &&
+      (!localSource || !!draft.images.length) &&
+      (suggestion || (draft.brand.trim() && draft.brand !== 'Не указан'))
+    ) {
+      const controller = new AbortController();
+      const generation = editorGeneration.current;
+      autoPhotoAbort.current = controller;
+      setAutoPhotoRunning(true);
+      setUploading(true);
+      setAutoPhotoNotice('Ищем 360° по артикулу и цвету…');
+      try {
+        const spin = await fetchShoe(
+          {
+            ...(exactShoeSku.trim()
+              ? { sku: exactShoeSku.trim() }
+              : { name: draft.name.trim() }),
+            color: draft.color.trim(),
+            brand: suggestion || draft.brand.trim(),
+            presentation,
+          },
+          controller.signal,
+          setAutoPhotoNotice,
+        );
+        if (
+          controller.signal.aborted ||
+          generation !== editorGeneration.current ||
+          activePhotoIdentity.current !== pairIdentity
+        )
+          return;
+        if (spin) {
+          previousAutoSpin.current = draft.spin360;
+          autoSpinApplied.current = true;
+          setDraft((d) => ({
+            ...d,
+            brand: suggestion || d.brand,
+            spin360: spin,
+          }));
+          setAutoPhotoNotice(
+            '360° · Фото модели. Серия добавлена в черновик. Сохраните карточку.',
+          );
+          return;
+        }
+      } catch (err) {
+        if (
+          controller.signal.aborted ||
+          generation !== editorGeneration.current ||
+          activePhotoIdentity.current !== pairIdentity
+        )
+          return;
+        setAutoPhotoNotice('Серия недоступна. Проверяем отдельные фотографии.');
+      } finally {
+        if (autoPhotoAbort.current === controller) {
+          autoPhotoAbort.current = null;
+          setAutoPhotoRunning(false);
+          setUploading(false);
+        }
+      }
+    }
+    if (shoeEligible && draft.images.length >= 8) {
+      setAutoPhotoNotice('Точная серия не найдена. Галерея заполнена.');
       return;
     }
     if (localSource && !draft.images.length) {
@@ -920,17 +1068,27 @@ export function AdminPanel({
         setAutoPhotoRunning(false);
     }
   };
-  const changePhotoIdentity = (field: 'name' | 'color', value: string) => {
+  const changePhotoIdentity = (
+    field: 'name' | 'color' | 'brand' | 'category',
+    value: string,
+  ) => {
+    if (field === 'name') setShoeSku(undefined);
     setIllustrationLaunch(undefined);
     setPhotoReferences([]);
     setMayFindReferences(false);
     const changed =
-      (autoPhotoUrls.current.size > 0 || autoSpinApplied.current) &&
+      (autoPhotoUrls.current.size > 0 ||
+        autoSpinApplied.current ||
+        draft.spin360?.modelPhoto === true) &&
       value.trim().toLocaleLowerCase('ru') !==
         draft[field].trim().toLocaleLowerCase('ru');
     const disqualified = changed ? new Set(autoPhotoUrls.current) : null;
-    const disqualifiedSpin = changed && autoSpinApplied.current;
-    const preservedSpin = previousAutoSpin.current;
+    const disqualifiedSpin =
+      changed &&
+      (autoSpinApplied.current || draft.spin360?.modelPhoto === true);
+    const preservedSpin = previousAutoSpin.current?.modelPhoto
+      ? null
+      : previousAutoSpin.current;
     if (disqualifiedSpin) {
       autoSpinApplied.current = false;
       previousAutoSpin.current = null;
@@ -939,8 +1097,8 @@ export function AdminPanel({
       autoPhotoUrls.current.clear();
       setAutoPhotoNotice(
         disqualifiedSpin
-          ? 'Название или цвет изменились. Найденные изображения и серия не будут сохранены.'
-          : 'Название или цвет изменились. Найденные фото убраны из черновика.',
+          ? 'Данные товара изменились. Найденные изображения и серия не будут сохранены.'
+          : 'Данные товара изменились. Найденные фото убраны из черновика.',
       );
     }
     setDraft((current) => ({
@@ -1321,7 +1479,8 @@ export function AdminPanel({
           {suggestion && editing !== null && (
             <button
               type="button"
-              onClick={() => setDraft({ ...draft, brand: suggestion })}
+              disabled={autoPhotoRunning}
+              onClick={() => changePhotoIdentity('brand', suggestion)}
             >
               Подставить бренд {suggestion}
             </button>
@@ -1347,7 +1506,10 @@ export function AdminPanel({
               }
             />
           </label>
-          {(illustrationEligible || editing === null || localSource) && (
+          {(illustrationEligible ||
+            shoeEligible ||
+            editing === null ||
+            localSource) && (
             <>
               <button
                 type="button"
@@ -1356,7 +1518,9 @@ export function AdminPanel({
                   uploading ||
                   loading ||
                   autoPhotoRunning ||
-                  (!illustrationEligible && draft.images.length >= 8)
+                  (!illustrationEligible &&
+                    !shoeEligible &&
+                    draft.images.length >= 8)
                 }
                 aria-describedby="photo-search-feedback"
                 onClick={() => {
@@ -1364,7 +1528,9 @@ export function AdminPanel({
                     !uploading &&
                     !loading &&
                     !autoPhotoRunning &&
-                    (illustrationEligible || draft.images.length < 8)
+                    (illustrationEligible ||
+                      shoeEligible ||
+                      draft.images.length < 8)
                   )
                     void findAndProcessPhotos();
                 }}
@@ -1516,13 +1682,33 @@ export function AdminPanel({
               </div>
             ))}
           </div>
-          {IllustrationPilot &&
+          {canApprove && editing?.illustration360 && !draft.spin360 && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={removePack}
+                onChange={(e) => setRemovePack(e.target.checked)}
+              />
+              Убрать сохранённую 3D-визуализацию при сохранении
+            </label>
+          )}
+          {!removePack &&
+            IllustrationPilot &&
             illustrationEligible &&
             !draft.spin360 &&
             displayedPair && (
               <Suspense fallback={null}>
                 <IllustrationPilot
-                  key={JSON.stringify([pairIdentity, displayedPair])}
+                  key={previewKey}
+                  onApproved={
+                    canApprove
+                      ? (frames) => {
+                          approvedPreview.current = frames
+                            ? { frames, key: previewKey, pair: displayedPair }
+                            : undefined;
+                        }
+                      : undefined
+                  }
                   pair={displayedPair}
                   profile={shapeProfile}
                   confirmClosedJacket={closedJacketConfirmations.current.has(
@@ -1534,6 +1720,17 @@ export function AdminPanel({
               </Suspense>
             )}
           <Spin360Editor
+            shoe={
+              shoeEligible
+                ? {
+                    sku: exactShoeSku,
+                    presentation,
+                    setPresentation,
+                    setShoeSku,
+                    find: findAndProcessPhotos,
+                  }
+                : undefined
+            }
             value={draft.spin360}
             disabled={loading || uploading}
             productName={draft.name}
@@ -1554,8 +1751,9 @@ export function AdminPanel({
                 required
                 list="brands"
                 maxLength={80}
+                disabled={autoPhotoRunning}
                 value={draft.brand}
-                onChange={(e) => setDraft({ ...draft, brand: e.target.value })}
+                onChange={(e) => changePhotoIdentity('brand', e.target.value)}
               />
               <datalist id="brands">
                 {data.brands.map((b) => (
@@ -1567,6 +1765,7 @@ export function AdminPanel({
           <label>
             Категория
             <input
+              disabled={autoPhotoRunning}
               ref={categoryInput}
               aria-invalid={
                 publicationFeedback && categoryMissing ? true : undefined
@@ -1579,7 +1778,7 @@ export function AdminPanel({
               list="categories"
               value={draft.category === 'Без категории' ? '' : draft.category}
               maxLength={80}
-              onChange={(e) => setDraft({ ...draft, category: e.target.value })}
+              onChange={(e) => changePhotoIdentity('category', e.target.value)}
             />
             {publicationFeedback && categoryMissing && (
               <span id="editor-category-feedback">

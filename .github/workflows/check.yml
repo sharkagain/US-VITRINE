@@ -23,6 +23,11 @@ jobs:
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+      - name: Opt-in 360° buyer and supplier flows (no real inventory assets)
+        env:
+          VITE_ASTRA_ILLUSTRATION_PILOT: '1'
+          VITE_ASTRA_BUYER_ILLUSTRATIONS: '1'
+        run: npx playwright test buyer-illustration illustration-integrated --project mobile
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

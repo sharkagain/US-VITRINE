@@ -162,6 +162,20 @@ export class Store {
       name: cleanProductName(input.name),
       spin360:
         input.spin360 === null ? undefined : (input.spin360 ?? old?.spin360),
+      illustration360:
+        old &&
+        !input.spin360 &&
+        !old.spin360 &&
+        old.name === cleanProductName(input.name) &&
+        old.brand === input.brand &&
+        old.category === input.category &&
+        old.color === input.color &&
+        (input.photoAngles === undefined ||
+          input.photoAngles === old.photoAngles) &&
+        old.isDemo === input.isDemo &&
+        JSON.stringify(old.images) === JSON.stringify(input.images)
+          ? old.illustration360
+          : undefined,
       photoAngles:
         input.images.length >= 2 && input.images[0] !== input.images[1]
           ? (input.photoAngles ??

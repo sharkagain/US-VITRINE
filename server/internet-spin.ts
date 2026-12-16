@@ -20,45 +20,108 @@ const color = z
   .max(36)
   .regex(/^[\p{L}\p{M}\p{N}\s._\/-]+$/u);
 const identity = z.object({ sku, color });
+const shoeFields = {
+  brand: z.string().trim().min(1).max(80),
+  presentation: z.enum(['left-shoe', 'right-shoe', 'pair']),
+};
+const shoeIdentity = identity.extend(shoeFields).strict();
+const supplierTitle = z
+  .string()
+  .trim()
+  .min(3)
+  .max(200)
+  .regex(/^[^\p{C}]+$/u);
+const titleIdentity = z
+  .object({ ...shoeFields, color, name: supplierTitle })
+  .strict();
+const query = z.union([shoeIdentity, titleIdentity, identity.strict()]);
+const baseEntry = identity
+  .extend({
+    origin: z.string().max(512),
+    license: z.string().trim().min(6).max(200),
+    frames: z
+      .array(
+        z
+          .object({
+            angle: z.number().finite().min(0).lt(360),
+            url: z.string().max(1600),
+          })
+          .strict(),
+      )
+      .min(spinMinFrames)
+      .max(spinMaxFrames),
+  })
+  .strict();
 const manifest = z
   .array(
-    identity
-      .extend({
-        origin: z.string().max(512),
-        license: z.string().trim().min(6).max(200),
-        frames: z
-          .array(
-            z
-              .object({
-                angle: z.number().finite().min(0).lt(360),
-                url: z.string().max(1600),
-              })
-              .strict(),
-          )
-          .min(spinMinFrames)
-          .max(spinMaxFrames),
-      })
-      .strict(),
+    z.union([
+      baseEntry,
+      baseEntry.extend({
+        ...shoeFields,
+        licensed: z.literal(true),
+        evidence: z.literal('real-ordered'),
+        aliases: z.array(supplierTitle).max(20).optional(),
+      }),
+    ]),
   )
   .max(1000);
 
-const exactKey = (row: z.infer<typeof identity>) =>
-  row.sku.normalize('NFKC').toUpperCase() +
-  ':' +
-  row.color
-    .normalize('NFKC')
-    .replace(/\s+/gu, ' ')
-    .toLowerCase()
-    .replaceAll('ё', 'е');
-type Entry = { frames: string[]; origin: string };
+const canonical = (s: string) =>
+  s.normalize('NFKC').trim().replace(/\s+/gu, ' ').toUpperCase();
+const exactKey = (row: z.infer<typeof query>) =>
+  'brand' in row
+    ? JSON.stringify([
+        'name' in row ? 'shoe-title' : 'shoe',
+        canonical(row.brand),
+        'name' in row ? canonical(row.name) : canonical(row.sku),
+        canonical(row.color),
+        row.presentation,
+      ])
+    : row.sku.normalize('NFKC').toUpperCase() +
+      ':' +
+      row.color
+        .normalize('NFKC')
+        .replace(/\s+/gu, ' ')
+        .toLowerCase()
+        .replaceAll('ё', 'е');
+type Entry = {
+  frames: string[];
+  origin: string;
+  shoe?: {
+    identity: {
+      brand: string;
+      manufacturerStyle: string;
+      manufacturerColor: string;
+      presentation: z.infer<typeof shoeIdentity>['presentation'];
+    };
+    licensed: true;
+    evidence: 'real-ordered';
+    angles: number[];
+    label: 'Фото модели';
+  };
+};
 
 export function parseInternetSpins(text: string, origins: readonly string[]) {
   const validated = manifest.safeParse(JSON.parse(text));
   if (!validated.success) return new Map<string, Entry>();
   const entries = new Map<string, Entry>();
   const rejected = new Set<string>();
+  const aliasOwners = new Map<string, string | null>();
   for (const row of validated.data) {
     const key = exactKey(row);
+    if ('brand' in row) {
+      for (const name of row.aliases ?? []) {
+        const alias = exactKey({
+          brand: row.brand,
+          color: row.color,
+          presentation: row.presentation,
+          name,
+        });
+        const owner = aliasOwners.get(alias);
+        if (owner === undefined) aliasOwners.set(alias, key);
+        else if (owner !== key) aliasOwners.set(alias, null);
+      }
+    }
     if (rejected.has(key) || entries.has(key)) {
       entries.delete(key);
       rejected.add(key);
@@ -100,10 +163,30 @@ export function parseInternetSpins(text: string, origins: readonly string[]) {
       entries.set(key, {
         frames: urls.map((u) => u.href),
         origin: origin.origin,
+        ...('brand' in row
+          ? {
+              shoe: {
+                identity: {
+                  brand: row.brand,
+                  manufacturerStyle: row.sku,
+                  manufacturerColor: row.color,
+                  presentation: row.presentation,
+                },
+                licensed: row.licensed,
+                evidence: row.evidence,
+                angles: row.frames.map((f) => f.angle),
+                label: 'Фото модели' as const,
+              },
+            }
+          : {}),
       });
     } catch {
       rejected.add(key);
     }
+  }
+  for (const [alias, owner] of aliasOwners) {
+    const entry = owner === null ? undefined : entries.get(owner);
+    if (entry) entries.set(alias, entry);
   }
   return entries;
 }
@@ -148,11 +231,12 @@ export function registerInternetSpins(
     }),
     (req, res) => {
       res.set('Cache-Control', 'no-store');
-      const parsed = identity.strict().safeParse(req.body);
+      const parsed = query.safeParse(req.body);
       if (!parsed.success)
-        return res
-          .status(400)
-          .json({ error: 'Нужны артикул производителя и точный цвет.' });
+        return res.status(400).json({
+          error:
+            'Нужны артикул производителя или точное название, а также цвет.',
+        });
       if (!catalogue.size) return res.json({ state: 'disabled' });
       const found = catalogue.get(exactKey(parsed.data));
       if (!found) return res.json({ state: 'not-found' });

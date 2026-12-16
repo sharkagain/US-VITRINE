@@ -33,7 +33,7 @@ function key(item: Identity) {
   if (!values[0] || !validStyle(values[1]) || !values[2]) return null;
   return JSON.stringify(values);
 }
-function complete(frames: readonly Frame[]) {
+function complete(frames: readonly Frame[], requireLocal = true) {
   if (
     frames.length < 12 ||
     frames.length > 36 ||
@@ -48,7 +48,7 @@ function complete(frames: readonly Frame[]) {
         Number.isFinite(angle) &&
         angle >= 0 &&
         angle < 360 &&
-        framePath.test(localPath) &&
+        (!requireLocal || framePath.test(localPath)) &&
         (!i ||
           (angle > frames[i - 1].angle &&
             angle - frames[i - 1].angle <= maxGap)),
@@ -84,4 +84,17 @@ export function chooseShoeAction(
     kind: 'gallery',
     reason: 'two-views-do-not-establish-shoe-geometry',
   };
+}
+
+export function matchesShoeSource(item: Identity, source: ApprovedSource) {
+  const id = key(item);
+  return Boolean(
+    id &&
+    source.licensed === true &&
+    source.evidence === 'real-ordered' &&
+    key(source.identity) === id &&
+    item.presentation !== 'unknown' &&
+    source.identity.presentation === item.presentation &&
+    complete(source.frames, false),
+  );
 }

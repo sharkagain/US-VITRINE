@@ -1,3 +1,4 @@
+import type { Presentation } from '../illustration/admin-shoe';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { downloadApprovedPhoto } from '../admin-photo-import';
@@ -23,12 +24,20 @@ export function Spin360Editor({
   onUploadingChange,
   productName,
   productColor,
+  shoe,
 }: {
   value: Spin360 | null;
   disabled: boolean;
   onChange: (value: Spin360 | null, source?: 'internet') => void;
   productName: string;
   productColor: string;
+  shoe?: {
+    sku: string;
+    presentation: Presentation;
+    setPresentation: (value: Presentation) => void;
+    setShoeSku: (sku: string) => void;
+    find: () => Promise<void>;
+  };
   onUploadingChange: (uploading: boolean) => void;
 }) {
   const operation = useRef<AbortController | null>(null);
@@ -40,7 +49,8 @@ export function Spin360Editor({
     productName
       .match(/\b(?=[a-z\d-]*\d)[a-z\d-]{5,}\b/gi)
       ?.filter((part) => /[a-z]/i.test(part) && !/^US-\d+$/i.test(part)) ?? [];
-  const exactSku = manufacturerSku ?? (codes.length === 1 ? codes[0] : '');
+  const exactSku =
+    shoe?.sku ?? manufacturerSku ?? (codes.length === 1 ? codes[0] : '');
   useEffect(() => () => operation.current?.abort(), []);
   async function upload(files: FileList | null) {
     if (!files || operation.current) return;
@@ -177,18 +187,40 @@ export function Spin360Editor({
         Артикул производителя для 360°
         <input
           value={exactSku}
+          readOnly={!!shoe && !!value}
           maxLength={64}
           disabled={disabled}
-          onChange={(event) => setManufacturerSku(event.currentTarget.value)}
+          onChange={(event) =>
+            (shoe?.setShoeSku ?? setManufacturerSku)(event.currentTarget.value)
+          }
         />
       </label>
+      {shoe && (
+        <label>
+          Ракурс обуви
+          <select
+            disabled={disabled || !!value}
+            value={shoe.presentation}
+            onChange={(e) =>
+              shoe.setPresentation(e.target.value as Presentation)
+            }
+          >
+            <option value="pair">Пара</option>
+            <option value="left-shoe">Левый</option>
+            <option value="right-shoe">Правый</option>
+          </select>
+        </label>
+      )}
       <button
         type="button"
         aria-disabled={disabled}
         aria-describedby="supplier-spin-feedback"
         onClick={() => {
           if (disabled || operation.current) return;
-          if (!exactSku.trim() || /^US-\d+$/i.test(exactSku.trim())) {
+          if (
+            (!shoe && !exactSku.trim()) ||
+            /^US-\d+$/i.test(exactSku.trim())
+          ) {
             setMessage(
               'Укажите артикул с бирки производителя, не артикул магазина.',
             );
@@ -196,6 +228,11 @@ export function Spin360Editor({
           }
           if (!productColor.trim()) {
             setMessage('Укажите точный цвет в поле «Цвет» выше.');
+            return;
+          }
+          if (shoe) {
+            setMessage('Результат появится под кнопкой «Найти и обработать».');
+            void shoe.find();
             return;
           }
           void uploadSeries(importOnline);

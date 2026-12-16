@@ -1,3 +1,4 @@
+import { registerIllustrations } from './illustrations';
 import express, {
   type Request,
   type Response,
@@ -62,6 +63,7 @@ export type Config = {
   photoImportHosts?: string;
   photoAutoImport?: boolean;
   photoSpinImport?: boolean;
+  buyerIllustrations?: boolean;
   sabyCredentialFile?: string;
   aiServiceUrl?: string;
   aiUsageMode?: 'internal-test';
@@ -111,6 +113,10 @@ export function createApp(config: Config) {
     store.setSetting('demoSeeded', '1');
   }
   app.disable('x-powered-by');
+  if (!config.buyerIllustrations)
+    app.set('json replacer', (key: string, value: unknown) =>
+      key === 'illustration360' ? undefined : value,
+    );
   app.set('trust proxy', config.production ? 1 : false);
   app.use(
     helmet({
@@ -146,6 +152,9 @@ export function createApp(config: Config) {
     rateLimit({
       windowMs: 60000,
       limit: config.production ? 300 : (config.apiRequestLimit ?? 300),
+      skip: (req) =>
+        !!config.buyerIllustrations &&
+        /^\/illustrations\/[a-f0-9-]{36}\/\d{1,2}\.webp$/.test(req.path),
       standardHeaders: 'draft-7',
       legacyHeaders: false,
     }),
@@ -534,6 +543,8 @@ export function createApp(config: Config) {
     importOrigins,
     automaticEnabled: config.photoAutoImport,
   });
+  if (config.buyerIllustrations)
+    registerIllustrations(app, store, ownerOnly, config.allowDemo);
   mountStoreRoutes(app, store, config, ownerOnly);
   app.use('/api/admin/saby', ownerOnly);
   app.use('/api/admin/analytics', ownerOnly);
@@ -632,6 +643,7 @@ export function createApp(config: Config) {
       products: store
         .list()
         .filter((p) => p.archivedAt || saby.info(p.id)?.hidden !== 2),
+      illustrationEnabled: Boolean(config.buyerIllustrations),
       localAutoPublish: saby.config().autoPublish,
       photoWarnings: Object.fromEntries(
         (

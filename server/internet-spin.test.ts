@@ -148,3 +148,107 @@ it('matches only exact SKU/color behind Telegram staff/CSRF; manifests have no p
     await rm(dataDir, { recursive: true, force: true });
   }
 });
+
+const shoe = {
+  ...record,
+  brand: 'Example Sport',
+  presentation: 'pair',
+  licensed: true,
+  evidence: 'real-ordered',
+};
+it('requires explicit rights and real photography; refuses ambiguous shoes', () => {
+  for (const data of [
+    [{ ...shoe, licensed: false }],
+    [{ ...shoe, evidence: 'illustration' }],
+    [{ ...shoe, presentation: 'unknown' }],
+    [shoe, { ...shoe, brand: 'example  sport' }],
+  ]) {
+    expect(parseInternetSpins(JSON.stringify(data), [host]).size).toBe(0);
+  }
+});
+it('matches only exact footwear and returns ordered angles without contractual details', async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'shoe-'));
+  await writeFile(
+    path.join(dataDir, 'authorized-spins.json'),
+    JSON.stringify([{ ...shoe, aliases: ['An Exact Model'] }]),
+  );
+  const app = createApp({
+    dataDir,
+    botToken: testBotToken,
+    adminIds: [1001],
+    publicUrl: 'http://localhost:3000',
+    manager: 'usmanagerus',
+    photoImportHosts: 'supplier.example.com',
+    photoSpinImport: true,
+    allowDemo: false,
+    production: false,
+  });
+  try {
+    const client = request(app.app);
+    const auth = await client
+      .post('/api/auth/telegram')
+      .send({ initData: testInitData() })
+      .expect(200);
+    const post = (body: object) =>
+      client
+        .post('/api/admin/internet-spin')
+        .set('Authorization', 'Bearer ' + auth.body.sessionToken)
+        .set('X-CSRF-Token', auth.body.csrfToken)
+        .send(body);
+    const { sku, color, brand, presentation } = shoe;
+    const q = { sku, color, brand, presentation };
+    for (const body of [
+      { sku, color },
+      { ...q, brand: 'Other' },
+      { ...q, color: 'Синий' },
+      { ...q, presentation: 'left-shoe' },
+      { ...q, sku: sku + '0' },
+    ]) {
+      expect((await post(body)).body).toEqual({ state: 'not-found' });
+    }
+    await post({ ...q, licensed: true }).expect(400);
+    const res = await post({ ...q, brand: 'example  sport' }).expect(200);
+    expect(res.body).toEqual({
+      state: 'ready',
+      origin: host,
+      frames: shoe.frames.map((f) => f.url),
+      shoe: {
+        identity: {
+          brand,
+          manufacturerStyle: sku,
+          manufacturerColor: color,
+          presentation,
+        },
+        licensed: true,
+        evidence: 'real-ordered',
+        angles: shoe.frames.map((f) => f.angle),
+        label: 'Фото модели',
+      },
+    });
+    const alias = { brand, color, presentation, name: ' an Exact   Model ' };
+    expect((await post(alias).expect(200)).body).toEqual(res.body);
+    expect(
+      (await post({ ...alias, name: 'An Exact' }).expect(200)).body,
+    ).toEqual({ state: 'not-found' });
+    await post({ ...alias, sku }).expect(400);
+    expect(res.text).not.toContain('договор');
+  } finally {
+    app.store.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+it('rejects shared supplier aliases even when one matching SKU has invalid angles', () => {
+  const aliases = ['An Exact Model'];
+  const first = { ...shoe, aliases };
+  const second = {
+    ...shoe,
+    sku: 'ALIAS002',
+    aliases,
+    frames: shoe.frames.map((f) => ({ ...f, angle: f.angle / 2 })),
+  };
+  expect(parseInternetSpins(JSON.stringify([first]), [host]).size).toBe(2);
+  expect(parseInternetSpins(JSON.stringify([first, second]), [host]).size).toBe(
+    1,
+  );
+});
