@@ -153,6 +153,15 @@ test('мобильная админка реально публикует имп
       .getByRole('button', { name: 'Редактировать', exact: true })
       .click();
     await page.getByRole('combobox', { name: /^Категория/ }).fill('Кроссовки');
+    const addSize = await page
+      .getByRole('button', { name: 'Добавить размер' })
+      .boundingBox();
+    const confirmStock = await page
+      .getByRole('button', { name: 'Подтвердить введённое наличие' })
+      .boundingBox();
+    expect(
+      confirmStock!.y - (addSize!.y + addSize!.height),
+    ).toBeGreaterThanOrEqual(8);
     if (process.env.VITRINA_CAPTURE_PUBLISH === '1') {
       await publish.scrollIntoViewIfNeeded();
       await page.screenshot({
@@ -215,13 +224,11 @@ test('мобильная админка реально публикует имп
       .getByRole('textbox', { name: 'Размер', exact: true })
       .fill('44.5');
     const uploadResult = page.waitForResponse('**/api/admin/images');
-    await page
-      .getByLabel('Фотографии товара')
-      .setInputFiles({
-        name: 'shoe-1.jpg',
-        mimeType: 'image/jpeg',
-        buffer: await readFile('public/images/shoe-1.jpg'),
-      });
+    await page.getByLabel('Фотографии товара').setInputFiles({
+      name: 'shoe-1.jpg',
+      mimeType: 'image/jpeg',
+      buffer: await readFile('public/images/shoe-1.jpg'),
+    });
     const uploaded = await uploadResult;
     expect(uploaded.ok(), await uploaded.text()).toBe(true);
     await expect(page.locator('.photo-list img')).toHaveCount(1);

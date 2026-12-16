@@ -227,6 +227,10 @@
   min-block-size: 44px;
   padding-inline: 0;
 }
+.admin button.admin-confirm-stock {
+  display: block;
+  margin-block-start: 10px;
+}
 .admin .admin-editor-save-actions {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr));

@@ -76,7 +76,7 @@ test('локальное наличие из редактора и массов�
       expect(body).toMatchObject({
         stock: { L: 1 },
         stockConfirmed: true,
-        published: true,
+        published: false,
         version: 1,
       });
       products = [

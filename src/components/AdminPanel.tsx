@@ -1463,7 +1463,11 @@ export function AdminPanel({
             </>
           )}
           {localStock && editing?.stockConfirmed === false && !stockTouched && (
-            <button type="button" onClick={() => setStockTouched(true)}>
+            <button
+              type="button"
+              className="admin-confirm-stock"
+              onClick={() => setStockTouched(true)}
+            >
               Подтвердить введённое наличие
             </button>
           )}
