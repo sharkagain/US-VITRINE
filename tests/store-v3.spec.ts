@@ -103,13 +103,15 @@ test('владелец публикует подборку; открываетс
       await buyer.goto('/');
       await buyer.getByRole('button', { name: 'АДРЕС', exact: true }).click();
       await expect(
-        buyer.getByRole('region', { name: 'Адрес магазина', exact: true }),
+        buyer.getByRole('dialog', { name: 'US?', exact: true }),
       ).toBeVisible();
       await buyer.screenshot({
         path: testInfo.outputPath('address-demo.png'),
         animations: 'disabled',
       });
-      await buyer.getByRole('button', { name: 'АДРЕС', exact: true }).click();
+      await buyer
+        .getByRole('button', { name: 'Закрыть адрес', exact: true })
+        .click();
       await buyer
         .getByRole('navigation')
         .getByRole('button', { name: 'Магазин', exact: true })

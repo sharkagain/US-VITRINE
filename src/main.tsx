@@ -1,10 +1,4 @@
-import React, {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   SlidersHorizontal,
@@ -34,7 +28,7 @@ import { telegram, haptic, isManagerConfigured, useTelegram } from './platform';
 import { readSaved, validCart, validFavorites, save } from './storage';
 import { ProductImage } from './components/ProductImage';
 import { FilterDialog } from './components/FilterDialog';
-import { AddressPopover, addressPopoverId } from './components/AddressPopover';
+import { AddressSheet } from './components/AddressSheet';
 import { DEFAULT_STORE } from '../shared/store';
 import { buyerAnalyticsSource, trackAnalytics } from './analytics';
 import { ProductDetail, initialProductSize } from './components/ProductDetail';
@@ -90,22 +84,6 @@ function App() {
   );
   const { products, status, retry, settings, loadedMode } = useCatalog(mode);
   const store = { ...DEFAULT_STORE, ...settings.store };
-  const addressOrigin = useRef<HTMLButtonElement | null>(null);
-  const [addressFromStore, setAddressFromStore] = useState(false);
-  const closeAddress = useCallback((restoreFocus: boolean) => {
-    setAddressOpen(false);
-    if (restoreFocus) addressOrigin.current?.focus({ preventScroll: true });
-  }, []);
-  const toggleAddress = (
-    event: React.MouseEvent<HTMLButtonElement>,
-    focusRoutes = false,
-  ) => {
-    haptic();
-    if (addressOpen) return closeAddress(false);
-    addressOrigin.current = event.currentTarget;
-    setAddressFromStore(focusRoutes);
-    setAddressOpen(true);
-  };
   const catalogPosition = useRef({ y: 0, x: 0 });
   const categoryRow = useRef<HTMLDivElement>(null);
   const [mySizes, setMySizes] = useState<MySizes>(() => {
@@ -263,14 +241,14 @@ function App() {
     else d?.close();
   }, [active]);
   useEffect(() => {
-    if (active || filters) {
+    if (active || filters || addressOpen) {
       const previous = document.body.style.overflow;
       document.body.style.overflow = 'hidden';
       return () => {
         document.body.style.overflow = previous;
       };
     }
-  }, [active, filters]);
+  }, [active, filters, addressOpen]);
   useEffect(() => {
     if (!active && !filters && !addressOpen && view === 'Каталог') return;
     const back = () => {
@@ -281,7 +259,6 @@ function App() {
         panel.dispatchEvent(new Event('cancel', { cancelable: true }));
         return;
       }
-      if (addressOpen) return closeAddress(true);
       setActive(null);
       setFilters(false);
       if (!active && !filters) {
@@ -300,10 +277,9 @@ function App() {
       b?.offClick(back);
       b?.hide();
     };
-  }, [active, filters, addressOpen, app, view, closeAddress]);
+  }, [active, filters, addressOpen, app, view]);
   const navigate = (v: View) => {
     haptic();
-    closeAddress(false);
     if (v === view) return;
     setView(v);
     history.pushState(
@@ -613,24 +589,15 @@ function App() {
             <Wordmark />
           </button>
 
-          <div className="header-address-group">
-            <button
-              type="button"
-              className="header-address"
-              aria-expanded={addressOpen}
-              aria-controls={addressPopoverId}
-              onClick={(toggleEvent) => toggleAddress(toggleEvent)}
-            >
-              АДРЕС
-            </button>
-            {addressOpen && (
-              <AddressPopover
-                store={store}
-                onClose={closeAddress}
-                focusRoutes={addressFromStore}
-              />
-            )}
-          </div>
+          <button
+            className="header-address"
+            onClick={() => {
+              haptic();
+              setAddressOpen(true);
+            }}
+          >
+            АДРЕС
+          </button>
         </header>
       )}
       <main
@@ -945,9 +912,10 @@ function App() {
             )}
             <button
               className="staff-link"
-              aria-expanded={addressOpen && addressFromStore}
-              aria-controls={addressPopoverId}
-              onClick={(e) => toggleAddress(e, true)}
+              onClick={() => {
+                haptic();
+                setAddressOpen(true);
+              }}
             >
               {store.city}, {store.address} <ArrowRight size={16} />
             </button>
@@ -1086,6 +1054,22 @@ function App() {
           />
         )}
       </dialog>
+      <AddressSheet
+        open={addressOpen}
+        store={store}
+        onClose={() => setAddressOpen(false)}
+        onToast={setToast}
+        onContact={
+          managerConfigured
+            ? () => {
+                const url = `https://t.me/${settings.manager.replace(/^@/, '')}`;
+                if (telegram()?.openTelegramLink)
+                  telegram()?.openTelegramLink(url);
+                else window.location.assign(url);
+              }
+            : undefined
+        }
+      />
       <FilterDialog
         open={filters}
         focusSizes={sizeSetup}

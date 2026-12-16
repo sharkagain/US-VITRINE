@@ -56,33 +56,40 @@ test('выдача 0, 1, 387 и 501: состояние, поиск и заде�
   ).toHaveCount(0);
 });
 
-test('адрес в шапке: без блокировки каталога, четыре карты, Escape и клик вне', async ({
+test('нижняя шторка адреса: четыре карты, копирование и способы закрытия', async ({
   page,
 }, testInfo) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async () => {
+          throw new Error('test denied');
+        },
+      },
+    }),
+  );
   const trigger = page.getByRole('button', { name: 'АДРЕС', exact: true });
-  const popover = page.getByRole('region', { name: 'Адрес магазина' });
+  const popover = page.getByRole('dialog', { name: 'US?' });
   for (const width of [320, 393, 1280]) {
     await page.setViewportSize({ width, height: 852 });
     await page.goto('/');
     await trigger.click();
-    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
     await expect(popover).toBeVisible();
-    await expect(popover.locator('p')).toHaveText('Проспект Революции, 38');
-    await expect(popover.locator('p')).toHaveCSS('animation-name', 'none');
+    await expect(popover.locator('p')).toContainText('Проспект Революции, 38');
+    await expect(popover.locator('p')).toContainText('Воронеж');
     await expect(popover).not.toContainText('ЦУМ');
-    await expect(page.locator('dialog[open]')).toHaveCount(0);
-    expect(await page.evaluate(() => document.body.style.overflow)).not.toBe(
+    await expect(page.locator('dialog[open]')).toHaveCount(1);
+    expect(await page.evaluate(() => document.body.style.overflow)).toBe(
       'hidden',
     );
-    const btn = (await trigger.boundingBox())!;
     const box = (await popover.boundingBox())!;
-    expect(Math.abs(btn.y + btn.height - box.y)).toBeLessThan(3);
+    expect(box.y).toBeGreaterThan(852 / 2);
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(width);
     if (process.env.VITRINA_CAPTURE_RELEASE === '1' && width <= 393)
       await page.screenshot({
-        path: testInfo.outputPath(`address-header-${width}.png`),
+        path: testInfo.outputPath(`address-sheet-${width}.png`),
         animations: 'disabled',
       });
     await popover.getByRole('button', { name: 'Построить маршрут' }).click();
@@ -115,14 +122,32 @@ test('адрес в шапке: без блокировки каталога, ч
         path: testInfo.outputPath('address-providers-393.png'),
         animations: 'disabled',
       });
+    await popover.getByRole('button', { name: 'Скопировать адрес' }).click();
+    await expect(
+      popover.getByRole('textbox', { name: 'Адрес для копирования' }),
+    ).toHaveValue('Воронеж, Проспект Революции, 38');
     await page.keyboard.press('Escape');
     await expect(popover).toBeHidden();
     await expect(trigger).toBeFocused();
     await trigger.click();
-    await page
-      .getByRole('button', { name: 'ВИТРИНА US?', exact: true })
-      .click();
+    await page.mouse.click(10, 65);
     await expect(popover).toBeHidden();
+    await trigger.click();
+    await popover.getByRole('button', { name: 'Закрыть адрес' }).click();
+    await expect(popover).toBeHidden();
+    if (width === 393) {
+      await trigger.click();
+      const grip = (await popover.locator('.address-grip').boundingBox())!;
+      await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(
+        grip.x + grip.width / 2,
+        grip.y + grip.height / 2 + 65,
+        { steps: 4 },
+      );
+      await page.mouse.up();
+      await expect(popover).toBeHidden();
+    }
   }
 });
 
@@ -138,6 +163,9 @@ test('адрес: Telegram BackButton и маршруты для изменён�
           initData: 'synthetic=true',
           ready() {},
           expand() {},
+          openLink(url: string) {
+            document.documentElement.dataset.openedMap = url;
+          },
           BackButton: {
             show() {},
             hide() {},
@@ -168,19 +196,26 @@ test('адрес: Telegram BackButton и маршруты для изменён�
     page.locator('.product-card:not(.skeleton)').first(),
   ).toBeVisible();
   const trigger = page.getByRole('button', { name: 'АДРЕС', exact: true });
-  const popover = page.getByRole('region', { name: 'Адрес магазина' });
+  const popover = page.getByRole('dialog', { name: 'US?' });
   await trigger.click();
-  await expect(popover.locator('p')).toHaveText(street);
+  await expect(popover.locator('p')).toContainText(street);
   await popover.getByRole('button', { name: 'Построить маршрут' }).click();
   for (const link of await popover.getByRole('link').all())
     expect(
       decodeURIComponent((await link.getAttribute('href')) ?? ''),
     ).toContain(`Краснодар, ${street}`);
+  await popover.getByRole('link', { name: 'Apple Maps', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute(
+    'data-opened-map',
+    /^https:\/\/maps\.apple\.com/,
+  );
   await page.evaluate(() =>
     document.dispatchEvent(new Event('test-telegram-back')),
   );
   await expect(popover).toBeHidden();
   await expect(trigger).toBeFocused();
+  await trigger.click();
+  await expect(popover.getByRole('link')).toHaveCount(0);
 });
 
 test('«Мой размер» виден до настройки; текстовые табы и корзина удобны на 320 px', async ({

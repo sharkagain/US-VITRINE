@@ -124,9 +124,9 @@ test('повреждённое хранилище и недоступное из
   ).toBeVisible();
   await expect(page.getByText('Гостевой режим')).toHaveCount(0);
   await page.getByRole('button', { name: 'АДРЕС', exact: true }).click();
-  await expect(
-    page.getByRole('region', { name: 'Адрес магазина' }),
-  ).toContainText('Проспект Революции, 38');
+  await expect(page.getByRole('dialog', { name: 'US?' })).toContainText(
+    'Проспект Революции, 38',
+  );
 });
 
 test('запрет буфера обмена оставляет доступный текст заказа', async ({
