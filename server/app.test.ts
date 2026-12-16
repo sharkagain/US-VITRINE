@@ -3,7 +3,7 @@ import request from 'supertest';
 import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { createApp, type Config } from './app';
 import { demoProducts } from '../src/catalog';
@@ -1473,17 +1473,94 @@ it('bulk publishes eligible cards, skips incomplete ones and removes selected ca
     })
     .expect(200);
   expect(removed.body.done).toBe(2);
-  expect(t.store.get(noPhoto.id)).toBeUndefined();
+  expect(t.store.get(noPhoto.id)?.archivedAt).toBeTruthy();
   expect(t.store.get(ready.id)?.published).toBe(false);
   expect(t.saby.info(ready.id)?.hidden).toBe(2);
   const admin = await t.agent.get('/api/admin/products').expect(200);
   expect(
-    admin.body.products.some((p: { id: string }) => p.id === ready.id),
-  ).toBe(false);
+    admin.body.products.some(
+      (p: { id: string; archivedAt?: string }) =>
+        p.id === ready.id && p.archivedAt,
+    ),
+  ).toBe(true);
   expect(
     admin.body.products.some((p: { id: string }) => p.id === unknown.id),
   ).toBe(true);
   expect(
     await readFile(path.join(t.config.dataDir, photo.slice(1))),
   ).toBeTruthy();
+});
+
+it('архивирует без потери SKU и восстанавливает только черновиком', async () => {
+  const { agent, app, csrf, store } = await setup();
+  const url = (await upload(agent, csrf)).body.url as string;
+  const p = store.write(input(url));
+  await agent
+    .delete('/api/admin/products/' + p.id)
+    .set('X-CSRF-Token', csrf)
+    .send({ version: p.version })
+    .expect(200);
+  await request(app)
+    .get('/api/products/' + p.id)
+    .expect(404);
+  const archived = store.get(p.id)!;
+  expect(archived.archivedAt).toBeTruthy();
+  expect(archived.sku).toBe(p.sku);
+  await agent
+    .post('/api/admin/products/' + p.id + '/restore')
+    .set('X-CSRF-Token', csrf)
+    .send({ version: archived.version })
+    .expect(200);
+  expect(store.get(p.id)).toMatchObject({ sku: p.sku, published: false });
+  expect(store.get(p.id)?.archivedAt).toBeUndefined();
+  await request(app)
+    .get('/api/products/' + p.id)
+    .expect(404);
+});
+it('продавец фиксирует продажу одного размера, переповтор не списывает, настройки закрыты', async () => {
+  const { agent, app, csrf, store } = await setup();
+  const url = (await upload(agent, csrf)).body.url as string;
+  const p = store.write({
+    ...input(url),
+    stock: { M: 2, L: 1 },
+    stockConfirmed: true,
+  });
+  await agent
+    .put('/api/admin/staff/2002')
+    .set('X-CSRF-Token', csrf)
+    .send({ enabled: true })
+    .expect(200);
+  const seller = request.agent(app);
+  const auth = await seller
+    .post('/api/auth/telegram')
+    .send({ initData: signInitData(2002) })
+    .expect(200);
+  expect(auth.body.role).toBe('seller');
+  const sellerCsrf = auth.body.csrfToken;
+  await seller.get('/api/admin/saby').expect(403);
+  await seller.get('/api/admin/export').expect(403);
+  const endpoint = '/api/admin/products/' + p.id + '/sale';
+  const sale = {
+    version: p.version,
+    size: 'L',
+    quantity: 1,
+    key: randomUUID(),
+  };
+  await seller
+    .post(endpoint)
+    .set('X-CSRF-Token', sellerCsrf)
+    .send(sale)
+    .expect(200);
+  await seller
+    .post(endpoint)
+    .set('X-CSRF-Token', sellerCsrf)
+    .send(sale)
+    .expect(200);
+  await seller
+    .post(endpoint)
+    .set('X-CSRF-Token', sellerCsrf)
+    .send({ ...sale, size: 'M' })
+    .expect(409);
+  expect(store.get(p.id)?.stock).toEqual({ M: 2, L: 0 });
+  expect(store.get(p.id)?.version).toBe(p.version + 1);
 });
