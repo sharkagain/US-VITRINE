@@ -471,6 +471,12 @@ test('сводка показывает реальные значения отв
       .getByRole('row', { name: 'Stone Island 24' }),
   ).toBeVisible();
   await expect(panel.getByText('Принятые заявки')).toHaveCount(0);
+  await expect(
+    panel.getByRole('row', { name: 'Просмотры 684', exact: true }),
+  ).toBeVisible();
+  await expect(
+    panel.getByText(/подтверждённый аккаунт|Рейтинг по сумме/),
+  ).toHaveCount(0);
   for (const width of [320, 393]) {
     await page.setViewportSize({ width, height: 852 });
     await expect(page.locator('body')).toHaveJSProperty('scrollWidth', width);

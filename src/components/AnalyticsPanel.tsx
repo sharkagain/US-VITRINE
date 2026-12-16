@@ -11,7 +11,7 @@ import './analytics-panel.css';
 type VisibleKind = Exclude<AnalyticsKind, 'lead_accepted'>;
 const labels: Record<VisibleKind, string> = {
   catalog_view: 'Уникальные посетители каталога',
-  product_view: 'Уникальные просмотры товаров',
+  product_view: 'Просмотры',
   cart_add: 'Добавления в корзину',
   favorite_add: 'Добавления в избранное',
   manager_click: 'Переходы к менеджеру',
@@ -129,10 +129,6 @@ export default function AnalyticsPanel() {
               ([key, value]) => ({ value, count: report.totals[key] ?? 0 }),
             )}
           />
-          <p className="analytics-note">
-            Просмотры: 1 подтверждённый аккаунт за период на каталог или
-            отдельный товар. Остальные строки считают действия, а не людей.
-          </p>
           <div className="analytics-ranks">
             <CountTable
               title="Популярные размеры"
@@ -147,9 +143,6 @@ export default function AnalyticsPanel() {
               rows={report.brands}
             />
           </div>
-          <p className="analytics-note">
-            Рейтинг по сумме добавлений в корзину и отметок о продажах.
-          </p>
           <details className="analytics-more">
             <summary>Товары и источники</summary>
             <CountTable
