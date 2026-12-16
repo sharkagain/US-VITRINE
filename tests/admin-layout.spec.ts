@@ -128,15 +128,9 @@ for (const width of [320, 385, 393]) {
     ).map((box) => box!);
     expect(saveBox.height).toBeGreaterThanOrEqual(44);
     expect(publishBox.height).toBeGreaterThanOrEqual(44);
-    if (width <= 360) {
-      expect(
-        publishBox.y - (saveBox.y + saveBox.height),
-      ).toBeGreaterThanOrEqual(8);
-    } else {
-      expect(publishBox.x - (saveBox.x + saveBox.width)).toBeGreaterThanOrEqual(
-        8,
-      );
-      expect(Math.abs(saveBox.height - publishBox.height)).toBeLessThan(2);
-    }
+    expect(publishBox.x - (saveBox.x + saveBox.width)).toBeGreaterThanOrEqual(
+      8,
+    );
+    expect(Math.abs(saveBox.height - publishBox.height)).toBeLessThan(2);
   });
 }

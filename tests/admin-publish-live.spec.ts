@@ -210,7 +210,9 @@ test('мобильная админка реально публикует имп
     await card('Новые кроссовки')
       .getByRole('button', { name: 'Редактировать', exact: true })
       .click();
-    await page.getByLabel('Размер', { exact: true }).fill('44.5');
+    await page
+      .getByRole('textbox', { name: 'Размер', exact: true })
+      .fill('44.5');
     await page
       .getByLabel('Фотографии товара')
       .setInputFiles(path.join(dataDir, image.slice(1)));
