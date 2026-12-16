@@ -107,7 +107,12 @@ test('локальное наличие из редактора и массов�
   await page
     .getByRole('button', { name: 'Опубликовать все', exact: true })
     .click();
-  await expect(page.getByText('Опубликовать 1 товар?')).toBeVisible();
+  await expect(page.getByText('Опубликовать 2 товара?')).toBeVisible();
+  await expect(
+    page.getByText(
+      'Без фото, категории или подтверждённого наличия товары останутся скрытыми.',
+    ),
+  ).toBeVisible();
   await page
     .getByRole('button', { name: 'Отмена действия', exact: true })
     .click();
