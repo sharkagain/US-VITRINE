@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import './illustration-pilot.css';
+import type { ShapeProfile } from '../illustration/profile-catalog.mjs';
 
 const wrap = (i: number) => ((i % 24) + 24) % 24;
 
@@ -18,6 +19,8 @@ export default function IllustrationPilot(props: {
   pair: [string, string];
   trusted: boolean;
   launchRequest?: IllustrationLaunchRequest;
+  profile?: ShapeProfile;
+  confirmClosedJacket?: boolean;
 }) {
   return <Pilot key={JSON.stringify(props.pair)} {...props} />;
 }
@@ -33,10 +36,14 @@ function Pilot({
   pair,
   trusted,
   launchRequest,
+  profile = 'sweatshirt',
+  confirmClosedJacket = false,
 }: {
   pair: [string, string];
   trusted: boolean;
   launchRequest?: IllustrationLaunchRequest;
+  profile?: ShapeProfile;
+  confirmClosedJacket?: boolean;
 }) {
   const [front, back] = pair.map(localUrl);
   const automatic =
@@ -126,6 +133,12 @@ function Pilot({
     (auto: boolean) => {
       if (auto ? automaticId === undefined : !canRun && !confirmed) return;
       reset();
+      if (profile === 'jacket' && !confirmClosedJacket) {
+        setError(
+          'Сначала подтвердите тип куртки кнопкой «Найти и обработать».',
+        );
+        return;
+      }
       if (
         !front ||
         !back ||
@@ -171,8 +184,10 @@ function Pilot({
           24000,
         );
         const originals = [front, back];
-        job.postMessage(
-          auto
+        job.postMessage({
+          profile,
+          confirmClosedJacket,
+          inputs: auto
             ? maskFront && maskBack
               ? [maskFront, maskBack]
               : originals
@@ -181,7 +196,7 @@ function Pilot({
               : maskFront && maskBack
                 ? [maskFront, maskBack]
                 : originals,
-        );
+        });
       } catch {
         release();
         setBusy(false);
@@ -190,6 +205,8 @@ function Pilot({
     },
     [
       automaticId,
+      profile,
+      confirmClosedJacket,
       canRun,
       confirmed,
       front,

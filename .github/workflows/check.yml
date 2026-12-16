@@ -13,6 +13,7 @@ jobs:
       - run: npm run format:check
       - run: npm run typecheck
       - run: npm test
+      - run: node --test scripts/tee-profile.test.mjs scripts/jacket-profile.test.mjs scripts/category-engine.test.mjs scripts/preview-cache.test.mjs
       - run: python3 -m unittest ai.test_install scripts.test_release
       - name: Synthetic mask geometry tests (not model quality)
         run: |

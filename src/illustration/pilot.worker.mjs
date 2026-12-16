@@ -1,4 +1,4 @@
-import { buildPreviewModel } from './preview-model.mjs';
+import { buildCategoryModel } from './category-engine.mjs';
 import { encodePreviewFrames, previewFrameSize } from './encode-frames.mjs';
 
 async function read(input) {
@@ -40,9 +40,21 @@ async function read(input) {
 
 self.onmessage = async ({ data }) => {
   try {
-    const a = await read(data[0]);
-    const b = await read(data[1]);
-    const model = buildPreviewModel(a, b, previewFrameSize);
+    const { inputs, profile, confirmClosedJacket } = data;
+    if (!Array.isArray(inputs) || inputs.length !== 2)
+      throw Error('Нужны два исходных фото.');
+    const a = await read(inputs[0]);
+    const b = await read(inputs[1]);
+    const model = buildCategoryModel(
+      profile,
+      a,
+      b,
+      previewFrameSize,
+      confirmClosedJacket && profile === 'jacket'
+        ? { sameItem: true, kind: 'closed-symmetric-short-nohood' }
+        : undefined,
+    );
+
     const frames = await encodePreviewFrames(model);
     self.postMessage({ frames, method: model.method });
   } catch (error) {

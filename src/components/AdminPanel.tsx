@@ -41,6 +41,10 @@ import type { Spin360 } from '../../shared/spin360';
 import type { IllustrationLaunchRequest } from './IllustrationPilot';
 import { chooseChainAction } from '../illustration/chain-decision';
 import { resolvePreviewMaskPair } from '../illustration/chain-mask';
+import {
+  profileFromCategory,
+  previewPolicy,
+} from '../illustration/profile-catalog.mjs';
 
 const IllustrationPilot =
   import.meta.env.VITE_ASTRA_ILLUSTRATION_PILOT === '1'
@@ -160,6 +164,7 @@ export function AdminPanel({
   const launchSequence = useRef(0);
   const activePhotoIdentity = useRef('');
   const localPairConfirmations = useRef(new Set<string>());
+  const closedJacketConfirmations = useRef(new Set<string>());
   const [illustrationLaunch, setIllustrationLaunch] = useState<
     IllustrationLaunchRequest & { identity: string }
   >();
@@ -578,10 +583,21 @@ export function AdminPanel({
     return generation === editorGeneration.current ? added : [];
   };
   const apparel = draft.name + ' ' + draft.category;
+  const hasHoodInName = /худи|hood|капюшон/i.test(draft.name);
+  const knownProfile = profileFromCategory(draft.category);
+  const legacySweatshirt =
+    !hasHoodInName && /свитшот|sweatshirt|crewneck/i.test(apparel);
+  const shapeProfile =
+    knownProfile ?? (legacySweatshirt ? 'sweatshirt' : undefined);
+  const stagedProfiles =
+    import.meta.env.VITE_ASTRA_LAB_CATEGORY_PROFILES === '1';
   const illustrationEligible =
     IllustrationPilot !== null &&
-    /свитшот|sweatshirt|crewneck/i.test(apparel) &&
-    !/худи|hood|капюшон/i.test(apparel);
+    previewPolicy(shapeProfile, false, stagedProfiles) === 'approximation' &&
+    !(
+      hasHoodInName &&
+      (shapeProfile === 'sweatshirt' || shapeProfile === 'jacket')
+    );
   const pairIdentity = JSON.stringify([
     editing?.id,
     draft.name,
@@ -641,6 +657,21 @@ export function AdminPanel({
       return;
     }
     if (illustrationEligible && firstPair) {
+      if (
+        shapeProfile === 'jacket' &&
+        !closedJacketConfirmations.current.has(acceptedPairKey)
+      ) {
+        if (
+          !window.confirm(
+            'Это короткая симметричная куртка без капюшона? На обоих фото она застёгнута?',
+          )
+        ) {
+          setAutoPhotoNotice('Тип куртки не подтверждён. Оставили фотографии.');
+          return;
+        }
+        closedJacketConfirmations.current.add(acceptedPairKey);
+      }
+
       if (!trustedFirstPair) {
         if (
           !window.confirm(
@@ -783,7 +814,10 @@ export function AdminPanel({
           photoAngles: current.photoAngles || result.photoAngles === true,
         }));
         const illustration =
-          illustrationEligible && !rateLimited && result.previewPair;
+          illustrationEligible &&
+          shapeProfile === 'sweatshirt' &&
+          !rateLimited &&
+          result.previewPair;
         if (illustration) {
           setIllustrationLaunch({
             identity: JSON.stringify([
@@ -1490,6 +1524,10 @@ export function AdminPanel({
                 <IllustrationPilot
                   key={JSON.stringify([pairIdentity, displayedPair])}
                   pair={displayedPair}
+                  profile={shapeProfile}
+                  confirmClosedJacket={closedJacketConfirmations.current.has(
+                    acceptedPairKey,
+                  )}
                   trusted={trustedFirstPair || !!liveIllustrationLaunch}
                   launchRequest={liveIllustrationLaunch}
                 />

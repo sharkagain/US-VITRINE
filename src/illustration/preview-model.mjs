@@ -1,5 +1,5 @@
 import { buildSweatshirt, SleeveAlignmentError } from './turn.mjs';
-import { buildFittedSweatshirt } from './sleeve-fit.mjs';
+import { buildFittedSweatshirt } from './sleeve-aligned.mjs';
 
 // This can reject grossly mismatched pairs, but cannot prove they are the same item.
 function histogram(photo) {
