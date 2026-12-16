@@ -102,10 +102,7 @@ test('локальное наличие из редактора и массов�
     .getByRole('button', { name: 'Редактировать', exact: true })
     .click();
   await page.getByLabel('Количество', { exact: true }).fill('1');
-  await expect(page.getByLabel('Опубликовать в каталоге')).toBeChecked();
-  await page
-    .getByRole('button', { name: 'Сохранить товар', exact: true })
-    .click();
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
   await expect(page.getByText('Товар сохранён', { exact: true })).toBeVisible();
   await page
     .getByRole('button', { name: 'Опубликовать все', exact: true })
@@ -255,13 +252,16 @@ test('сотрудник добавляет, редактирует товар, 
     page.getByRole('button', { name: 'Обложка', exact: true }),
   ).toHaveCount(0);
   await page.getByLabel('Количество', { exact: true }).fill('3');
-  await page.getByLabel('Опубликовать в каталоге').check();
+  await page
+    .locator('.admin')
+    .getByLabel('Категория', { exact: true })
+    .fill('Одежда');
   await page.evaluate(() => window.scrollTo(0, 0));
   await capture('add-product');
-  await page
-    .getByRole('button', { name: 'Сохранить товар', exact: true })
-    .click();
-  await expect(page.getByText('Товар сохранён', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Опубликовать', exact: true }).click();
+  await expect(
+    page.getByText('Товар опубликован', { exact: true }),
+  ).toBeVisible();
   const created = (
     await (await page.request.get('/api/admin/products')).json()
   ).products.find((p: any) => p.name === 'Комплект одежды');
@@ -628,12 +628,12 @@ test('из редактора: один запрос сохраняет L=1 и �
     .getByRole('button', { name: 'Редактировать', exact: true })
     .click();
   const publish = page.getByRole('button', {
-    name: 'Сохранить и опубликовать',
+    name: 'Опубликовать',
     exact: true,
   });
-  await expect(publish).toBeDisabled();
+  await publish.click();
+  await expect(page.getByText('Не опубликовано: нет в наличии.')).toBeVisible();
   await page.getByLabel('Количество', { exact: true }).fill('1');
-  await expect(page.getByLabel('Опубликовать в каталоге')).not.toBeChecked();
   await expect(publish).toBeEnabled();
   await publish.click();
   await expect(

@@ -61,9 +61,14 @@ test('сотрудник сохраняет серию 360°, покупател
     .fill('Демо: кроссовки 360°');
   await page.locator('.admin').getByLabel('Бренд', { exact: true }).fill('US?');
   await page.getByLabel('Цена, ₽', { exact: true }).fill('24000');
-  await page.getByLabel('Опубликовать в каталоге').check();
-  await page.getByRole('button', { name: 'Сохранить товар' }).click();
-  await expect(page.getByText('Товар сохранён', { exact: true })).toBeVisible();
+  await page
+    .locator('.admin')
+    .getByLabel('Категория', { exact: true })
+    .fill('Одежда');
+  await page.getByRole('button', { name: 'Опубликовать', exact: true }).click();
+  await expect(
+    page.getByText('Товар опубликован', { exact: true }),
+  ).toBeVisible();
   const item = (
     await (await page.request.get('/api/admin/products')).json()
   ).products.find(

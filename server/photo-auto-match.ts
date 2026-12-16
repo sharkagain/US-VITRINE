@@ -13,6 +13,8 @@ export type AutomaticSearch = {
   partial: boolean;
   reason?:
     | 'not-configured'
+    | 'auto-import-off'
+    | 'no-approved-hosts'
     | 'color-required'
     | 'model-too-vague'
     | 'front-not-confirmed'
@@ -145,6 +147,50 @@ function deduplicationKey(original: string) {
   return url.origin + url.pathname;
 }
 
+function matchesPhotoView(
+  title: string,
+  model: string,
+  color: string,
+  role: Role,
+) {
+  const viewText = (' ' + title + ' ')
+    .replaceAll(' ' + model + ' ', '  ')
+    .trim();
+  return (
+    hasPhrase(title, model) &&
+    exactColor(title, color) &&
+    viewWords[role].test(viewText) &&
+    (role !== 'detail' || specificDetail(model, viewText)) &&
+    !Object.entries(viewWords).some(
+      ([candidate, matches]) => candidate !== role && matches.test(viewText),
+    )
+  );
+}
+
+export function matchPhotoReferenceLinks(
+  name: string,
+  color: string,
+  groups: readonly Group[],
+) {
+  const model = normal(name);
+  const links: { role: Role; sourceUrl: string; title: string }[] = [];
+  const used = new Set<string>();
+  for (const group of groups) {
+    for (const item of group.results) {
+      const sourceUrl = deduplicationKey(item.sourceUrl);
+      if (
+        used.has(sourceUrl) ||
+        !matchesPhotoView(normal(item.title), model, color, group.role)
+      )
+        continue;
+      used.add(sourceUrl);
+      links.push({ role: group.role, sourceUrl, title: item.title });
+      break;
+    }
+  }
+  return links;
+}
+
 export function matchAutomaticPhotos(
   name: string,
   color: string,
@@ -157,19 +203,7 @@ export function matchAutomaticPhotos(
     const found = group.results.find((result) => {
       if (!result.importUrl || used.has(deduplicationKey(result.importUrl)))
         return false;
-      const title = normal(result.title);
-      const viewText = (' ' + title + ' ')
-        .replaceAll(' ' + model + ' ', '  ')
-        .trim();
-      return (
-        hasPhrase(title, model) &&
-        exactColor(title, color) &&
-        viewWords[group.role].test(viewText) &&
-        (group.role !== 'detail' || specificDetail(model, viewText)) &&
-        !Object.entries(viewWords).some(
-          ([role, matches]) => role !== group.role && matches.test(viewText),
-        )
-      );
+      return matchesPhotoView(normal(result.title), model, color, group.role);
     });
     if (!found?.importUrl) continue;
     used.add(deduplicationKey(found.importUrl));

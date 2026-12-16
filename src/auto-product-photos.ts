@@ -11,11 +11,16 @@ const ambiguous = new Set([
 const roles = ['front', 'back', 'detail'] as const;
 type Role = (typeof roles)[number];
 type Candidate = { role: Role; importUrl: string };
+type UnavailableReason =
+  'not-configured' | 'auto-import-off' | 'no-approved-hosts';
+export type PhotoReference = { role: Role; sourceUrl: string; title: string };
 type Search = {
+  references?: PhotoReference[];
   automatic?: {
     state: 'ready' | 'disabled' | 'needs-color' | 'no-confident-match';
     candidates: Candidate[];
     partial: boolean;
+    reason?: string;
   };
 };
 type Options = { signal?: AbortSignal; existing?: readonly string[] };
@@ -28,6 +33,7 @@ export type AutoPhotoResult = {
   warnings: string[];
   status: 'ready' | 'incomplete' | 'no_match';
   photoAngles?: true;
+  referencesAvailable?: true;
 };
 export class PhotoPreparationRateLimited extends ApiError {
   constructor(
@@ -179,6 +185,42 @@ export function prepareExistingProductPhotos(
   return processSeries(images, options);
 }
 
+export async function findPhotoReferenceLinks(
+  query: { name: string; color: string },
+  signal?: AbortSignal,
+) {
+  const result = await post<Search>(
+    '/api/admin/image-search',
+    {
+      name: query.name.trim().slice(0, 120),
+      color: query.color.trim().slice(0, 36),
+      references: true,
+    },
+    signal,
+  );
+  return (result.references ?? []).filter(({ role, sourceUrl }) => {
+    try {
+      const url = new URL(sourceUrl);
+      return (
+        roles.includes(role) &&
+        url.protocol === 'https:' &&
+        !url.username &&
+        !url.password
+      );
+    } catch {
+      return false;
+    }
+  });
+}
+
+const unavailableText: Record<UnavailableReason, string> = {
+  'not-configured':
+    'Сервис поиска не подключён к магазину. Можно загрузить фото из галереи.',
+  'auto-import-off': 'Автозагрузка выключена в настройках магазина.',
+  'no-approved-hosts':
+    'Поиск подключён, но нет разрешённых источников для загрузки.',
+};
+
 export async function prepareAutoProductPhotos(
   query: { name: string; color: string },
   { signal, existing = [] }: Options = {},
@@ -208,13 +250,21 @@ export async function prepareAutoProductPhotos(
     throw error;
   }
   const automatic = response.automatic;
-  if (automatic?.state !== 'ready')
-    return noMatch(
-      existing,
-      automatic?.state === 'disabled'
-        ? 'Автопоиск не настроен. Можно загрузить фото вручную.'
-        : 'Точного совпадения не найдено.',
-    );
+  if (automatic?.state !== 'ready') {
+    const reason = automatic?.reason as UnavailableReason | undefined;
+    const mayShowLinks =
+      reason === 'auto-import-off' || reason === 'no-approved-hosts';
+    return {
+      ...noMatch(
+        existing,
+        automatic?.state === 'disabled'
+          ? (reason && unavailableText[reason]) ||
+              'Автопоиск не настроен. Можно загрузить фото вручную.'
+          : 'Точного совпадения не найдено.',
+      ),
+      ...(mayShowLinks ? { referencesAvailable: true } : {}),
+    };
+  }
   if (!automatic.candidates.some(({ role }) => role === 'front'))
     return noMatch(existing, 'Не нашлось точного фото спереди.');
   const fresh: { role: Role; image: string }[] = [];

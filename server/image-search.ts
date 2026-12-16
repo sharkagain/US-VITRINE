@@ -4,6 +4,7 @@ import { isIP } from 'node:net';
 import { z } from 'zod';
 import {
   matchAutomaticPhotos,
+  matchPhotoReferenceLinks,
   specificPhotoModel,
   withoutInternalArticle,
   type AutomaticSearch,
@@ -62,6 +63,7 @@ export const imageSearchInput = z
     color: field(36).optional(),
     brand: field(48).optional(),
     automatic: z.boolean().optional(),
+    references: z.boolean().optional(),
   })
   .strict();
 
@@ -216,6 +218,7 @@ async function lookup(
   fetcher: typeof fetch,
   importOrigins: ReadonlySet<string>,
   limit: number,
+  linksOnly = false,
 ): Promise<Result[]> {
   const upstreamOptions = {
     redirect: 'error',
@@ -272,21 +275,23 @@ async function lookup(
     if (!data) continue;
     const previewUrl = externalUrl(data.preview, previewOrigins);
     const sourceUrl = externalUrl(data.source);
-    if (!previewUrl || !sourceUrl || seen.has(previewUrl)) continue;
-    seen.add(previewUrl);
+    if (!sourceUrl || (!linksOnly && !previewUrl)) continue;
+    const resultKey = linksOnly ? sourceUrl : previewUrl!;
+    if (seen.has(resultKey)) continue;
+    seen.add(resultKey);
     const title =
       data.title
         ?.replace(/[\p{Cc}\p{Cf}]/gu, ' ')
         .trim()
         .slice(0, 120) || new URL(sourceUrl).hostname;
-    const original = externalUrl(data.original);
+    const original = linksOnly ? undefined : externalUrl(data.original);
     const importUrl =
       original && importOrigins.has(new URL(original).origin)
         ? original
         : undefined;
     output.push({
       title,
-      previewUrl,
+      previewUrl: previewUrl ?? '',
       sourceUrl,
       ...(importUrl ? { importUrl } : {}),
     });
@@ -337,9 +342,12 @@ export function registerImageSearch(
           automatic: { state, candidates: [], partial: false, reason },
         });
       const input = parsed.data;
-      if (input.automatic) {
-        if (!key || !options.automaticEnabled || !importOrigins.size)
-          return auto('disabled', 'not-configured');
+      if (input.automatic || input.references) {
+        if (!key) return auto('disabled', 'not-configured');
+        if (!input.references && !options.automaticEnabled)
+          return auto('disabled', 'auto-import-off');
+        if (!input.references && !importOrigins.size)
+          return auto('disabled', 'no-approved-hosts');
         if (!input.color || !/\p{L}|\p{N}/u.test(input.color))
           return auto('needs-color', 'color-required');
         if (!specificPhotoModel(input.name))
@@ -368,7 +376,8 @@ export function registerImageSearch(
                   query,
                   fetcher,
                   importOrigins,
-                  input.automatic ? 9 : 4,
+                  input.automatic || input.references ? 9 : 4,
+                  input.references,
                 ),
                 failed: false,
               };
@@ -381,6 +390,17 @@ export function registerImageSearch(
           return res
             .status(503)
             .json({ error: 'Сервис поиска фото недоступен.' });
+        if (input.references && input.color) {
+          return res.json({
+            groups: [],
+            partial: groups.some((group) => group.failed),
+            references: matchPhotoReferenceLinks(
+              input.name,
+              input.color,
+              groups,
+            ),
+          });
+        }
         res.json({
           groups: groups.map(({ failed: _failed, results, ...group }) => ({
             ...group,

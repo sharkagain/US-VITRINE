@@ -160,9 +160,7 @@ test('готовит точные кадры за один клик, сохра�
   expect(downloads).toEqual([front, back]);
   expect(written).toBe(0);
   await page.getByLabel('Цена, ₽', { exact: true }).fill('12000');
-  await page
-    .getByRole('button', { name: 'Сохранить товар', exact: true })
-    .click();
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
   await expect.poll(() => written).toBe(1);
 });
 
@@ -278,9 +276,7 @@ test('в существующей карточке СБИС поиск доба�
     '/images/coat.jpg',
   );
   expect(saved).toBe(0);
-  await page
-    .getByRole('button', { name: 'Сохранить товар', exact: true })
-    .click();
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
   await expect.poll(() => saved).toBe(1);
 });
 
@@ -357,8 +353,106 @@ test('серия 360° от поставщика загружается по т�
   expect(downloaded).toEqual(originals);
   expect(writes).toBe(0);
   await page.getByLabel('Цена, ₽', { exact: true }).fill('12000');
-  await page
-    .getByRole('button', { name: 'Сохранить товар', exact: true })
-    .click();
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
   await expect.poll(() => writes).toBe(1);
+});
+
+test('на 393 px показывает причину блокировки импорта и даёт найти только ссылки', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 393, height: 852 });
+  await openEditor(page);
+  await page
+    .getByLabel('Название', { exact: true })
+    .fill('Stone Island Ghost Raso Gommato');
+  await page.getByLabel('Цвет', { exact: true }).fill('Черный');
+  let uploaded = 0;
+  await page.route('**/api/admin/images', (route) => {
+    uploaded++;
+    return route.abort();
+  });
+  await page.route('**/api/admin/image-search', (route) => {
+    const body = route.request().postDataJSON();
+    if (body.automatic)
+      return route.fulfill({
+        json: {
+          automatic: {
+            state: 'disabled',
+            reason: 'no-approved-hosts',
+            candidates: [],
+          },
+        },
+      });
+    expect(body).toMatchObject({
+      references: true,
+      name: 'Stone Island Ghost Raso Gommato',
+      color: 'Черный',
+    });
+    return route.fulfill({
+      json: {
+        references: [
+          {
+            role: 'front',
+            sourceUrl: 'https://vendor.example.com/exact',
+            title: 'Точная модель',
+          },
+        ],
+      },
+    });
+  });
+  const button = page.getByRole('button', {
+    name: 'Найти и обработать',
+    exact: true,
+  });
+  await button.click();
+  const status = page.locator('#photo-search-feedback');
+  await expect(status).toHaveText(
+    'Поиск подключён, но нет разрешённых источников для загрузки.',
+  );
+  await expect(status).toBeInViewport();
+  await page.getByRole('button', { name: 'Найти ссылки', exact: true }).click();
+  await expect(
+    page.getByRole('link', { name: /vendor\.example\.com/ }),
+  ).toHaveAttribute('href', 'https://vendor.example.com/exact');
+  await expect(page.locator('.admin-photo-tile')).toHaveCount(0);
+  expect(uploaded).toBe(0);
+});
+
+test('на 320 px 360° показывает недостающие данные и ответ поставщика рядом с кнопкой', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 680 });
+  await openEditor(page);
+  await page.getByText('360°', { exact: true }).click();
+  const button = page.getByRole('button', {
+    name: 'Найти 360° у поставщика',
+    exact: true,
+  });
+  const status = page.locator('#supplier-spin-feedback');
+  let calls = 0;
+  await page.route('**/api/admin/internet-spin', (route) => {
+    calls++;
+    expect(route.request().postDataJSON()).toEqual({
+      sku: '24CMOW001A',
+      color: 'Черный',
+    });
+    return route.fulfill({ json: { state: 'disabled' } });
+  });
+  await button.click();
+  await expect(status).toHaveText(/Укажите артикул с бирки/);
+  await expect(status).toBeInViewport();
+  await page.getByLabel('Артикул производителя для 360°').fill('24CMOW001A');
+  await button.click();
+  await expect(status).toHaveText(/Укажите точный цвет/);
+  expect(calls).toBe(0);
+  await page.getByLabel('Цвет', { exact: true }).fill('Черный');
+  await button.click();
+  await expect(status).toHaveText(
+    /Каталог серий 360° не подключён\. Добавьте своё видео или кадры/,
+  );
+  await expect(status).toBeInViewport();
+  await expect(
+    page.getByRole('button', { name: 'Выбрать видео 360°' }),
+  ).toBeEnabled();
+  expect(calls).toBe(1);
 });

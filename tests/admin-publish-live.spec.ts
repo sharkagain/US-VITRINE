@@ -42,15 +42,20 @@ test('мобильная админка реально публикует имп
       inventoryMode: 'catalogue',
       autoPublish: false,
     });
-    const add = (name: string, stock: number, stockConfirmed: boolean) => {
+    const add = (
+      name: string,
+      stock: number,
+      stockConfirmed: boolean,
+      shoes = false,
+    ) => {
       const item = store.write({
         name,
         brand: 'STONE ISLAND',
-        category: 'Свитшоты',
+        category: shoes ? 'Без категории' : 'Свитшоты',
         price: 24990.75,
         images: [image],
         hasSizes: true,
-        stock: { L: stock },
+        stock: { [shoes ? '44.5' : 'L']: stock },
         stockConfirmed,
         published: false,
         isDemo: false,
@@ -60,7 +65,7 @@ test('мобильная админка реально публикует имп
         .run('source:' + item.id, item.id);
       return item;
     };
-    const pending = add('Свитшот из СБИС — подтвердить', 1, false);
+    const pending = add('Кроссовки из СБИС — без категории', 1, false, true);
     const ready = add('Свитшот из СБИС — готов', 1, true);
     // A migrated card can retain informational JSON fields. A status-only
     // change must not send them through the strict full editor schema.
@@ -74,11 +79,13 @@ test('мобильная админка реально публикует имп
 
     const zero = add('Свитшот из СБИС — ноль', 0, false);
     await page.setViewportSize({ width: 393, height: 852 });
+    await page.addInitScript((initData) => {
+      Object.assign(window, {
+        Telegram: { WebApp: { initData, ready() {}, expand() {} } },
+      });
+    }, testInitData());
     await page.route('https://telegram.org/js/telegram-web-app.js', (route) =>
-      route.fulfill({
-        contentType: 'application/javascript',
-        body: `window.Telegram={WebApp:{initData:${JSON.stringify(testInitData())},ready(){},expand(){}}};`,
-      }),
+      route.abort(),
     );
     await page.route(/\/(?:api|uploads)\//, async (route) => {
       const req = route.request();
@@ -122,10 +129,29 @@ test('мобильная админка реально публикует имп
       .getByRole('button', { name: 'Редактировать', exact: true })
       .click();
     const publish = page.getByRole('button', {
-      name: 'Сохранить и опубликовать',
+      name: 'Опубликовать',
       exact: true,
     });
     await expect(publish).toBeEnabled();
+    await publish.click();
+    await expect(page.getByRole('alert')).toHaveText(
+      /выберите категорию товара/,
+    );
+    await expect(
+      page.getByRole('combobox', { name: /^Категория/ }),
+    ).toBeFocused();
+    expect(store.get(pending.id)?.published).toBe(false);
+    await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
+    await expect(card(pending.name)).toBeVisible();
+    expect(store.get(pending.id)).toMatchObject({
+      published: false,
+      category: 'Без категории',
+      stock: { '44.5': 1 },
+    });
+    await card(pending.name)
+      .getByRole('button', { name: 'Редактировать', exact: true })
+      .click();
+    await page.getByRole('combobox', { name: /^Категория/ }).fill('Кроссовки');
     if (process.env.VITRINA_CAPTURE_PUBLISH === '1') {
       await publish.scrollIntoViewIfNeeded();
       await page.screenshot({
@@ -140,11 +166,11 @@ test('мобильная админка реально публикует имп
     expect(store.get(pending.id)).toMatchObject({
       published: true,
       stockConfirmed: true,
-      stock: { L: 1 },
+      stock: { '44.5': 1 },
       price: 24990.75,
     });
     expect(JSON.parse(store.setting('saby_local_' + pending.id))).toMatchObject(
-      { stockConfirmed: true, stock: { L: 1 } },
+      { stockConfirmed: true, stock: { '44.5': 1 } },
     );
 
     const list = card(ready.name);
@@ -162,15 +188,53 @@ test('мобильная админка реально публикует имп
       price: 24990.75,
     });
 
+    await page.getByRole('button', { name: /Добавить товар/ }).click();
+    await page.getByLabel('Название', { exact: true }).fill('Новые кроссовки');
+    await page.getByLabel('Цена, ₽', { exact: true }).fill('12900');
+    await page
+      .getByRole('button', { name: 'Опубликовать', exact: true })
+      .click();
+    await expect(page.getByRole('alert')).toHaveText(
+      /выберите категорию товара/,
+    );
+    await page.getByRole('combobox', { name: /^Категория/ }).fill('Кроссовки');
+    await page
+      .getByRole('button', { name: 'Опубликовать', exact: true })
+      .click();
+    await expect(page.getByRole('alert')).toHaveText(/без фото/);
+    await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
+    await expect(card('Новые кроссовки')).toBeVisible();
+    expect(
+      store.list().find((p) => p.name === 'Новые кроссовки')?.published,
+    ).toBe(false);
+    await card('Новые кроссовки')
+      .getByRole('button', { name: 'Редактировать', exact: true })
+      .click();
+    await page.getByLabel('Размер', { exact: true }).fill('44.5');
+    await page
+      .getByLabel('Фотографии товара')
+      .setInputFiles(path.join(dataDir, image.slice(1)));
+    await expect(page.locator('.photo-list img')).toHaveCount(1);
+    await page
+      .getByRole('button', { name: 'Опубликовать', exact: true })
+      .click();
+    await expect(
+      page.getByText('Товар опубликован', { exact: true }),
+    ).toBeVisible();
+    expect(
+      store.list().find((p) => p.name === 'Новые кроссовки'),
+    ).toMatchObject({
+      published: true,
+      category: 'Кроссовки',
+      stock: { '44.5': 1 },
+    });
     await card(zero.name)
       .getByRole('button', { name: 'Редактировать', exact: true })
       .click();
-    await expect(
-      page.getByRole('button', {
-        name: 'Сохранить и опубликовать',
-        exact: true,
-      }),
-    ).toBeDisabled();
+    await page
+      .getByRole('button', { name: 'Опубликовать', exact: true })
+      .click();
+    await expect(page.getByRole('alert')).toHaveText(/нет в наличии/);
     expect(store.get(zero.id)?.published).toBe(false);
     await page.getByRole('button', { name: 'Отмена', exact: true }).click();
     await list.locator('.admin-more > summary').click();

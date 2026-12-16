@@ -82,9 +82,7 @@ test('показывает целые рубли и сохраняет стар�
     await page
       .getByLabel('Название', { exact: true })
       .fill('Переименованный товар');
-    await page
-      .getByRole('button', { name: 'Сохранить товар', exact: true })
-      .click();
+    await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
     await expect(
       page.getByText('Товар сохранён', { exact: true }),
     ).toBeVisible();

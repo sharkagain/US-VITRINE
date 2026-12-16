@@ -615,3 +615,67 @@ it('Serper bounded-response failures do not hit any arbitrary URL or automatical
   ).toBe(true);
   expect(result.text).not.toContain('only-serper');
 });
+
+it('separates missing key, auto-import switch, and approved domains without making provider calls', async () => {
+  const fetcher = vi.fn<typeof fetch>();
+  const cases = [
+    {
+      client: api(fetcher, undefined, 'assets.example.com', true),
+      reason: 'not-configured',
+    },
+    {
+      client: api(fetcher, 'test-key', 'assets.example.com', false),
+      reason: 'auto-import-off',
+    },
+    {
+      client: api(fetcher, 'test-key', undefined, true),
+      reason: 'no-approved-hosts',
+    },
+  ];
+  for (const { client, reason } of cases) {
+    const response = await client.post(endpoint).send(autoRequest).expect(200);
+    expect(response.body.automatic).toMatchObject({
+      state: 'disabled',
+      reason,
+      candidates: [],
+    });
+    expect(response.text).not.toContain('test-key');
+  }
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('returns only exact, query-stripped product page references on explicit click without approved import hosts', async () => {
+  const upstream = roleResults((role) =>
+    role === 'front'
+      ? [
+          {
+            ...hit(1, autoName + ' White Front View'),
+            url: 'https://vendor.example.com/wrong-color',
+          },
+          {
+            ...hit(2, autoName + ' Black Front View'),
+            url: 'https://vendor.example.com/exact?key=private#i',
+            thumbnail: undefined,
+          },
+        ]
+      : [],
+  );
+  const client = api(upstream, 'test-key', undefined, false);
+  const response = await client
+    .post(endpoint)
+    .send({ name: autoName, color: 'Black', references: true })
+    .expect(200);
+  expect(upstream).toHaveBeenCalledTimes(3);
+  expect(response.body).toEqual({
+    groups: [],
+    partial: false,
+    references: [
+      {
+        role: 'front',
+        sourceUrl: 'https://vendor.example.com/exact',
+        title: autoName + ' Black Front View',
+      },
+    ],
+  });
+  expect(response.text).not.toMatch(/importUrl|previewUrl|test-key|private/);
+});

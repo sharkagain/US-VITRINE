@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
 import { testInitData } from './telegram-fixture';
 
-test('владелец публикует подборку; открывается по общей ссылке и startapp', async ({
+test('скрыты настройки подборок, существующая подборка открывается по ссылке и startapp', async ({
   page,
   browser,
   baseURL,
@@ -99,6 +99,14 @@ test('владелец публикует подборку; открываетс
       buyer.getByRole('heading', { name: collection.title }),
     ).toBeVisible();
     expect((await guest.request.get('/api/admin/store')).status()).toBe(401);
+    await buyer.goto('/');
+    await expect(
+      buyer.getByRole('navigation').getByRole('button', { name: /Подборк/i }),
+    ).toHaveCount(0);
+    await expect(
+      buyer.getByRole('link', { name: collection.title }),
+    ).toHaveCount(0);
+
     if (process.env.VITRINA_CAPTURE_RELEASE === '1') {
       await buyer.goto('/');
       await buyer.getByRole('button', { name: 'АДРЕС', exact: true }).click();
@@ -131,10 +139,32 @@ test('владелец публикует подборку; открываетс
     await guest.close();
   }
 
+  await page.route('https://telegram.org/js/telegram-web-app.js', (route) =>
+    route.abort(),
+  );
+  await page.goto('/#admin');
+  await page.getByRole('button', { name: 'Настройки', exact: true }).click();
+  const settings = page.getByRole('region', {
+    name: 'Настройки магазина',
+    exact: true,
+  });
+  await expect(settings.getByText('О магазине и контакты')).toBeVisible();
+  await expect(settings.getByText('Подборки', { exact: true })).toHaveCount(0);
+  await expect(
+    settings.getByRole('button', { name: 'Собрать образ', exact: true }),
+  ).toHaveCount(0);
+  await settings.getByText('О магазине и контакты').click();
+  await expect(
+    settings.getByRole('textbox', { name: 'Город', exact: true }),
+  ).toBeVisible();
+  await expect(
+    settings.getByRole('button', { name: 'Сохранить настройки', exact: true }),
+  ).toBeEnabled();
+  await page.getByRole('button', { name: 'Заявки', exact: true }).click();
+  await expect(
+    page.getByRole('form', { name: 'Принятая заявка', exact: true }),
+  ).toBeVisible();
   if (process.env.VITRINA_CAPTURE_RELEASE === '1') {
-    await page.route('https://telegram.org/js/telegram-web-app.js', (route) =>
-      route.abort(),
-    );
     await page.goto('/#admin');
     await expect(
       page.getByRole('heading', { name: 'Управление', exact: true }),

@@ -185,3 +185,89 @@
   width: 100%;
   margin-top: 8px;
 }
+
+/* These are adjacent groups, not a joined segmented control. */
+.admin .admin-photo-filter {
+  margin-block-end: 12px;
+}
+.admin .admin-photo-filter button {
+  min-inline-size: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+.admin .admin-chrome .tabs {
+  padding-inline-end: 14px;
+  scroll-padding-inline-end: 14px;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    #000 calc(100% - 12px),
+    transparent
+  );
+  mask-image: linear-gradient(to right, #000 calc(100% - 12px), transparent);
+}
+.admin .row.admin-variant-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) 44px;
+  gap: 8px;
+  align-items: end;
+  margin-block: 14px;
+}
+.admin .admin-variant-row > label {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.admin .admin-variant-row > label input {
+  min-inline-size: 0;
+}
+.admin .admin-variant-row > button {
+  inline-size: 44px;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  padding-inline: 0;
+}
+.admin .admin-editor-save-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr));
+  align-items: stretch;
+  gap: 10px;
+}
+.admin .admin-editor-save-actions > button {
+  inline-size: 100%;
+  min-inline-size: 0;
+  margin: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.admin .admin-editor-publication-feedback {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 360px) {
+  .admin .admin-editor-save-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.admin form :is(input, select, textarea, button) {
+  scroll-margin-block: calc(var(--safe-top) + 72px) 16px;
+}
+html[data-keyboard-open='true'] .admin .admin-chrome {
+  position: static;
+}
+html[data-keyboard-open='true']
+  .admin
+  form
+  :is(input, select, textarea, button) {
+  scroll-margin-block-start: 12px;
+}
+
+.admin .admin-media-feedback {
+  min-height: 2lh;
+  margin-block: 4px 8px;
+  overflow-anchor: none;
+}
+
+.admin :is(.admin-find-process-photo, button)[aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: wait;
+}

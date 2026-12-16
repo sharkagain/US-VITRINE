@@ -13,6 +13,9 @@ export type Telegram = {
   openLink?: (url: string) => void;
   HapticFeedback?: { impactOccurred: (style: 'light') => void };
   initData?: string;
+  platform?: string;
+  isVerticalSwipesEnabled?: boolean;
+  disableVerticalSwipes?: () => void;
   requestFullscreen?: () => void;
   exitFullscreen?: () => void;
   isFullscreen?: boolean;
@@ -75,6 +78,21 @@ export function safeInsets(safe?: Partial<Insets>, content?: Partial<Insets>) {
     ]),
   ) as Insets;
 }
+// Telegram 7.7+ can protect gestures in the web content. A swipe on
+// Telegram's own header still behaves as the Telegram client decides.
+function protectIosContentSwipes(app?: Telegram) {
+  if (
+    app?.platform !== 'ios' ||
+    !app.disableVerticalSwipes ||
+    app.isVerticalSwipesEnabled === false
+  )
+    return;
+  try {
+    if (app.isVersionAtLeast?.('7.7') !== false) app.disableVerticalSwipes();
+  } catch {
+    // Older/unsupported hosts use their native defaults. Do not intercept touch.
+  }
+}
 export function useTelegram() {
   const [app, setApp] = useState<Telegram>();
   useEffect(() => {
@@ -131,6 +149,7 @@ export function useTelegram() {
       fullscreenChanged: sync,
       fullscreenFailed: failed,
       activated: () => {
+        protectIosContentSwipes(instance);
         visibility();
         sync();
       },
@@ -140,6 +159,7 @@ export function useTelegram() {
       const next = telegram();
       if (!next?.initData || instance === next) return;
       instance = next;
+      protectIosContentSwipes(next);
       try {
         next.ready();
         next.expand();

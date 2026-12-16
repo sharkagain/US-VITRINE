@@ -25,6 +25,8 @@ import { EditorPhotoBatchButton } from './EditorPhotoBatch';
 import {
   PhotoPreparationRateLimited,
   prepareAutoProductPhotos,
+  findPhotoReferenceLinks,
+  type PhotoReference,
   type AutoPhotoResult,
 } from '../auto-product-photos';
 import { Spin360Editor } from './Spin360Editor';
@@ -81,7 +83,6 @@ type Draft = {
   images: string[];
   spin360: Spin360 | null;
   sizes: { size: string; quantity: string }[];
-  published: boolean;
   isDemo: boolean;
 };
 const initial: Draft = {
@@ -89,7 +90,7 @@ const initial: Draft = {
   color: '',
   photoAngles: false,
   brand: 'Не указан',
-  category: 'Одежда',
+  category: '',
   hasSizes: true,
   quantity: '1',
   price: '',
@@ -97,7 +98,6 @@ const initial: Draft = {
   images: [],
   spin360: null,
   sizes: [{ size: 'M', quantity: '1' }],
-  published: false,
   isDemo: false,
 };
 export function AdminPanel({
@@ -144,6 +144,9 @@ export function AdminPanel({
   const autoPhotoUrls = useRef(new Set<string>());
   const [autoPhotoRunning, setAutoPhotoRunning] = useState(false);
   const [autoPhotoNotice, setAutoPhotoNotice] = useState('');
+  const [mayFindReferences, setMayFindReferences] = useState(false);
+  const categoryInput = useRef<HTMLInputElement>(null);
+  const [photoReferences, setPhotoReferences] = useState<PhotoReference[]>([]);
   useEffect(() => () => autoPhotoAbort.current?.abort(), []);
   const [processingPhoto, setProcessingPhoto] = useState<{
     image: string;
@@ -170,7 +173,7 @@ export function AdminPanel({
     [editing, setEditing] = useState<Product | null | undefined>(undefined),
     [draft, setDraft] = useState<Draft>(initial),
     [stockTouched, setStockTouched] = useState(false),
-    [publicationTouched, setPublicationTouched] = useState(false),
+    [publicationFeedback, setPublicationFeedback] = useState(false),
     [uploading, setUploading] = useState(false),
     [manager, setManager] = useState(''),
     [kind, setKind] = useState('brands'),
@@ -318,6 +321,8 @@ export function AdminPanel({
   const open = (p?: Product) => {
     editorGeneration.current++;
     setAutoPhotoNotice('');
+    setMayFindReferences(false);
+    setPhotoReferences([]);
     autoPhotoUrls.current.clear();
     autoSpinApplied.current = false;
     previousAutoSpin.current = null;
@@ -325,7 +330,7 @@ export function AdminPanel({
     setServerVersion(null);
     setEditing(p ?? null);
     setStockTouched(false);
-    setPublicationTouched(false);
+    setPublicationFeedback(false);
     setError('');
     setNotice('');
     setDraft(
@@ -350,7 +355,6 @@ export function AdminPanel({
               size,
               quantity: String(n),
             })),
-            published: p.published,
             isDemo: p.isDemo,
           }
         : { ...initial, images: [], sizes: [{ size: 'M', quantity: '1' }] },
@@ -365,23 +369,21 @@ export function AdminPanel({
       )
     : { [NO_SIZE]: Number(draft.quantity) };
   const pendingSaleForCard = unresolvedSale?.id === editing?.id && !!editing;
+  const categoryMissing =
+    !draft.category.trim() || draft.category.trim() === 'Без категории';
   const newPublicationIssue = pendingSaleForCard
     ? 'сначала проверьте незавершённую продажу'
-    : publicationIssue({
-        images: draft.images,
-        category: draft.category,
-        price: Number(draft.price),
-        stock: draftStock,
-        stockConfirmed: stockLocked ? editing?.stockConfirmed : true,
-      });
-  const autoPublish =
-    localStock &&
-    stockTouched &&
-    data.localAutoPublish === true &&
-    (!localSource?.hidden || editing?.stockConfirmed === false) &&
-    !localSource?.archived &&
-    !newPublicationIssue;
-  const publishDraft = draft.published || (!publicationTouched && autoPublish);
+    : localSource?.archived
+      ? 'товар исключён из СБИС'
+      : categoryMissing
+        ? 'выберите категорию товара'
+        : publicationIssue({
+            images: draft.images,
+            category: draft.category,
+            price: Number(draft.price),
+            stock: draftStock,
+            stockConfirmed: stockLocked ? editing?.stockConfirmed : true,
+          });
   const queueKey = 'vitrina-review-v3:' + String(session.user?.id ?? 'staff');
   const saveQueue = (ids: string[], index: number) => {
     try {
@@ -455,6 +457,21 @@ export function AdminPanel({
   const save = async (e: FormEvent, desired?: boolean) => {
     e.preventDefault();
     if (uploading || loading) return;
+    if (desired === true && !editing?.published && newPublicationIssue) {
+      setError('');
+      setPublicationFeedback(true);
+      if (categoryMissing && !pendingSaleForCard && !localSource?.archived) {
+        categoryInput.current?.focus({ preventScroll: true });
+        categoryInput.current?.scrollIntoView({ block: 'center' });
+      }
+      return;
+    }
+    if (
+      desired === true &&
+      !(e.currentTarget as HTMLFormElement).reportValidity()
+    )
+      return;
+    setPublicationFeedback(false);
     if (
       draft.hasSizes &&
       new Set(draft.sizes.map((s) => s.size.trim())).size !== draft.sizes.length
@@ -464,9 +481,10 @@ export function AdminPanel({
     }
     const { price, oldPrice, sizes, quantity, color, photoAngles, ...rest } =
       draft;
-    const publishing = desired ?? publishDraft;
+    const publishing = desired ?? editing?.published ?? false;
     const input = {
       ...rest,
+      category: rest.category.trim() || 'Без категории',
       price: Number(price),
       ...(color.trim() ? { color: color.trim() } : {}),
       ...(photoAngles ||
@@ -481,10 +499,6 @@ export function AdminPanel({
         : {}),
       ...(editing ? { version: editing.version } : {}),
     };
-    if (input.published && !editing?.published && newPublicationIssue) {
-      setError('Нельзя опубликовать: ' + newPublicationIssue);
-      return;
-    }
     if (
       await run(
         () =>
@@ -571,6 +585,8 @@ export function AdminPanel({
     autoPhotoAbort.current = controller;
     setUploading(true);
     setAutoPhotoRunning(true);
+    setMayFindReferences(false);
+    setPhotoReferences([]);
     setAutoPhotoNotice('Ищем и обрабатываем фото…');
     setError('');
     const apply = (result: AutoPhotoResult, rateLimited = false) => {
@@ -600,7 +616,10 @@ export function AdminPanel({
                 ? ' Не все ракурсы найдены или обработаны.'
                 : ''),
         );
-      } else setAutoPhotoNotice(result.warnings[0] ?? 'Фото не добавлены.');
+      } else {
+        setAutoPhotoNotice(result.warnings[0] ?? 'Фото не добавлены.');
+        setMayFindReferences(result.referencesAvailable === true);
+      }
     };
     try {
       apply(
@@ -628,7 +647,45 @@ export function AdminPanel({
       }
     }
   };
+  const lookupReferenceLinks = async () => {
+    if (uploading || loading || autoPhotoAbort.current) return;
+    if (!draft.name.trim() || !draft.color.trim()) {
+      setAutoPhotoNotice('Укажите название и цвет.');
+      return;
+    }
+    const controller = new AbortController();
+    const generation = editorGeneration.current;
+    autoPhotoAbort.current = controller;
+    setAutoPhotoRunning(true);
+    setPhotoReferences([]);
+    setAutoPhotoNotice('Ищем ссылки…');
+    try {
+      const links = await findPhotoReferenceLinks(
+        { name: draft.name, color: draft.color },
+        controller.signal,
+      );
+      if (controller.signal.aborted || generation !== editorGeneration.current)
+        return;
+      setPhotoReferences(links);
+      setAutoPhotoNotice(
+        links.length
+          ? 'Найдены справочные ссылки. Фото не добавлены.'
+          : 'Точных ссылок не найдено. Можно загрузить фото из галереи.',
+      );
+    } catch (error) {
+      if (!controller.signal.aborted && generation === editorGeneration.current)
+        setAutoPhotoNotice(
+          error instanceof Error ? error.message : 'Поиск ссылок недоступен.',
+        );
+    } finally {
+      if (autoPhotoAbort.current === controller) autoPhotoAbort.current = null;
+      if (!controller.signal.aborted && generation === editorGeneration.current)
+        setAutoPhotoRunning(false);
+    }
+  };
   const changePhotoIdentity = (field: 'name' | 'color', value: string) => {
+    setPhotoReferences([]);
+    setMayFindReferences(false);
     const changed =
       (autoPhotoUrls.current.size > 0 || autoSpinApplied.current) &&
       value.trim().toLocaleLowerCase('ru') !==
@@ -1056,12 +1113,62 @@ export function AdminPanel({
               <button
                 type="button"
                 className="primary admin-find-process-photo"
-                disabled={uploading || loading || draft.images.length >= 8}
-                onClick={() => void findAndProcessPhotos()}
+                aria-disabled={
+                  uploading ||
+                  loading ||
+                  autoPhotoRunning ||
+                  draft.images.length >= 8
+                }
+                aria-describedby="photo-search-feedback"
+                onClick={() => {
+                  if (
+                    !uploading &&
+                    !loading &&
+                    !autoPhotoRunning &&
+                    draft.images.length < 8
+                  )
+                    void findAndProcessPhotos();
+                }}
               >
                 Найти и обработать
               </button>
-              {autoPhotoNotice && <p role="status">{autoPhotoNotice}</p>}
+              <p
+                id="photo-search-feedback"
+                className="admin-media-feedback"
+                role="status"
+                aria-atomic="true"
+              >
+                {autoPhotoNotice}
+              </p>
+              {mayFindReferences && (
+                <button
+                  type="button"
+                  aria-disabled={autoPhotoRunning}
+                  onClick={() => void lookupReferenceLinks()}
+                >
+                  Найти ссылки
+                </button>
+              )}
+              {photoReferences.length > 0 && (
+                <ul aria-label="Справочные ссылки на товар">
+                  {photoReferences.map(({ role, sourceUrl }) => (
+                    <li key={sourceUrl}>
+                      <a
+                        href={sourceUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {role === 'front'
+                          ? 'Спереди'
+                          : role === 'back'
+                            ? 'Сзади'
+                            : 'Деталь'}{' '}
+                        · {new URL(sourceUrl).hostname}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </>
           )}
           <div className="admin-gallery-picker">
@@ -1199,12 +1306,25 @@ export function AdminPanel({
           <label>
             Категория
             <input
-              required
+              ref={categoryInput}
+              aria-invalid={
+                publicationFeedback && categoryMissing ? true : undefined
+              }
+              aria-describedby={
+                publicationFeedback && categoryMissing
+                  ? 'editor-category-feedback'
+                  : undefined
+              }
               list="categories"
-              value={draft.category}
+              value={draft.category === 'Без категории' ? '' : draft.category}
               maxLength={80}
               onChange={(e) => setDraft({ ...draft, category: e.target.value })}
             />
+            {publicationFeedback && categoryMissing && (
+              <span id="editor-category-feedback">
+                Выберите категорию для публикации.
+              </span>
+            )}
             <datalist id="categories">
               {data.categories.map((c) => (
                 <option key={c} value={c} />
@@ -1270,7 +1390,7 @@ export function AdminPanel({
             <>
               <h3>Размеры и остатки</h3>
               {draft.sizes.map((s, index) => (
-                <div className="row" key={index}>
+                <div className="row admin-variant-row" key={index}>
                   <label>
                     Размер
                     <input
@@ -1350,17 +1470,6 @@ export function AdminPanel({
           <label className="check">
             <input
               type="checkbox"
-              checked={publishDraft}
-              onChange={(e) => {
-                setPublicationTouched(true);
-                setDraft({ ...draft, published: e.target.checked });
-              }}
-            />
-            Опубликовать в каталоге
-          </label>
-          <label className="check">
-            <input
-              type="checkbox"
               checked={draft.isDemo}
               onChange={(e) => setDraft({ ...draft, isDemo: e.target.checked })}
             />
@@ -1372,7 +1481,8 @@ export function AdminPanel({
                 type="submit"
                 className="primary"
                 data-publish="yes"
-                disabled={loading || uploading || !!newPublicationIssue}
+                formNoValidate
+                disabled={loading || uploading}
               >
                 Опубликовать и дальше
               </button>
@@ -1393,34 +1503,40 @@ export function AdminPanel({
             </div>
           )}
           {!reviewActive && (
-            <div className="row">
+            <div className="row admin-editor-save-actions">
               <button
                 type="submit"
-                className={
-                  !editing || editing.published ? 'primary' : undefined
-                }
-                disabled={
-                  loading ||
-                  uploading ||
-                  (publishDraft && !editing?.published && !!newPublicationIssue)
-                }
+                className={editing?.published ? 'primary' : undefined}
+                disabled={loading || uploading}
               >
-                {loading ? 'Сохраняем…' : 'Сохранить товар'}
+                Сохранить
               </button>
-              {editing && !editing.published && (
+              {!editing?.published && (
                 <button
                   type="submit"
                   className="primary"
                   data-publish="yes"
-                  disabled={loading || uploading || !!newPublicationIssue}
+                  formNoValidate
+                  aria-describedby={
+                    publicationFeedback
+                      ? 'editor-publication-feedback'
+                      : undefined
+                  }
+                  disabled={loading || uploading}
                 >
-                  Сохранить и опубликовать
+                  Опубликовать
                 </button>
               )}
             </div>
           )}
-          {!editing?.published && newPublicationIssue && (
-            <p className="notice">Для публикации: {newPublicationIssue}.</p>
+          {publicationFeedback && newPublicationIssue && (
+            <p
+              id="editor-publication-feedback"
+              role="alert"
+              className="notice admin-editor-publication-feedback"
+            >
+              Не опубликовано: {newPublicationIssue}.
+            </p>
           )}
         </form>
       ) : (

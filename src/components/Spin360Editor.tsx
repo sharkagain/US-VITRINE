@@ -138,7 +138,9 @@ export function Spin360Editor({
       }),
     });
     if (result.state === 'disabled')
-      throw Error('Каталог серий 360° не подключён.');
+      throw Error(
+        'Каталог серий 360° не подключён. Добавьте своё видео или кадры.',
+      );
     const urls = result.frames;
     if (
       result.state !== 'ready' ||
@@ -146,7 +148,9 @@ export function Spin360Editor({
       urls.length < spinMinFrames ||
       urls.length > spinMaxFrames
     )
-      throw Error('Точная серия 360° для этого артикула и цвета не найдена.');
+      throw Error(
+        'Точная серия 360° для этого артикула и цвета не найдена. Добавьте своё видео или кадры.',
+      );
     let size = 0;
     const seen = new Set<string>();
     const photos: File[] = [];
@@ -180,11 +184,33 @@ export function Spin360Editor({
       </label>
       <button
         type="button"
-        disabled={disabled || !exactSku.trim() || !productColor.trim()}
-        onClick={() => void uploadSeries(importOnline)}
+        aria-disabled={disabled}
+        aria-describedby="supplier-spin-feedback"
+        onClick={() => {
+          if (disabled || operation.current) return;
+          if (!exactSku.trim() || /^US-\d+$/i.test(exactSku.trim())) {
+            setMessage(
+              'Укажите артикул с бирки производителя, не артикул магазина.',
+            );
+            return;
+          }
+          if (!productColor.trim()) {
+            setMessage('Укажите точный цвет в поле «Цвет» выше.');
+            return;
+          }
+          void uploadSeries(importOnline);
+        }}
       >
         Найти 360° у поставщика
       </button>
+      <p
+        id="supplier-spin-feedback"
+        className="admin-media-feedback"
+        role="status"
+        aria-atomic="true"
+      >
+        {message}
+      </p>
       <p>Серия поставщика показывает модель, не состояние вашей вещи.</p>
       {canExtractSpinVideo() ? (
         <>
@@ -253,7 +279,6 @@ export function Spin360Editor({
           Убрать 360° из карточки
         </button>
       )}
-      <p role="status">{message}</p>
     </details>
   );
 }
