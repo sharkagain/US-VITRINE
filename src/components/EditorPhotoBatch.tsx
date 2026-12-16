@@ -277,10 +277,6 @@ function EditorPhotoBatch({
           ×
         </button>
       </div>
-      <p>
-        Один фон US STONE. Оригиналы не меняются. Для единого масштаба ставьте
-        перед и спинку первыми, детали после.
-      </p>
       {!started && options.length > 4 && (
         <>
           <p>Выберите до 4 фотографий.</p>
@@ -376,9 +372,7 @@ function EditorPhotoBatch({
             ))}
           {!running && (
             <>
-              <p>
-                Изменения попадут в витрину только после сохранения карточки.
-              </p>
+              <p>Сохраните карточку, чтобы обновить витрину.</p>
               <button
                 type="button"
                 className="primary"

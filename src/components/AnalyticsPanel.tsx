@@ -60,11 +60,8 @@ export function AcceptedLeadForm() {
   }
   return (
     <form onSubmit={accept} aria-label="Принятая заявка">
-      <h3>Отметить принятую заявку</h3>
-      <p>
-        Если покупатель уже прислал сообщение, вставьте ссылку или ID заявки.
-        Остатки не меняются.
-      </p>
+      <h3>Принятая заявка</h3>
+      <p>Отмечайте только полученные сообщения. Остатки не меняются.</p>
       <label>
         Ссылка или ID заявки{' '}
         <input
@@ -107,8 +104,7 @@ export default function AnalyticsPanel() {
     <section aria-label="Аналитика магазина">
       <h2>Аналитика магазина</h2>
       <p>
-        Переход в Telegram не означает, что покупатель отправил сообщение.
-        Продажа появляется в отчёте после отметки сотрудником.
+        Переходы в Telegram не считаются заявками. Продажи отмечает сотрудник.
       </p>
       <label>
         Период{' '}
@@ -142,53 +138,42 @@ export default function AnalyticsPanel() {
               ),
             )}
           </dl>
-          <h3>Источники</h3>
-          {report.sources.length === 0 ? (
-            <p>Пока нет данных.</p>
-          ) : (
-            <ul>
-              {report.sources.map(({ source, kind, count }) => (
-                <li key={`${source}:${kind}`}>
-                  {sources[source]}: {labels[kind].toLowerCase()} · {count}
-                </li>
-              ))}
-            </ul>
+          {report.sources.length === 0 &&
+            report.products.length === 0 &&
+            report.sizes.length === 0 &&
+            report.brands.length === 0 && <p>Пока нет данных.</p>}
+          {report.sources.length > 0 && (
+            <>
+              <h3>Источники</h3>
+              <ul>
+                {report.sources.map(({ source, kind, count }) => (
+                  <li key={`${source}:${kind}`}>
+                    {sources[source]}: {labels[kind].toLowerCase()} · {count}
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
-          <h3>Просмотры товаров по артикулу</h3>
-          {report.products.length === 0 ? (
-            <p>Пока нет данных.</p>
-          ) : (
-            <ul>
-              {report.products.map(({ value, count }) => (
-                <li key={value}>
-                  {value} · {count}
-                </li>
-              ))}
-            </ul>
-          )}
-          <h3>Популярные размеры</h3>
-          {report.sizes.length === 0 ? (
-            <p>Пока нет данных.</p>
-          ) : (
-            <ul>
-              {report.sizes.map(({ value, count }) => (
-                <li key={value}>
-                  {value} · {count}
-                </li>
-              ))}
-            </ul>
-          )}
-          <h3>Популярные бренды</h3>
-          {report.brands.length === 0 ? (
-            <p>Пока нет данных.</p>
-          ) : (
-            <ul>
-              {report.brands.map(({ value, count }) => (
-                <li key={value}>
-                  {value} · {count}
-                </li>
-              ))}
-            </ul>
+          {(
+            [
+              ['Просмотры товаров по артикулу', report.products],
+              ['Популярные размеры', report.sizes],
+              ['Популярные бренды', report.brands],
+            ] as const
+          ).map(
+            ([title, rows]) =>
+              rows.length > 0 && (
+                <section key={title}>
+                  <h3>{title}</h3>
+                  <ul>
+                    {rows.map(({ value, count }) => (
+                      <li key={value}>
+                        {value} · {count}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ),
           )}
         </>
       )}

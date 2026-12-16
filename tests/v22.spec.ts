@@ -357,6 +357,11 @@ test('US STONE: 2–4 снимка в редакторе, слабая маск�
     panel.getByRole('button', { name: /белый|прозрачный/i }),
   ).toHaveCount(0);
   await expect(panel.getByText('Проверено 3 из 3')).toBeVisible();
+  await expect(
+    panel.getByText(/Оригиналы не меняются|Для единого масштаба/),
+  ).toHaveCount(0);
+  await expect(panel.getByText('До', { exact: true }).first()).toBeVisible();
+  await expect(panel.getByText('После', { exact: true }).first()).toBeVisible();
   expect(sequence).toEqual(original);
   expect(maxActive).toBe(1);
   await expect(panel.getByText(/Маска сомнительна/)).toBeVisible();

@@ -554,7 +554,7 @@ function App() {
   };
   const sourcingCopy = sourcingDraft && (
     <details className="store-info-box">
-      <summary>Скопировать текст запроса</summary>
+      <summary>Текст запроса</summary>
       <textarea
         aria-label="Запрос под заказ"
         value={sourcingDraft}
@@ -793,7 +793,6 @@ function App() {
             {status === 'error' && (
               <div className="empty" role="alert">
                 <h3>Не удалось загрузить каталог</h3>
-                <p>Попробуйте ещё раз.</p>
                 <button className="primary" onClick={retry}>
                   Повторить загрузку
                 </button>
@@ -804,18 +803,14 @@ function App() {
                 <Heart size={32} />
                 <h3>
                   {view === 'Избранное' && !favorites.length
-                    ? 'Сохраните то, что нравится'
+                    ? 'В избранном пока ничего нет'
                     : view === 'Каталог'
                       ? 'Не нашли нужный товар?'
                       : 'Ничего не найдено'}
                 </h3>
-                <p>
-                  {view === 'Каталог'
-                    ? 'Спросите менеджера, можно ли найти эту вещь под заказ.'
-                    : 'Попробуйте другие параметры или загляните в каталог.'}
-                </p>
                 <button
                   className="primary"
+                  disabled={view === 'Каталог' && checking}
                   onClick={() => {
                     if (view === 'Каталог') {
                       void customOrder();
@@ -836,9 +831,7 @@ function App() {
               status === 'ready' &&
               filtered.length > 0 && (
                 <div className="sourcing-end">
-                  <span className="brand">ВИТРИНА US? / ПОД ЗАКАЗ</span>
-                  <h3>Есть конкретная вещь?</h3>
-                  <p>Уточните у менеджера, что можно привезти.</p>
+                  <h3>Под заказ</h3>
                   <button
                     className="primary"
                     disabled={checking}
@@ -868,7 +861,6 @@ function App() {
         {unavailable && view === 'Каталог' && (
           <section className="empty unavailable-product" role="status">
             <h2>Товар больше недоступен</h2>
-            <p>Посмотрите другие вещи в наличии.</p>
             <button
               className="copy-order"
               onClick={() => setUnavailable(false)}

@@ -35,10 +35,7 @@ export function OrderSnapshot({ id }: { id: string }) {
   return (
     <section className="collection order-snapshot">
       <h2>Заявка на заказ</h2>
-      <p className="muted">
-        Только для просмотра. Наличие подтверждает менеджер. Товары не
-        зарезервированы.
-      </p>
+      <p className="muted">Заявка не резервирует товар.</p>
       {error && <p role="alert">{error}</p>}
       {!snapshot && !error && <p role="status">Загружаем заявку…</p>}
       {snapshot && !error && (

@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import {
+  canExtractSpinVideo,
+  extractSpinFrames,
+  spinVideoFrameCount,
+} from '../spin-video';
+import {
   spinFrameInputBytes,
   spinMaxFrames,
   spinMinFrames,
@@ -23,6 +28,7 @@ export function Spin360Editor({
 }) {
   const operation = useRef<AbortController | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const videoInput = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState('');
   useEffect(() => () => operation.current?.abort(), []);
   async function upload(files: FileList | null) {
@@ -49,12 +55,26 @@ export function Spin360Editor({
       setMessage('До 8 МБ на кадр и до 72 МБ на серию.');
       return;
     }
+    await uploadSeries(ordered);
+  }
+  async function uploadSeries(input: File[] | File) {
+    if (operation.current) return;
     const controller = new AbortController();
     operation.current = controller;
     onUploadingChange(true);
     try {
+      let ordered: File[];
+      if (Array.isArray(input)) ordered = input;
+      else {
+        setMessage('Читаем видео…');
+        ordered = await extractSpinFrames(input, controller.signal, (done) =>
+          setMessage(`Извлечено кадров: ${done} из ${spinVideoFrameCount}`),
+        );
+      }
       const frames: string[] = [];
       for (const file of ordered) {
+        if (controller.signal.aborted)
+          throw new DOMException('Загрузка отменена', 'AbortError');
         setMessage(`Загружено кадров: ${frames.length} из ${ordered.length}`);
         const body = new FormData();
         body.append('image', file);
@@ -66,7 +86,8 @@ export function Spin360Editor({
             signal: controller.signal,
           },
         );
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted)
+          throw new DOMException('Загрузка отменена', 'AbortError');
         frames.push(url);
       }
       onChange({ kind: 'frames', frames });
@@ -88,19 +109,43 @@ export function Spin360Editor({
   }
   return (
     <details className="notice">
-      <summary>
-        360° · реальные кадры{value ? ` (${value.frames.length})` : ''}
-      </summary>
-      <p>
-        Поверните вещь или снимите её по кругу. Лучше 24 кадра с одинакового
-        расстояния. Порядок задаётся именами: 01, 02, …
-      </p>
+      <summary>360°{value ? ` (${value.frames.length})` : ''}</summary>
+      {canExtractSpinVideo() ? (
+        <>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => videoInput.current?.click()}
+            aria-label="Выбрать видео 360°"
+          >
+            Из видео
+          </button>
+          <input
+            type="file"
+            ref={videoInput}
+            hidden
+            accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
+            aria-label="Видео 360°"
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = '';
+              if (file) void uploadSeries(file);
+            }}
+          />
+          <p>
+            Один плавный оборот, 3–20 секунд и до 40 МБ. 24 настоящих кадра.
+          </p>
+        </>
+      ) : (
+        <p>Извлечение видео здесь недоступно. Загрузите отдельные фото.</p>
+      )}
       <button
         type="button"
         disabled={disabled}
         onClick={() => input.current?.click()}
+        aria-label={value ? 'Заменить серию 360°' : 'Загрузить кадры 360°'}
       >
-        {value ? 'Заменить серию 360°' : 'Загрузить кадры 360°'}
+        Из фотографий
       </button>
       <input
         type="file"
@@ -114,6 +159,7 @@ export function Spin360Editor({
           event.currentTarget.value = '';
         }}
       />
+      <p>Фото: 12–36 кадров, порядок по именам файлов.</p>
       {operation.current && (
         <button type="button" onClick={() => operation.current?.abort()}>
           Отменить загрузку 360°

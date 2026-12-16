@@ -78,8 +78,12 @@ export function ProductDetail({
       </button>
       <ProductGallery key={product.id} product={product} />
       <div className="detail-info">
-        {product.isDemo && <span className="detail-demo">Демо</span>}
-        {known(product.brand) && <span className="brand">{product.brand}</span>}
+        {known(product.brand) &&
+          !product.name
+            .toLocaleLowerCase('ru')
+            .includes(product.brand.trim().toLocaleLowerCase('ru')) && (
+            <span className="brand">{product.brand}</span>
+          )}
         <h2 id="product-title">{product.name}</h2>
         <div className="prices">
           <strong>{money(product.price)}</strong>

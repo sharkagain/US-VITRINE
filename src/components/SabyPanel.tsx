@@ -289,18 +289,15 @@ export function SabyPanel() {
       <div className="admin-card">
         <div className="row">
           <div className="saby-title">
-            <span className="eyebrow">ИНТЕГРАЦИИ</span>
             <h2>СБИС / Saby</h2>
           </div>
           <span className="saby-badge">
             {status.configured ? 'Сервер настроен' : 'Не подключено'}
           </span>
         </div>
-        <p>Единый ассортимент. Цены и наличие — из СБИС.</p>
         {!status.configured && (
           <p className="notice">
-            Сначала владелец устанавливает учётные данные на VPS. Секреты
-            вводятся только на сервере.
+            Учётные данные настраиваются только на сервере.
           </p>
         )}
         <button
@@ -396,10 +393,12 @@ export function SabyPanel() {
             <option value="warehouse">Каталог + складской учёт</option>
           </select>
         </label>
-        <p>
-          При смене режима карточки сохраняются и скрываются до проверки
-          наличия. Локальные остатки сохраняются для возврата в режим каталога.
-        </p>
+        {draft.inventoryMode !== status.config.inventoryMode && (
+          <p role="status">
+            Смена режима скроет связанные карточки до проверки наличия.
+            Локальные остатки сохранятся для возврата.
+          </p>
+        )}
         {draft.inventoryMode === 'warehouse' && (
           <>
             {selection('companyId', 'companies', 'Организация')}
@@ -445,10 +444,6 @@ export function SabyPanel() {
           </label>
           {selection('pointId', 'points', 'Точка продаж')}
           {selection('priceListId', 'prices', 'Прайс-лист')}
-          <p>
-            Форматы ниже подтверждает специалист при первом подключении.
-            Известные параметры настраиваются при проверке подключения.
-          </p>
           <label>
             Сериализация массивов
             <select
@@ -646,10 +641,7 @@ export function SabyPanel() {
               }}
             />
           </label>
-          <p>
-            Поля attributes настраиваются после проверки. modifiers не
-            используются как размеры.
-          </p>
+          <p>modifiers не используются как размеры.</p>
         </details>
       </div>
       <div className="admin-card">
@@ -728,8 +720,8 @@ export function SabyPanel() {
           </button>
         )}
         <p>
-          Предварительный анализ ничего не публикует. Сначала проверьте пять
-          карточек, цены, размеры и фотографии.
+          Анализ ничего не публикует. Перед полным импортом проверьте 5
+          карточек.
         </p>
         <div className="saby-actions">
           {(['preview', 'test', 'full', 'stock', 'prices'] as const)
@@ -839,12 +831,7 @@ export function SabyPanel() {
                 {JSON.stringify(r.failure.hasMore)}
               </p>
             )}
-            {r.inventoryMode === 'catalogue' && (
-              <p>
-                Только каталог: наличие управляется локально в разделе
-                «Наличие».
-              </p>
-            )}
+            {r.inventoryMode === 'catalogue' && <p>Режим: только каталог</p>}
             {r.inventoryMode !== 'catalogue' && r.analysis.stock && (
               <p>
                 Остатки: положительные — {r.analysis.stock.positive}, нулевые —{' '}

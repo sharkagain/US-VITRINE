@@ -290,10 +290,7 @@ export function AdminPanel({
     return (
       <section className="admin">
         <h2>Доступ ограничен</h2>
-        <p className="notice">
-          Войдите через Telegram с аккаунтом сотрудника. Доступ проверяется
-          сервером.
-        </p>
+        <p className="notice">Войдите через Telegram с аккаунта сотрудника.</p>
         <button onClick={onClose}>В каталог</button>
       </section>
     );
@@ -500,8 +497,8 @@ export function AdminPanel({
     data.sources?.[p.id] ? (
       <p className="notice">
         {data.sources[p.id].localStock
-          ? 'СБИС · Цена обновляется автоматически, наличие управляется вручную'
-          : 'СБИС · Цена и остатки обновляются автоматически'}
+          ? 'Цена из СБИС'
+          : 'Цена и остатки из СБИС'}
         {data.sources[p.id].issue ? ` · ${data.sources[p.id].issue}` : ''}
       </p>
     ) : (
@@ -1123,17 +1120,11 @@ export function AdminPanel({
               </button>
             </>
           )}
-          {localStock &&
-            editing?.stockConfirmed === false &&
-            (stockTouched ? (
-              <p className="notice">
-                Введённое наличие будет подтверждено при сохранении.
-              </p>
-            ) : (
-              <button type="button" onClick={() => setStockTouched(true)}>
-                Подтвердить введённое наличие
-              </button>
-            ))}
+          {localStock && editing?.stockConfirmed === false && !stockTouched && (
+            <button type="button" onClick={() => setStockTouched(true)}>
+              Подтвердить введённое наличие
+            </button>
+          )}
           <label className="check">
             <input
               type="checkbox"
@@ -1537,15 +1528,10 @@ export function AdminPanel({
                               disabled={loading || Boolean(unresolvedSale)}
                             />
                           )}
-                        {data.sources?.[p.id]?.localStock && (
-                          <>
-                            <p>
-                              {p.stockConfirmed === false
-                                ? 'Наличие не подтверждено'
-                                : 'Локальное наличие'}
-                            </p>
-                          </>
-                        )}
+                        {data.sources?.[p.id]?.localStock &&
+                          p.stockConfirmed === false && (
+                            <p>Наличие не подтверждено</p>
+                          )}
                       </>
                     }
                     disabled={
@@ -1794,9 +1780,6 @@ export function AdminPanel({
                     onChange={(e) => setManager(e.target.value)}
                   />
                 </label>
-                <p className="notice">
-                  Покупатели увидят изменение без повторного развёртывания.
-                </p>
                 <button className="primary" disabled={loading}>
                   Сохранить настройки
                 </button>

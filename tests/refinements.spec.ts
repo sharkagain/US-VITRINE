@@ -83,12 +83,15 @@ test('галерея, два размера и копирование заказ
     .getByRole('button', { name: /Корзина/ })
     .click();
   await expect(page.locator('.cart-item')).toHaveCount(2);
+  await page
+    .locator('.order-preview summary')
+    .getByText('Текст заказа', { exact: true })
+    .click();
   await page.getByRole('button', { name: 'Скопировать текст заказа' }).click();
   await expect(page.locator('.toast')).toContainText('Текст заказа скопирован');
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   expect(copied).toContain('Размер: 42');
   expect(copied).toContain('Размер: 43');
-  await page.getByText('Посмотреть текст заказа', { exact: true }).click();
   await expect(page.getByLabel('Текст заказа')).toHaveValue(copied);
   await expect(page.locator('.cart-item')).toHaveCount(2);
 });
@@ -153,9 +156,12 @@ test('запрет буфера обмена оставляет доступны
     .getByRole('navigation')
     .getByRole('button', { name: /Корзина/ })
     .click();
+  await page
+    .locator('.order-preview summary')
+    .getByText('Текст заказа', { exact: true })
+    .click();
   await page.getByRole('button', { name: 'Скопировать текст заказа' }).click();
   await expect(page.locator('.toast')).toContainText('Копирование недоступно');
-  await page.getByText('Посмотреть текст заказа', { exact: true }).click();
   await expect(page.getByLabel('Текст заказа')).toHaveValue(/Размер: 42/);
 });
 
@@ -206,8 +212,11 @@ test('аксессуар без размера: фильтр, избранное
   await page
     .getByRole('button', { name: 'Увеличить количество Плетёный браслет' })
     .click();
+  await page
+    .locator('.order-preview summary')
+    .getByText('Текст заказа', { exact: true })
+    .click();
   await page.getByRole('button', { name: 'Скопировать текст заказа' }).click();
-  await page.getByText('Посмотреть текст заказа', { exact: true }).click();
   await expect(page.getByLabel('Текст заказа')).toHaveValue(
     /Размер: не требуется/,
   );

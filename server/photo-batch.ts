@@ -78,7 +78,7 @@ export function registerPhotoBatch(
         (p as Product & { archivedAt?: string }).archivedAt ||
         !before ||
         !uploads.test(before) ||
-        /-a3\.webp$/.test(before)
+        /-a[35]\.webp$/.test(before)
       )
         return [];
       return [

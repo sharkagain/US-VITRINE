@@ -18,7 +18,7 @@ const route = '/api/admin/photo-batch';
 const labels: Record<Entry['status'], string> = {
   pending: 'Ожидает',
   ready: 'Готово к просмотру',
-  error: 'Ошибка. Обложка не изменена',
+  error: 'Ошибка. Фото не изменено',
   applied: 'Применено',
   restored: 'Восстановлено',
   conflict: 'Карточка изменилась. Фото не заменено',
@@ -120,7 +120,7 @@ export function PhotoBatch({
       !(p as Product & { archivedAt?: string }).archivedAt &&
       !!first &&
       /^\/uploads\/[a-f0-9-]+\.webp$/.test(first) &&
-      !/-a3\.webp$/.test(first) &&
+      !/-a[35]\.webp$/.test(first) &&
       (p.name + ' ' + p.brand + ' ' + p.sku).toLocaleLowerCase().includes(query)
     );
   });
@@ -139,16 +139,12 @@ export function PhotoBatch({
     });
   return (
     <details className="photo-batch">
-      <summary>Обложки US STONE</summary>
-      <p>
-        Выберите до восьми обложек. Предпросмотр не меняет витрину; исходные
-        фото остаются. Подготовка продолжается после выхода из настроек.
-      </p>
+      <summary>Первые фото · US STONE</summary>
       {message && <p role="status">{message}</p>}
       {loaded && !job && (
         <>
           <label>
-            Найти обложки по товару или артикулу
+            Поиск по товару или артикулу
             <input value={filter} onChange={(e) => setFilter(e.target.value)} />
           </label>
           <div className="photo-batch-selection">
@@ -163,7 +159,7 @@ export function PhotoBatch({
                 {p.sku} · {p.name}
               </label>
             ))}
-            {!items.length && <p>Подходящих обложек нет.</p>}
+            {!items.length && <p>Подходящих фото нет.</p>}
             {items.length > 30 && (
               <p>Сузьте поиск, чтобы увидеть остальные товары.</p>
             )}
@@ -215,8 +211,8 @@ export function PhotoBatch({
               <p>{labels[entry.status]}</p>
               {entry.after && (
                 <div className="photo-batch-pair">
-                  <ProductImage src={entry.before} alt="Прежняя обложка" />
-                  <ProductImage src={entry.after} alt="Обложка US STONE" />
+                  <ProductImage src={entry.before} alt="До обработки" />
+                  <ProductImage src={entry.after} alt="После обработки" />
                 </div>
               )}
               {!!entry.warnings?.length && (
@@ -229,7 +225,7 @@ export function PhotoBatch({
                     checked={approved.includes(entry.id)}
                     onChange={() => setApproved(toggle(approved, entry.id))}
                   />{' '}
-                  Подтвердить эту обложку
+                  Применить фото
                 </label>
               )}
             </article>
@@ -239,7 +235,7 @@ export function PhotoBatch({
             disabled={busy || working || !approved.length}
             onClick={() => void changePhotos(job, 'apply', approved)}
           >
-            Заменить отмеченные обложки ({approved.length})
+            Заменить отмеченные фото ({approved.length})
           </button>
           <button
             type="button"

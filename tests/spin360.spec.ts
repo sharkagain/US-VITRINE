@@ -26,9 +26,11 @@ async function mountSpin(
   return page.getByRole('region', { name: 'Фотографии товара' });
 }
 
-test('360 загружает только запрошенный настоящий кадр и не меняет обычные фото', async ({
+test('360: статичная обложка до движения, тонкий ползунок между фото и названием', async ({
   page,
-}) => {
+}, testInfo) => {
+  await page.setViewportSize({ width: 393, height: 852 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   const requested: string[] = [];
   await page.route('**/uploads/test-angle-*.webp', (route) => {
     requested.push(new URL(route.request().url()).pathname);
@@ -38,20 +40,41 @@ test('360 загружает только запрошенный настоящ�
     });
   });
   const gallery = await mountSpin(page, frames);
-  const toggle = gallery.getByRole('button', {
-    name: 'Обзор 360°',
-    exact: true,
-  });
-  await expect(toggle).toBeVisible();
+  const slider = page.getByRole('slider', { name: 'Обзор 360°' });
+  await expect(slider).toBeVisible();
   expect(requested).toEqual([]);
   await expect(gallery.locator('img')).toHaveAttribute(
     'src',
     '/images/shoe-white1.png',
   );
+  await expect(
+    page.getByRole('button', { name: /Обзор 360|Обычное фото/ }),
+  ).toHaveCount(0);
+  await expect(page.getByText('Повернуть', { exact: true })).toHaveCount(0);
+  const area = (await gallery.boundingBox())!,
+    track = (await slider.boundingBox())!;
+  const title = (await page
+    .getByRole('heading', {
+      name: 'Кроссовки Court Low',
+      exact: true,
+      level: 2,
+    })
+    .boundingBox())!;
+  expect(area.y + area.height).toBeLessThanOrEqual(track.y + 0.1);
+  expect(track.y + track.height).toBeLessThanOrEqual(title.y + 0.1);
+  expect(track.width / area.width).toBeCloseTo(0.46, 2);
+  expect(track.height).toBeGreaterThanOrEqual(44 - 0.001);
+  await expect(slider).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  if (process.env.VITRINA_CAPTURE_RELEASE === '1')
+    await page.screenshot({
+      path: testInfo.outputPath('spin-slider-393.png'),
+      animations: 'disabled',
+    });
+
   await gallery
     .getByRole('button', { name: 'Следующее фото', exact: true })
     .click();
-  await expect(toggle).toHaveCount(0);
+  await expect(slider).toHaveCount(0);
   await expect(gallery.locator('img')).toHaveAttribute(
     'src',
     '/images/shoe-white2.png',
@@ -60,68 +83,55 @@ test('360 загружает только запрошенный настоящ�
   await gallery
     .getByRole('button', { name: 'Предыдущее фото', exact: true })
     .click();
-  await toggle.click();
-  await expect.poll(() => requested).toEqual([frames[0]]);
+
+  await slider.press('ArrowRight');
+  await expect.poll(() => requested).toEqual([frames[1]]);
+  await expect(gallery.locator('img')).toHaveAttribute('src', frames[1]);
+  await expect(slider).toHaveAttribute('aria-valuetext', 'Кадр 2 из 12');
+  await expect(slider).toHaveCSS('outline-style', 'none');
+  expect(await slider.evaluate((el) => el.matches(':focus-visible'))).toBe(
+    true,
+  );
+  await slider.click({ position: { x: track.width - 10, y: 22 } });
+  await expect.poll(() => requested.length).toBe(2);
+  await expect(gallery.locator('img')).toHaveAttribute('src', frames[11]);
   await gallery
-    .getByRole('slider', { name: 'Повернуть товар' })
-    .press('ArrowRight');
-  await expect.poll(() => requested).toEqual([frames[0], frames[1]]);
-  await expect(gallery.locator('.gallery-spin-surface img')).toHaveAttribute(
-    'src',
-    frames[1],
-  );
-  const surface = (await gallery
-    .locator('.gallery-spin-surface')
-    .boundingBox())!;
-  await page.mouse.move(
-    surface.x + surface.width / 2,
-    surface.y + surface.height / 2,
-  );
-  await page.mouse.down();
-  await page.mouse.move(
-    surface.x + surface.width / 2 + 38,
-    surface.y + surface.height / 2,
-  );
-  await page.mouse.up();
-  await expect(gallery.locator('.gallery-spin-surface img')).toHaveAttribute(
-    'src',
-    frames[3],
-  );
-  await gallery.getByRole('button', { name: 'Обычное фото' }).click();
+    .getByRole('button', { name: 'Следующее фото', exact: true })
+    .click();
+  await expect(slider).toHaveCount(0);
+  await gallery
+    .getByRole('button', { name: 'Предыдущее фото', exact: true })
+    .click();
   await expect(gallery.locator('img')).toHaveAttribute(
     'src',
     '/images/shoe-white1.png',
   );
 });
 
-test('360 не предлагается с неполным набором кадров; при сбое остаётся первое фото', async ({
+test('без полного набора кадров на первом экране остаётся только обычная галерея', async ({
   page,
 }) => {
   const gallery = await mountSpin(page, frames.slice(0, 4));
-  await expect(gallery.getByRole('button', { name: 'Обзор 360°' })).toHaveCount(
-    0,
-  );
+  await expect(page.getByRole('slider', { name: 'Обзор 360°' })).toHaveCount(0);
   await expect(gallery.locator('img')).toHaveAttribute(
     'src',
     '/images/shoe-white1.png',
   );
 });
 
-test('бракованный 360 возвращает первое статичное фото', async ({ page }) => {
+test('при ошибке кадра 360 возвращается первое статичное фото', async ({
+  page,
+}) => {
   await page.route('**/uploads/test-angle-*.webp', (route) =>
     route.fulfill({ status: 404 }),
   );
   const gallery = await mountSpin(page, frames);
-  await gallery.getByRole('button', { name: 'Обзор 360°' }).click();
-  await expect(gallery.getByRole('status')).toContainText(
-    'Показали обычное фото',
-  );
+  const slider = page.getByRole('slider', { name: 'Обзор 360°' });
+  await slider.press('ArrowRight');
+  await expect(page.getByRole('status')).toContainText('Показали обычное фото');
   await expect(gallery.locator('img')).toHaveAttribute(
     'src',
     '/images/shoe-white1.png',
   );
-  await gallery.getByRole('button', { name: 'Обычное фото' }).click();
-  await expect(gallery.getByRole('button', { name: 'Обзор 360°' })).toHaveCount(
-    0,
-  );
+  await expect(slider).toHaveCount(0);
 });

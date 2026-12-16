@@ -111,18 +111,11 @@ export function CartView({
             })}
           </div>
           <aside className="summary">
-            <div>
-              <span>Товары ({count})</span>
-              <span>{money(total(cart, products))}</span>
-            </div>
             <div className="summary-total">
               <strong>Итого</strong>
               <strong>{money(total(cart, products))}</strong>
             </div>
-            <p>
-              Оплата и доставка согласовываются лично с менеджером. Наличие
-              требует подтверждения.
-            </p>
+            <p>Наличие, оплата и доставка — в чате с менеджером.</p>
             {quote && !quote.ok && (
               <div className="checkout-notice" role="alert">
                 {quote.issues.map((issue, index) => (
@@ -143,15 +136,6 @@ export function CartView({
               {checking ? 'Проверяем наличие…' : 'Оформить заказ с менеджером'}
               <ArrowUpRight size={18} />
             </button>
-            <button
-              className="copy-order"
-              onClick={() => {
-                setPreviewOpen(true);
-                void onCopy();
-              }}
-            >
-              Скопировать текст заказа
-            </button>
             <details
               className="order-preview"
               open={previewOpen}
@@ -162,11 +146,12 @@ export function CartView({
                   if (!previewOpen) void onPreview();
                 }}
               >
-                Посмотреть текст заказа
+                Текст заказа
               </summary>
               <textarea
                 aria-label="Текст заказа"
                 readOnly
+                onFocus={(event) => event.currentTarget.select()}
                 value={
                   quote?.message ??
                   cart
@@ -177,11 +162,12 @@ export function CartView({
                     .join('\n')
                 }
               />
+              <button className="copy-order" onClick={() => void onCopy()}>
+                Скопировать текст заказа
+              </button>
             </details>
             {!managerConfigured && (
-              <p role="status">
-                Менеджер ещё не подключён. Корзина сохранена на устройстве.
-              </p>
+              <p role="status">Менеджер ещё не подключён.</p>
             )}
           </aside>
         </div>
@@ -189,7 +175,6 @@ export function CartView({
         <div className="empty">
           <ShoppingBag size={36} />
           <h3>Корзина пуста</h3>
-          <p>Добавьте понравившиеся вещи из каталога.</p>
           <button className="primary" onClick={onEmptyAction}>
             Смотреть каталог <ArrowRight size={18} />
           </button>

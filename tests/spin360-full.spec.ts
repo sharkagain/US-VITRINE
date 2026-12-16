@@ -25,7 +25,7 @@ test('сотрудник сохраняет серию 360°, покупател
   const poster = await page
     .locator('.admin-photo-tile img')
     .getAttribute('src');
-  await page.getByText('360° · реальные кадры', { exact: true }).click();
+  await page.getByText(/^360°(?: · реальные кадры)?$/).click();
   const fileOrder: string[] = [];
   await page.route('**/api/admin/images/spin-frame', (route) => {
     const name = /filename="(\d{2}\.jpg)"/.exec(
@@ -97,16 +97,9 @@ test('сотрудник сохраняет серию 360°, покупател
       });
     };
     await capture('spin360-ordinary-393.png');
-    await gallery
-      .getByRole('button', { name: 'Обзор 360°', exact: true })
-      .click();
-    await expect(gallery.locator('img')).toHaveAttribute(
-      'src',
-      item.spin360.frames[0],
-    );
-    await gallery
-      .getByRole('slider', { name: 'Повернуть товар' })
-      .press('ArrowRight');
+    const slider = buyer.getByRole('slider', { name: 'Обзор 360°' });
+    await expect(slider).toBeVisible();
+    await slider.press('ArrowRight');
     await expect(gallery.locator('img')).toHaveAttribute(
       'src',
       item.spin360.frames[1],

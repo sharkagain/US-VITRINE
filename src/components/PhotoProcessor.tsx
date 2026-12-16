@@ -116,10 +116,7 @@ export function PhotoProcessor({
       }}
     >
       <div className="filter-head">
-        <div>
-          <span className="editor-eyebrow">US STUDIO</span>
-          <h2>Фотография</h2>
-        </div>
+        <h2>Правка маски</h2>
         <button type="button" aria-label="Закрыть обработку" onClick={onClose}>
           ×
         </button>
@@ -136,7 +133,7 @@ export function PhotoProcessor({
         {compare && (
           <figure>
             <ProductImage src={source} alt="Оригинал фотографии" />
-            <figcaption>Оригинал</figcaption>
+            <figcaption>До</figcaption>
           </figure>
         )}
         <figure className="editor-stage surface-stone">
@@ -155,7 +152,7 @@ export function PhotoProcessor({
             <ProductImage src={source} alt="Результат обработки" />
           )}
           <figcaption>
-            {busy ? 'Обрабатываем…' : mask ? 'US STONE' : 'Исходник'}
+            {busy ? 'Обрабатываем…' : mask ? 'После' : 'Исходник'}
           </figcaption>
         </figure>
       </div>
@@ -218,10 +215,9 @@ export function PhotoProcessor({
               />
             </label>
           )}
-          <p className="muted">
-            Кисти изменяют только маску. Цвет и детали берутся из оригинала.{' '}
-            {strokes.length}/80 штрихов.
-          </p>
+          {strokes.length > 0 && (
+            <p className="muted">{strokes.length}/80 штрихов</p>
+          )}
         </>
       )}
       {!mask && (

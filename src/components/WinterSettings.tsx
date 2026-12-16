@@ -49,10 +49,6 @@ export function WinterSettings({
         <span>Предпросмотр</span>
         {enabled && <Snowfall preview />}
       </div>
-      <p className="notice">
-        Для всех покупателей. Открытые сессии обновятся в течение 15 секунд. При
-        уменьшении движения снег скрыт.
-      </p>
     </section>
   );
 }
