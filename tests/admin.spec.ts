@@ -171,9 +171,15 @@ test('локальное наличие из редактора и массов�
   await page
     .getByRole('button', { name: 'Подтвердить удаление', exact: true })
     .click();
-  await expect(page.getByText('Удалено: 1', { exact: true })).toBeVisible();
+  await expect(
+    page.getByText('Перенесено в архив: 1', { exact: true }),
+  ).toBeVisible();
   expect(requests).toEqual([
-    { action: 'delete', items: [{ id: missing.id, version: 1 }] },
+    {
+      action: 'delete',
+      scope: 'selected',
+      items: [{ id: missing.id, version: 1 }],
+    },
   ]);
   await page.getByRole('button', { name: /^Все товары/ }).click();
   await expect(page.locator('.product-admin-card')).toHaveCount(1);
@@ -361,7 +367,9 @@ test('сотрудник добавляет, редактирует товар, 
   await expect(page.locator('.admin-card')).toHaveCount(1);
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Удалить', exact: true }).click();
-  await expect(page.getByText('Товар удалён', { exact: true })).toBeVisible();
+  await expect(
+    page.getByText('Товар перенесён в архив', { exact: true }),
+  ).toBeVisible();
   await expect(page.locator('.admin-card')).toHaveCount(0);
   // Leave isolated API clean for the Telegram checkout scenario.
 });
