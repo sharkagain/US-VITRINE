@@ -1564,3 +1564,36 @@ it('продавец фиксирует продажу одного размер
   expect(store.get(p.id)?.stock).toEqual({ M: 2, L: 0 });
   expect(store.get(p.id)?.version).toBe(p.version + 1);
 });
+
+it('полное удаление требует прав владельца, архива и точного подтверждения, сохраняя исходные фото и связь СБИС', async () => {
+  const { agent, app, csrf, store, saby, config } = await setup();
+  const url = (await upload(agent, csrf)).body.url as string;
+  const p = store.write(input(url));
+  store.db
+    .prepare('INSERT INTO saby_groups(key,product_id) VALUES(?,?)')
+    .run('external:purge', p.id);
+  const endpoint = '/api/admin/products/purge';
+  const send = (version: number, confirm: number) =>
+    agent
+      .post(endpoint)
+      .set('X-CSRF-Token', csrf)
+      .send({ items: [{ id: p.id, version }], confirm });
+  await send(p.version, 1).expect(409);
+  await agent
+    .delete('/api/admin/products/' + p.id)
+    .set('X-CSRF-Token', csrf)
+    .send({ version: p.version })
+    .expect(200);
+  const archived = store.get(p.id)!;
+  await send(archived.version, 2).expect(400);
+  await send(p.version, 1).expect(409);
+  await request(app)
+    .post(endpoint)
+    .send({ items: [{ id: p.id, version: archived.version }], confirm: 1 })
+    .expect(401);
+  await send(archived.version, 1).expect(200);
+  await send(archived.version, 1).expect(409);
+  expect(store.get(p.id)).toBeUndefined();
+  expect(saby.info(p.id)?.hidden).toBe(2);
+  expect(await readFile(path.join(config.dataDir, url.slice(1)))).toBeTruthy();
+});
