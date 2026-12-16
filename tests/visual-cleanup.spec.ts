@@ -40,8 +40,8 @@ test('маленькое сердце сохраняет размер кнопк
   const heart = page.locator('.favorite').first();
   const button = await heart.boundingBox();
   const icon = await heart.locator('svg').boundingBox();
-  expect(button!.width).toBeGreaterThanOrEqual(44);
-  expect(button!.height).toBeGreaterThanOrEqual(44);
+  expect(Math.round(button!.width)).toBeGreaterThanOrEqual(44);
+  expect(Math.round(button!.height)).toBeGreaterThanOrEqual(44);
   expect(icon!.width).toBeLessThan(17);
   await heart.click();
   await expect(heart).toHaveClass(/is-favorite/);

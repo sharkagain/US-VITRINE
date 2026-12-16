@@ -181,7 +181,7 @@ test('локальное наличие из редактора и массов�
       items: [{ id: missing.id, version: 1 }],
     },
   ]);
-  await page.getByRole('button', { name: /^Все товары/ }).click();
+  await page.getByRole('button', { name: /^Любые фото/ }).click();
   await expect(page.locator('.product-admin-card')).toHaveCount(1);
 });
 

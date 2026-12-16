@@ -49,7 +49,9 @@ test('название и цвет: нет точного совпадения, 
   await expect(
     page.getByRole('button', { name: 'Из галереи', exact: true }),
   ).toBeEnabled();
-  await expect(page.getByLabel('Артикул производителя')).toHaveCount(0);
+  await expect(
+    page.getByLabel('Артикул производителя для 360°', { exact: true }),
+  ).toBeHidden();
 });
 
 test('готовит точные кадры за один клик, сохраняет оригинал сомнительной маски, не публикует', async ({
