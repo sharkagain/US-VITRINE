@@ -4,6 +4,7 @@ import { isIP } from 'node:net';
 import { z } from 'zod';
 import {
   matchAutomaticPhotos,
+  matchesIdentity,
   matchPhotoReferenceLinks,
   specificPhotoModel,
   withoutInternalArticle,
@@ -58,10 +59,19 @@ const field = (max: number, min = 1) =>
 
 export const imageSearchInput = z
   .object({
-    name: field(120, 2),
-    sku: field(48).optional(),
+    name: z.preprocess(
+      (value) =>
+        typeof value === 'string' && value.length <= 180
+          ? value
+              .replace(/["«»“”|№]/gu, ' ')
+              .replace(/\s+/gu, ' ')
+              .trim()
+          : value,
+      field(180, 2),
+    ),
+    sku: field(64).optional(),
     color: field(36).optional(),
-    brand: field(48).optional(),
+    brand: field(80).optional(),
     automatic: z.boolean().optional(),
     references: z.boolean().optional(),
   })
@@ -350,7 +360,9 @@ export function registerImageSearch(
           return auto('disabled', 'no-approved-hosts');
         if (!input.color || !/\p{L}|\p{N}/u.test(input.color))
           return auto('needs-color', 'color-required');
-        if (!specificPhotoModel(input.name))
+        if (
+          !specificPhotoModel([input.name, input.sku].filter(Boolean).join(' '))
+        )
           return auto('no-confident-match', 'model-too-vague');
       }
       if (!key)
@@ -390,6 +402,12 @@ export function registerImageSearch(
           return res
             .status(503)
             .json({ error: 'Сервис поиска фото недоступен.' });
+        if (input.automatic || input.references) {
+          for (const group of groups)
+            group.results = group.results.filter((result) =>
+              matchesIdentity(result.title, input),
+            );
+        }
         if (input.references && input.color) {
           return res.json({
             groups: [],

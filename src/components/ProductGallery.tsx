@@ -42,6 +42,10 @@ export function ProductGallery({ product }: { product: Product }) {
   const frameSrc =
     frameIndex === null || spinFailed ? undefined : spinFrames?.[frameIndex];
   const displaySrc = frameSrc ?? imageSrc;
+  const modelOnly =
+    frameSrc && availableSpin
+      ? product.spin360?.modelOnly
+      : product.modelImages?.includes(displaySrc);
   const distance = (touches: React.TouchList) =>
     Math.hypot(
       touches[0].clientX - touches[1].clientX,
@@ -170,6 +174,7 @@ export function ProductGallery({ product }: { product: Product }) {
               </div>
             )}
           </div>
+          {modelOnly && <span className="gallery-disclaimer">Фото модели</span>}
           <div className="gallery-zoom-controls">
             <button onClick={() => setZoom((z) => Math.max(1, z - 0.5))}>
               Уменьшить
@@ -179,7 +184,11 @@ export function ProductGallery({ product }: { product: Product }) {
             </button>
           </div>
         </dialog>
-        {product.isDemo && <span className="gallery-disclaimer">Демо</span>}
+        {(product.isDemo || modelOnly) && (
+          <span className="gallery-disclaimer">
+            {product.isDemo ? 'Демо' : 'Фото модели'}
+          </span>
+        )}
         {slotCount > 1 && (
           <div className="gallery-controls">
             <button

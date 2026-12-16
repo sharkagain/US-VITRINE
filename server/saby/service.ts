@@ -617,6 +617,14 @@ export class SabyService {
   guardEdit(p: Product, input: z.infer<typeof productInput>) {
     const source = this.info(p.id);
     if (!source) return;
+    if (
+      input.images.length &&
+      (input.modelImages?.includes(input.images[0]) ||
+        p.modelImages?.includes(input.images[0]))
+    )
+      throw Object.assign(new Error('Первым оставьте фото продаваемой вещи.'), {
+        status: 409,
+      });
     if (source.hidden === 2)
       throw Object.assign(new Error('Товар удалён из витрины'), {
         status: 409,
@@ -652,6 +660,10 @@ export class SabyService {
     this.saveLocalStock(next);
     const source = this.info(previous.id);
     if (!source) return;
+    // Colour is a separate manual correction. Locking the entire presentation
+    // would also stop normal updates of the name, category and brand.
+    if (previous.color !== next.color)
+      this.store.setSetting('saby_local_color_' + previous.id, '1');
     this.store.db
       .prepare(
         'UPDATE saby_groups SET hidden=?,local_images=MAX(local_images,?),local_presentation=MAX(local_presentation,?) WHERE product_id=?',
@@ -1721,13 +1733,17 @@ export class SabyService {
             stockConfirmed: boolean;
           } | null)
         : null;
+    const color =
+      previous && this.store.setting('saby_local_color_' + previous.id)
+        ? previous.color
+        : (rule(first, c.colorRule) ?? previous?.color);
     const input = {
       stockConfirmed:
         c.inventoryMode === 'catalogue'
           ? (local?.stockConfirmed ?? previous?.stockConfirmed === true)
           : true,
       name,
-      ...(rule(first, c.colorRule) ? { color: rule(first, c.colorRule)! } : {}),
+      ...(color ? { color } : {}),
       ...(rule(first, c.sizeRule)?.includes(',')
         ? {
             sizeNote:

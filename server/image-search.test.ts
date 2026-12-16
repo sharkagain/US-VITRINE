@@ -6,6 +6,32 @@ import request from 'supertest';
 import { expect, it, vi } from 'vitest';
 import { testBotToken, testInitData } from '../tests/telegram-fixture';
 import { createApp } from './app';
+import { specificPhotoModel, withoutInternalArticle } from './photo-auto-match';
+import { imageSearchInput } from './image-search';
+
+it('accepts punctuation in Saby product names and does not treat shop identifiers as a model', () => {
+  for (const name of [
+    'JORDAN 4 "CACAO WOW"',
+    'Футболка №NINE',
+    "STONE ISLAND ''PATCH PROGRAM|CORROSION Свитшот",
+  ]) {
+    expect(
+      imageSearchInput.safeParse({ name, color: 'Чёрный', automatic: true })
+        .success,
+    ).toBe(true);
+  }
+  for (const id of ['US-000392', 'X3408389', 'x123456789', '2000000000411']) {
+    expect(specificPhotoModel('Футболка ' + id)).toBe(false);
+    expect(withoutInternalArticle('Модель ' + id).trim()).toBe('Модель');
+  }
+  expect(specificPhotoModel('Cav Empt CES30CS18')).toBe(true);
+  expect(withoutInternalArticle('Jordan x Nike FB2214-200')).toBe(
+    'Jordan x Nike FB2214-200',
+  );
+  expect(
+    imageSearchInput.safeParse({ name: 'https://example.com/a' }).success,
+  ).toBe(false);
+});
 import {
   photoImportOrigins,
   registerImageSearch,

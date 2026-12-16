@@ -1,3 +1,5 @@
+import { withoutInternalArticle } from '../shared/media-identity';
+export { withoutInternalArticle };
 type Role = 'front' | 'back' | 'detail';
 type LicensedResult = { title: string; sourceUrl: string; importUrl?: string };
 type Group = { role: Role; results: readonly LicensedResult[] };
@@ -21,11 +23,6 @@ export type AutomaticSearch = {
     | 'some-roles-unconfirmed';
 };
 
-export function withoutInternalArticle(value: string) {
-  return value
-    .normalize('NFKC')
-    .replace(/\bUS(?:\s*[-‐‑–—]\s*|\s+)\d+\b/giu, ' ');
-}
 function normal(value: string) {
   return withoutInternalArticle(value)
     .toLowerCase()
@@ -128,6 +125,17 @@ const detailEvidence = {
   lens: /\b(?:lens|goggle|goggles)\b|(?:^| )линза(?: |$)/u,
   zipper: /\b(?:zipper|zip pull)\b|(?:^| )молния(?: |$)/u,
 };
+export function matchesIdentity(
+  title: string,
+  identity: { sku?: string; brand?: string },
+) {
+  const cleaned = normal(title);
+  const sku = normal(identity.sku ?? '');
+  const brand = normal(identity.brand ?? '');
+  return (
+    (!sku || hasPhrase(cleaned, sku)) && (!brand || hasPhrase(cleaned, brand))
+  );
+}
 function specificDetail(name: string, title: string) {
   if (
     /\b(?:inside|inner|interior|care label|size tag)\b|(?:^| )(?:внутри|внутренний|этикетка)(?: |$)/u.test(

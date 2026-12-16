@@ -276,6 +276,13 @@ test('в существующей карточке СБИС поиск доба�
     '/images/coat.jpg',
   );
   expect(saved).toBe(0);
+  await expect(page.getByRole('checkbox', { name: /Ракурсы/ })).toHaveCount(0);
+  page.once('dialog', (dialog) => dialog.accept());
+  await page
+    .getByRole('button', { name: 'Удалить фото 1', exact: true })
+    .click();
+  await expect(page.getByRole('alert')).toContainText('Первым оставьте');
+  await expect(page.locator('.admin-photo-tile img')).toHaveCount(2);
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
   await expect.poll(() => saved).toBe(1);
 });
@@ -455,4 +462,138 @@ test('на 320 px 360° показывает недостающие данные
     page.getByRole('button', { name: 'Выбрать видео 360°' }),
   ).toBeEnabled();
   expect(calls).toBe(1);
+});
+
+test('одной кнопкой загружает серию и фото из базы модели без Serper, при смене бренда снимает найденное', async ({
+  page,
+}) => {
+  const photo = await readFile('public/images/coat.jpg');
+  let fallback = 0;
+  let frames = 0;
+  let writes = 0;
+  await page.route('**/api/admin/products', async (route) => {
+    if (route.request().method() === 'GET') {
+      const response = await route.fetch();
+      return route.fulfill({
+        response,
+        json: { ...(await response.json()), supplierCatalog: true },
+      });
+    }
+    writes++;
+    return route.fulfill({ status: 201, json: {} });
+  });
+  await openEditor(page);
+  await page.getByLabel('Название', { exact: true }).fill('Cav Empt CES30CS18');
+  await page.getByLabel('Цвет', { exact: true }).fill('Navy');
+  await page
+    .locator('.admin')
+    .getByLabel('Бренд', { exact: true })
+    .fill('Cav Empt');
+  const sku = page.getByLabel('Артикул производителя', { exact: true });
+  await expect(sku).toHaveValue('CES30CS18');
+  const host = 'https://supplier.example.com';
+  await page.route('**/api/admin/image-search', (r) => {
+    fallback++;
+    return r.abort();
+  });
+  await page.route('**/api/admin/internet-spin', (r) => {
+    const data = r.request().postDataJSON();
+    expect(data).toMatchObject({ brand: 'Cav Empt', sku: 'CES30CS18' });
+    return r.fulfill({
+      json:
+        data.color === 'Navy'
+          ? {
+              state: 'ready',
+              photos: [{ role: 'front', importUrl: host + '/front.jpg' }],
+              frames: Array.from(
+                { length: 12 },
+                (_, i) => host + '/' + i + '.jpg',
+              ),
+            }
+          : { state: 'not-found' },
+    });
+  });
+  await page.route(host + '/**', (r) =>
+    r.fulfill({
+      contentType: 'image/jpeg',
+      body: Buffer.concat([photo, Buffer.from(r.request().url())]),
+      headers: { 'Access-Control-Allow-Origin': '*' },
+    }),
+  );
+  await page.route('**/api/admin/images', (r) =>
+    r.fulfill({ status: 201, json: { url: '/uploads/abc.webp' } }),
+  );
+  await page.route('**/api/admin/images/process', (r) =>
+    r.fulfill({ status: 503, json: { error: 'disabled' } }),
+  );
+  await page.route('**/uploads/abc.webp', (r) =>
+    r.fulfill({ contentType: 'image/jpeg', body: photo }),
+  );
+  await page.route('**/api/admin/images/spin-frame', (r) =>
+    r.fulfill({
+      status: 201,
+      json: {
+        url:
+          '/uploads/00000000-0000-0000-0000-' +
+          String(++frames).padStart(12, '0') +
+          '-f360.webp',
+        digest: String(frames),
+        bytes: 12000,
+      },
+    }),
+  );
+  const search = page.getByRole('button', {
+    name: 'Найти и обработать',
+    exact: true,
+  });
+  await page.getByLabel('Цвет', { exact: true }).fill('Blue');
+  await search.click();
+  await expect(page.locator('#photo-search-feedback')).toContainText(
+    'нет точного совпадения',
+  );
+  await page.getByLabel('Цвет', { exact: true }).fill('Navy');
+  await search.click();
+  await expect(page.getByText('360° (12)', { exact: true })).toBeVisible();
+  expect(frames).toBe(12);
+  await expect(page.locator('.admin-photo-tile')).toHaveCount(1);
+  await expect(page.getByText('Фото модели', { exact: true })).toBeVisible();
+  await page
+    .locator('.admin')
+    .getByLabel('Бренд', { exact: true })
+    .fill('Другой');
+  await expect(page.locator('.admin-photo-tile')).toHaveCount(0);
+  await expect(page.getByText('360° (12)', { exact: true })).toHaveCount(0);
+  expect(fallback).toBe(0);
+  expect(writes).toBe(0);
+});
+
+test('продавец отмечает реальную пару вручную и сохраняет ракурсы без публикации', async ({
+  page,
+}) => {
+  await openEditor(page);
+  await page
+    .getByLabel('Название', { exact: true })
+    .fill('Проверка двух ракурсов');
+  await page.getByLabel('Цена, ₽', { exact: true }).fill('12000');
+  let writes = 0;
+  await page.route('**/api/admin/products', (r) => {
+    if (r.request().method() === 'GET') return r.continue();
+    expect(r.request().postDataJSON()).toMatchObject({
+      published: false,
+      photoAngles: true,
+    });
+    writes++;
+    return r.fulfill({ status: 201, json: {} });
+  });
+  await page
+    .getByLabel('Фотографии товара')
+    .setInputFiles([
+      'public/images/shoe-white1.png',
+      'public/images/shoe-white2.png',
+    ]);
+  const pair = page.getByRole('checkbox', { name: /Ракурсы/ });
+  await expect(pair).not.toBeChecked();
+  await pair.check();
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
+  await expect.poll(() => writes).toBe(1);
 });

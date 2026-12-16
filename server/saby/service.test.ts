@@ -480,6 +480,34 @@ it.each([undefined, null])(
     expect(t.service.info(p.id)?.issue).toBe('price_review');
   },
 );
+it('retains a manually corrected colour across price and catalogue sync without freezing other fields', async () => {
+  const t = await setup(2);
+  t.service.begin('test');
+  await t.drain();
+  const p = t.store.list().find((row) => row.name === item(1).name)!;
+  const local = t.store.write({ ...p, color: 'Графит' }, p.id, p.version);
+  t.service.afterEdit(p, local);
+  t.service.begin('prices');
+  await t.drain();
+  expect(t.store.get(p.id)?.color).toBe('Графит');
+  t.setItems(
+    [1, 2].map((n) => ({
+      ...item(n),
+      name: 'Футболка ' + n,
+      cost: 1360,
+      attributes: { Цвет: 'Синий' },
+    })),
+  );
+  t.service.begin('full', true);
+  await t.drain();
+  expect(t.store.get(p.id)).toMatchObject({
+    name: 'Футболка 1',
+    color: 'Графит',
+    price: 1360,
+    images: p.images,
+  });
+  expect(t.store.list().find((row) => row.id !== p.id)?.color).toBe('Синий');
+});
 it('source synchronization preserves a locally selected AI photo', async () => {
   const t = await setup(1);
   t.service.begin('test');
@@ -1131,4 +1159,30 @@ it('сохраняет L=1 и публикацию одним HTTP PUT, посл
   } finally {
     reader.store.close();
   }
+});
+
+it('does not promote a supplier photo to the cover of a Saby item, even after reopening', async () => {
+  const t = await setup(1);
+  t.service.begin('test');
+  await t.drain();
+  const p = t.store.list()[0];
+  const example = '/uploads/abcd.webp';
+  const next = { ...p, images: [...p.images, example], modelImages: [example] };
+  expect(() => t.service.guardEdit(p, next)).not.toThrow();
+  expect(() => t.service.guardEdit(p, { ...next, images: [example] })).toThrow(
+    'Первым оставьте',
+  );
+  const saved = t.store.write(next, p.id, p.version);
+  t.service.afterEdit(p, saved);
+  t.service.begin('prices');
+  await t.drain();
+  const current = t.store.get(p.id)!;
+  expect(current.modelImages).toEqual([example]);
+  expect(() =>
+    t.service.guardEdit(current, {
+      ...current,
+      modelImages: undefined,
+      images: [example],
+    }),
+  ).toThrow('Первым оставьте');
 });
