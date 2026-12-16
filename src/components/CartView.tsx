@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import {
   ArrowRight,
   ArrowUpRight,
@@ -27,8 +26,6 @@ type Props = {
   onRemove: (item: CartItem) => void;
   onAcceptPrices: () => void;
   onCheckout: () => unknown;
-  onCopy: () => unknown;
-  onPreview: () => unknown;
   onEmptyAction: () => void;
 };
 export function CartView({
@@ -42,13 +39,10 @@ export function CartView({
   onRemove,
   onAcceptPrices,
   onCheckout,
-  onCopy,
-  onPreview,
   onEmptyAction,
 }: Props) {
   const count = cart.reduce((sum, item) => sum + item.quantity, 0);
   const byId = new Map(products.map((product) => [product.id, product]));
-  const [previewOpen, setPreviewOpen] = useState(false);
   return (
     <section className="collection">
       <h2>
@@ -115,7 +109,6 @@ export function CartView({
               <strong>Итого</strong>
               <strong>{money(total(cart, products))}</strong>
             </div>
-            <p>Наличие, оплата и доставка — в чате с менеджером.</p>
             {quote && !quote.ok && (
               <div className="checkout-notice" role="alert">
                 {quote.issues.map((issue, index) => (
@@ -136,36 +129,6 @@ export function CartView({
               {checking ? 'Проверяем наличие…' : 'Оформить заказ с менеджером'}
               <ArrowUpRight size={18} />
             </button>
-            <details
-              className="order-preview"
-              open={previewOpen}
-              onToggle={(e) => setPreviewOpen(e.currentTarget.open)}
-            >
-              <summary
-                onClick={() => {
-                  if (!previewOpen) void onPreview();
-                }}
-              >
-                Текст заказа
-              </summary>
-              <textarea
-                aria-label="Текст заказа"
-                readOnly
-                onFocus={(event) => event.currentTarget.select()}
-                value={
-                  quote?.message ??
-                  cart
-                    .map((i) => {
-                      const p = byId.get(i.id);
-                      return `${p?.name ?? 'Товар недоступен'} · ${p?.sku ?? i.id} · размер ${i.size} · ${i.quantity} шт.`;
-                    })
-                    .join('\n')
-                }
-              />
-              <button className="copy-order" onClick={() => void onCopy()}>
-                Скопировать текст заказа
-              </button>
-            </details>
             {!managerConfigured && (
               <p role="status">Менеджер ещё не подключён.</p>
             )}

@@ -35,8 +35,11 @@ test('выдача 0, 1, 387 и 501: состояние, поиск и заде�
     await expect(cards).toHaveCount(n);
     if (!n) {
       await expect(
-        page.getByRole('heading', { name: 'Не нашли нужный товар?' }),
+        page.getByRole('heading', { name: 'Ничего не найдено' }),
       ).toBeVisible();
+      await expect(
+        page.getByRole('complementary', { name: 'Товар под заказ' }),
+      ).toHaveCount(0);
       continue;
     }
     const lastDelay = await cards
@@ -52,7 +55,7 @@ test('выдача 0, 1, 387 и 501: состояние, поиск и заде�
     'Не удалось загрузить каталог',
   );
   await expect(
-    page.getByRole('heading', { name: 'Не нашли нужный товар?' }),
+    page.getByRole('heading', { name: 'Не нашли то, что искали❓' }),
   ).toHaveCount(0);
 });
 
@@ -307,4 +310,97 @@ test('ряд размеров 40–44 у Court Low не распадается �
     );
     await expect(shoe.getByRole('heading')).toBeVisible();
   }
+});
+
+test('магазин: адрес, сетка 2×2 и заказ только при настоящем промахе поиска', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile');
+  await page.route('**/api/catalog?*', async (route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    data.settings.store = {
+      ...data.settings.store,
+      hours: 'Ежедневно, 11:00–20:00',
+      about: 'Демонстрационное описание магазина.',
+      delivery: 'Самовывоз и доставка',
+      payment: 'Уточняйте при оформлении',
+    };
+    await route.fulfill({ response, json: data });
+  });
+  const specialOrder = page.getByRole('complementary', {
+    name: 'Товар под заказ',
+  });
+  await page.goto('/');
+  await expect(page.locator('.product-card:not(.skeleton)')).not.toHaveCount(0);
+  await expect(specialOrder).toHaveCount(0);
+
+  const search = page.getByLabel('Поиск товаров');
+  await page.getByRole('button', { name: 'Фильтры', exact: true }).click();
+  await page.getByLabel('Бренд', { exact: true }).selectOption('JOHN HARDY');
+  await page.getByRole('button', { name: 'Показать (1)' }).click();
+  await search.fill('Court Low');
+  await expect(
+    page.getByRole('heading', { name: 'Ничего не найдено' }),
+  ).toBeVisible();
+  await expect(specialOrder).toHaveCount(0);
+  await search.fill('  ');
+  await expect(specialOrder).toHaveCount(0);
+  await search.fill('Отсутствующая модель 000357');
+  await expect(
+    specialOrder.getByRole('heading', { name: 'Не нашли то, что искали❓' }),
+  ).toBeVisible();
+  await expect(
+    specialOrder.getByText('Поможем оформить любой товар под заказ'),
+  ).toBeVisible();
+  await expect(
+    specialOrder.getByRole('button', { name: 'связаться с менеджером ➡️' }),
+  ).toBeVisible();
+
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: 'Магазин', exact: true })
+    .click();
+  const address = 'Воронеж, Проспект Революции, 38';
+  await expect(page.getByRole('heading', { name: address })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'АДРЕС', exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole('heading', { name: 'Магазин US?', exact: true }),
+  ).toHaveCount(0);
+  const items = page.locator('.shop-info-grid h2');
+  await expect(items).toHaveText([
+    'Часы работы',
+    'О магазине',
+    'Доставка',
+    'Оплата',
+  ]);
+  const boxes = await Promise.all(
+    (await items.all()).map((item) => item.boundingBox()),
+  );
+  expect(boxes[0]!.x).toBeLessThan(boxes[1]!.x);
+  expect(Math.abs(boxes[0]!.y - boxes[1]!.y)).toBeLessThan(1);
+  expect(Math.abs(boxes[2]!.y - boxes[3]!.y)).toBeLessThan(1);
+  expect(boxes[2]!.x).toBe(boxes[0]!.x);
+  expect(boxes[3]!.x).toBe(boxes[1]!.x);
+  expect(boxes[2]!.y).toBeGreaterThan(boxes[0]!.y);
+  const socials = page.getByRole('group', { name: 'Социальные сети' });
+  await expect(socials.getByRole('link', { name: 'Telegram' })).toHaveAttribute(
+    'href',
+    'https://t.me/UndeadStore',
+  );
+  await expect(socials.getByRole('link', { name: 'ВК' })).toHaveAttribute(
+    'href',
+    'https://m.vk.ru/undeadstor',
+  );
+  expect((await specialOrder.boundingBox())!.y).toBeGreaterThan(
+    (await socials.boundingBox())!.y,
+  );
+  await page.screenshot({
+    path: testInfo.outputPath('shop-393.png'),
+    animations: 'disabled',
+  });
+  await page.getByRole('button', { name: address }).click();
+  await expect(page.getByRole('dialog', { name: 'US?' })).toBeVisible();
 });

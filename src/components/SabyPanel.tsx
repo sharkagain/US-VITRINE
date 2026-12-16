@@ -355,26 +355,6 @@ export function SabyPanel() {
         ))}
       </div>
       <div className="admin-card">
-        <h3>Состояние синхронизации</h3>
-        <p>
-          Остатки: {date(status.lastStock)}
-          <br />
-          Каталог: {date(status.lastCatalogue)}
-        </p>
-        {status.stale && (
-          <p role="alert" className="error">
-            Остатки устарели. В каталоге сохранены последние подтверждённые
-            данные.
-          </p>
-        )}
-        {status.issues.map((v, i) => (
-          <p key={i} className="notice">
-            {failureText(String(v.issue))}
-            {v.product_id ? ` · ${String(v.product_id)}` : ''}
-          </p>
-        ))}
-      </div>
-      <div className="admin-card">
         <h3>Источник ассортимента</h3>
         <label>
           Учёт наличия

@@ -4,7 +4,7 @@ import './AdminActions.css';
 import { publicationIssue } from '../../shared/publication';
 import { NO_SIZE, type Product, type Session } from '../../shared/types';
 import { api } from '../api';
-import { money } from '../catalog';
+import { matchesCategory, money, normalizeSearch } from '../catalog';
 import { MoneyInput } from './MoneyInput';
 import {
   clearPendingSale,
@@ -130,13 +130,16 @@ export function AdminPanel({
   const [queue, setQueue] = useState<string[]>([]);
   const [queueIndex, setQueueIndex] = useState(0);
   const [reviewActive, setReviewActive] = useState(false);
-  const [preview, setPreview] = useState<Product | null>(null);
+  const [reviewSummary, setReviewSummary] = useState(false);
   const [visibleCount, setVisibleCount] = useState(60);
   const [serverVersion, setServerVersion] = useState<Product | null>(null);
   const [previewPhoto, setPreviewPhoto] = useState<{
     image: string;
     index: number;
   } | null>(null);
+  const acceptedSabyReferencePhotos = useRef(new Set<string>());
+  const autoSpinApplied = useRef(false);
+  const previousAutoSpin = useRef<Spin360 | null>(null);
   const autoPhotoAbort = useRef<AbortController | null>(null);
   const autoPhotoUrls = useRef(new Set<string>());
   const [autoPhotoRunning, setAutoPhotoRunning] = useState(false);
@@ -156,6 +159,7 @@ export function AdminPanel({
     [search, setSearch] = useState(''),
     [category, setCategory] = useState(''),
     [publication, setPublication] = useState(''),
+    [archive, setArchive] = useState(false),
     [photoFilter, setPhotoFilter] = useState('all'),
     [selecting, setSelecting] = useState(false),
     [selected, setSelected] = useState<string[]>([]),
@@ -315,6 +319,8 @@ export function AdminPanel({
     editorGeneration.current++;
     setAutoPhotoNotice('');
     autoPhotoUrls.current.clear();
+    autoSpinApplied.current = false;
+    previousAutoSpin.current = null;
     const locallyManaged = p && data.sources?.[p.id]?.localStock;
     setServerVersion(null);
     setEditing(p ?? null);
@@ -358,16 +364,16 @@ export function AdminPanel({
         draft.sizes.map((s) => [s.size.trim(), Number(s.quantity)]),
       )
     : { [NO_SIZE]: Number(draft.quantity) };
-  const newPublicationIssue = publicationIssue({
-    images: draft.images,
-    category: draft.category,
-    price: Number(draft.price),
-    stock: draftStock,
-    stockConfirmed:
-      stockTouched || (reviewActive && !stockLocked)
-        ? true
-        : editing?.stockConfirmed,
-  });
+  const pendingSaleForCard = unresolvedSale?.id === editing?.id && !!editing;
+  const newPublicationIssue = pendingSaleForCard
+    ? 'сначала проверьте незавершённую продажу'
+    : publicationIssue({
+        images: draft.images,
+        category: draft.category,
+        price: Number(draft.price),
+        stock: draftStock,
+        stockConfirmed: stockLocked ? editing?.stockConfirmed : true,
+      });
   const autoPublish =
     localStock &&
     stockTouched &&
@@ -402,27 +408,30 @@ export function AdminPanel({
       setNotice('Очередь проверки завершена.');
     }
   };
-  const startReview = (products: Product[]) => {
-    let saved: { ids?: unknown; index?: unknown } | null = null;
+  const startReview = (products: Product[], firstId: string) => {
+    const ids = products.map(({ id }) => id);
+    const index = ids.indexOf(firstId);
+    if (index >= 0) advance(ids, index);
+  };
+  const savedReviewId = (products: Product[]) => {
     try {
-      saved = JSON.parse(localStorage.getItem(queueKey) ?? 'null');
-    } catch {}
-    if (
-      saved &&
-      Array.isArray(saved.ids) &&
-      saved.ids.every((id) => typeof id === 'string') &&
-      typeof saved.index === 'number' &&
-      Number.isInteger(saved.index) &&
-      saved.index >= 0 &&
-      saved.index < saved.ids.length &&
-      window.confirm('Продолжить сохранённую очередь?')
-    )
-      advance(saved.ids, saved.index);
-    else
-      advance(
-        products.map((p) => p.id),
-        0,
-      );
+      const saved = JSON.parse(localStorage.getItem(queueKey) ?? 'null') as {
+        ids?: unknown;
+        index?: unknown;
+      } | null;
+      if (
+        !Array.isArray(saved?.ids) ||
+        typeof saved.index !== 'number' ||
+        !Number.isInteger(saved.index) ||
+        saved.index < 0
+      )
+        return undefined;
+      const id: unknown = saved.ids[saved.index];
+      if (typeof id === 'string' && products.some((p) => p.id === id))
+        return id;
+    } catch {
+      /* An optional local queue must not block opening items. */
+    }
   };
   const suggestion =
     draft.brand.trim() === 'Не указан' || !draft.brand.trim()
@@ -455,6 +464,7 @@ export function AdminPanel({
     }
     const { price, oldPrice, sizes, quantity, color, photoAngles, ...rest } =
       draft;
+    const publishing = desired ?? publishDraft;
     const input = {
       ...rest,
       price: Number(price),
@@ -465,8 +475,8 @@ export function AdminPanel({
         : {}),
       ...(oldPrice ? { oldPrice: Number(oldPrice) } : {}),
       stock: draftStock,
-      published: desired ?? publishDraft,
-      ...(!stockLocked && (stockTouched || (reviewActive && desired === true))
+      published: publishing,
+      ...(!stockLocked && (stockTouched || (publishing && !editing?.published))
         ? { stockConfirmed: true }
         : {}),
       ...(editing ? { version: editing.version } : {}),
@@ -482,7 +492,7 @@ export function AdminPanel({
             method: editing ? 'PUT' : 'POST',
             body: JSON.stringify(input),
           }),
-        'Товар сохранён',
+        desired === true ? 'Товар опубликован' : 'Товар сохранён',
       )
     ) {
       if (reviewActive) advance(queue, queueIndex + 1);
@@ -527,11 +537,34 @@ export function AdminPanel({
     return generation === editorGeneration.current ? added : [];
   };
   const findAndProcessPhotos = async () => {
-    if (editing !== null || uploading || loading || autoPhotoAbort.current)
+    if (
+      (editing !== null && !localSource) ||
+      uploading ||
+      loading ||
+      autoPhotoAbort.current
+    )
       return;
     if (!draft.name.trim() || !draft.color.trim()) {
       setAutoPhotoNotice('Укажите название и цвет.');
       return;
+    }
+    if (localSource && !draft.images.length) {
+      setAutoPhotoNotice(
+        'Сначала добавьте фото именно этой вещи. Снимки поставщика можно приложить только дополнительно.',
+      );
+      return;
+    }
+    if (localSource && editing) {
+      const firstPhoto = editing.id + ':' + draft.images[0];
+      if (!acceptedSabyReferencePhotos.current.has(firstPhoto)) {
+        if (
+          !window.confirm(
+            'Первое фото показывает именно продаваемую вещь? Найденные фото дополнят галерею, но не подтверждают её состояние.',
+          )
+        )
+          return;
+        acceptedSabyReferencePhotos.current.add(firstPhoto);
+      }
     }
     const controller = new AbortController();
     const generation = editorGeneration.current;
@@ -597,14 +630,22 @@ export function AdminPanel({
   };
   const changePhotoIdentity = (field: 'name' | 'color', value: string) => {
     const changed =
-      autoPhotoUrls.current.size > 0 &&
+      (autoPhotoUrls.current.size > 0 || autoSpinApplied.current) &&
       value.trim().toLocaleLowerCase('ru') !==
         draft[field].trim().toLocaleLowerCase('ru');
     const disqualified = changed ? new Set(autoPhotoUrls.current) : null;
+    const disqualifiedSpin = changed && autoSpinApplied.current;
+    const preservedSpin = previousAutoSpin.current;
+    if (disqualifiedSpin) {
+      autoSpinApplied.current = false;
+      previousAutoSpin.current = null;
+    }
     if (disqualified) {
       autoPhotoUrls.current.clear();
       setAutoPhotoNotice(
-        'Название или цвет изменились. Найденные фото убраны из черновика.',
+        disqualifiedSpin
+          ? 'Название или цвет изменились. Найденные изображения и серия не будут сохранены.'
+          : 'Название или цвет изменились. Найденные фото убраны из черновика.',
       );
     }
     setDraft((current) => ({
@@ -613,7 +654,8 @@ export function AdminPanel({
       images: disqualified
         ? current.images.filter((url) => !disqualified.has(url))
         : current.images,
-      photoAngles: !changed && current.photoAngles,
+      photoAngles: !disqualified?.size && current.photoAngles,
+      spin360: disqualifiedSpin ? preservedSpin : current.spin360,
     }));
   };
   const retainAutoPhotoSource = (previous: string, next: string) => {
@@ -644,42 +686,79 @@ export function AdminPanel({
         }
       />
     );
-  const needsReview = (p: Product) =>
-    !p.archivedAt &&
-    (!p.images.length ||
-      p.category === 'Без категории' ||
-      p.stockConfirmed === false ||
-      Boolean(data.sources?.[p.id]?.issue));
-  const list = data.products.filter(
+  const archiveOnly = tab === 'Товары' && archive;
+  const scoped = data.products.filter(
+    (p) => Boolean(p.archivedAt) === archiveOnly,
+  );
+  const grouping = ['Одежда', 'Обувь', 'Аксессуары'];
+  // Saby cards can carry a category not registered in the local tag dictionary.
+  const listCategories = Array.from(
+    new Map(
+      [
+        ...scoped.map((p) => p.category.trim()).filter(Boolean),
+        ...grouping.filter((value) =>
+          scoped.some((p) => matchesCategory(p, value)),
+        ),
+      ].map((value) => [normalizeSearch(value), value]),
+    ).values(),
+  ).sort((a, b) => a.localeCompare(b, 'ru'));
+  const categoryFilter =
+    listCategories.find(
+      (value) => normalizeSearch(value) === normalizeSearch(category),
+    ) ?? '';
+  const categoryMatch = (p: Product) =>
+    !categoryFilter ||
+    normalizeSearch(p.category) === normalizeSearch(categoryFilter) ||
+    (grouping.includes(categoryFilter) && matchesCategory(p, categoryFilter));
+  const candidates = scoped.filter(
     (p) =>
-      `${p.name} ${p.sku} ${p.brand}`
-        .toLowerCase()
-        .includes(search.trim().toLowerCase()) &&
-      (!category || p.category === category) &&
-      (publication === 'archive' ? Boolean(p.archivedAt) : !p.archivedAt) &&
-      (tab !== 'Товары' ||
-        photoFilter === 'all' ||
-        (photoFilter === 'with'
-          ? p.images.length > 0
-          : photoFilter === 'category'
-            ? p.category === 'Без категории'
-            : p.images.length === 0)) &&
-      (!publication ||
-        publication === 'archive' ||
-        (publication === 'review'
-          ? needsReview(p)
-          : publication === 'published'
-            ? p.published
-            : publication === 'hidden'
-              ? !p.published
-              : publication === 'demo'
-                ? p.isDemo
-                : p.availability === 'sold_out' && p.stockConfirmed !== false)),
+      normalizeSearch(`${p.name} ${p.sku} ${p.brand}`).includes(
+        normalizeSearch(search),
+      ) &&
+      categoryMatch(p) &&
+      (archiveOnly ||
+        !publication ||
+        (publication === 'published' ? p.published : !p.published)),
+  );
+  const withPhotos = candidates.filter((p) => p.images.length > 0).length;
+  const list = candidates.filter(
+    (p) =>
+      photoFilter === 'all' ||
+      (photoFilter === 'with' ? p.images.length > 0 : p.images.length === 0),
   );
   const visible = list.slice(0, visibleCount);
   const picked = list.filter((p) => selected.includes(p.id));
   const active = data.products.filter((p) => !p.archivedAt);
   const unpublished = active.filter((p) => !p.published);
+  const reviewSet = list.filter((p) => !p.archivedAt && !p.isDemo);
+  const reviewProblem = (p: Product) =>
+    data.sources?.[p.id]?.archived ? 'исключён из СБИС' : publicationIssue(p);
+  const reviewReady = reviewSet.filter(
+    (p) => !p.published && !reviewProblem(p),
+  ).length;
+  const reviewNeedsWork = reviewSet.filter((p) => reviewProblem(p)).length;
+  const reviewResume = reviewSummary ? savedReviewId(reviewSet) : undefined;
+  const toggleProductPublication = (p: Product) => {
+    const issue =
+      !p.published &&
+      (unresolvedSale?.id === p.id
+        ? 'сначала проверьте незавершённую продажу'
+        : reviewProblem(p));
+    if (issue) {
+      setError(
+        'Нельзя опубликовать: ' + issue + '. Откройте карточку для проверки.',
+      );
+      return;
+    }
+    void run(
+      () =>
+        api(`/api/admin/products/${encodeURIComponent(p.id)}/publication`, {
+          method: 'PATCH',
+          body: JSON.stringify({ version: p.version, published: !p.published }),
+        }),
+      p.published ? 'Товар скрыт' : 'Товар опубликован',
+    );
+  };
   const resetSelection = () => {
     setVisibleCount(60);
     setSelected([]);
@@ -739,37 +818,6 @@ export function AdminPanel({
   };
   return (
     <section className="admin">
-      {preview && (
-        <section
-          className="admin-card"
-          role="region"
-          aria-label="Предпросмотр товара"
-        >
-          <h3>Как в витрине</h3>
-          <ProductImage
-            src={preview.images[0]}
-            alt={preview.name}
-            style={{
-              width: '100%',
-              maxWidth: 360,
-              aspectRatio: '1 / 1',
-              objectFit: 'contain',
-            }}
-          />
-          {preview.brand !== 'Не указан' && <p>{preview.brand}</p>}
-          <h4>{preview.name}</h4>
-          <p>
-            {money(preview.price)} · {preview.sku}
-          </p>
-          <p>
-            {Object.entries(preview.stock)
-              .filter(([, n]) => n > 0)
-              .map(([size]) => size)
-              .join(' · ') || 'Нет в наличии'}
-          </p>
-          <button onClick={() => setPreview(null)}>Закрыть предпросмотр</button>
-        </section>
-      )}
       {previewPhoto && (
         <EditorPhotoPreview
           {...previewPhoto}
@@ -864,6 +912,7 @@ export function AdminPanel({
                   className={tab === t ? 'selected' : ''}
                   onClick={() => {
                     setTab(t);
+                    setArchive(false);
                     setSelecting(false);
                     resetSelection();
                     setError('');
@@ -902,6 +951,15 @@ export function AdminPanel({
       )}
       {editing !== undefined ? (
         <form
+          onInvalid={(event) => {
+            if (!(event.target instanceof HTMLInputElement)) return;
+            const label = event.target.labels?.[0]?.textContent?.trim();
+            setError(
+              label
+                ? `Проверьте поле «${label}».`
+                : 'Проверьте обязательные поля.',
+            );
+          }}
           onSubmit={(event) => {
             const action = (
               event.nativeEvent as SubmitEvent
@@ -993,7 +1051,7 @@ export function AdminPanel({
               }
             />
           </label>
-          {editing === null && (
+          {(editing === null || localSource) && (
             <>
               <button
                 type="button"
@@ -1110,9 +1168,15 @@ export function AdminPanel({
           <Spin360Editor
             value={draft.spin360}
             disabled={loading || uploading}
-            onChange={(spin360) =>
-              setDraft((current) => ({ ...current, spin360 }))
-            }
+            productName={draft.name}
+            productColor={draft.color}
+            onChange={(spin360, source) => {
+              if (source === 'internet' && !autoSpinApplied.current)
+                previousAutoSpin.current = draft.spin360;
+              if (source !== 'internet') previousAutoSpin.current = null;
+              autoSpinApplied.current = source === 'internet';
+              setDraft((current) => ({ ...current, spin360 }));
+            }}
             onUploadingChange={setUploading}
           />
           <div className="row">
@@ -1385,77 +1449,79 @@ export function AdminPanel({
               <div className="row">
                 <select
                   aria-label="Категория в админ-панели"
-                  value={category}
+                  value={categoryFilter}
                   onChange={(e) => {
                     setCategory(e.target.value);
                     resetSelection();
                   }}
                 >
                   <option value="">Все категории</option>
-                  {data.categories.map((c) => (
-                    <option key={c}>{c}</option>
+                  {listCategories.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
                   ))}
                 </select>
-                <select
-                  aria-label="Статус товара"
-                  value={publication}
-                  onChange={(e) => {
-                    setPublication(e.target.value);
-                    resetSelection();
-                  }}
-                >
-                  <option value="">Все статусы</option>
-                  <option value="review">На проверке</option>
-                  <option value="published">Опубликованные</option>
-                  <option value="hidden">Черновики</option>
-                  <option value="sold">Проданные</option>
-                  {tab === 'Товары' && <option value="archive">Архив</option>}
-                  <option value="demo">Демо</option>
-                </select>
+                {!archiveOnly && (
+                  <select
+                    aria-label="Статус товара"
+                    value={publication}
+                    onChange={(e) => {
+                      setPublication(e.target.value);
+                      resetSelection();
+                    }}
+                  >
+                    <option value="">Все статусы</option>
+                    <option value="published">Опубликованные</option>
+                    <option value="hidden">Неопубликованные</option>
+                  </select>
+                )}
+              </div>
+              <div
+                className="admin-photo-filter"
+                role="group"
+                aria-label="Фотографии товаров"
+              >
+                {(
+                  [
+                    ['all', 'Любые фото', candidates.length],
+                    ['with', 'С фото', withPhotos],
+                    ['without', 'Без фото', candidates.length - withPhotos],
+                  ] as const
+                ).map(([value, name, count]) => (
+                  <button
+                    type="button"
+                    key={value}
+                    aria-pressed={photoFilter === value}
+                    onClick={() => {
+                      setPhotoFilter(value);
+                      resetSelection();
+                    }}
+                  >
+                    {name}
+                    <span>{count}</span>
+                  </button>
+                ))}
               </div>
               {tab === 'Товары' && (
                 <div className="admin-bulk">
-                  <div
-                    className="admin-photo-filter"
-                    role="group"
-                    aria-label="Фотографии товаров"
+                  <button
+                    type="button"
+                    aria-pressed={archiveOnly}
+                    onClick={() => {
+                      setArchive(!archiveOnly);
+                      setCategory('');
+                      setPublication('');
+                      setPhotoFilter('all');
+                      setSelecting(false);
+                      resetSelection();
+                    }}
                   >
-                    {[
-                      ['all', 'Все товары', data.products.length],
-                      [
-                        'with',
-                        'С фото',
-                        data.products.filter((p) => p.images.length > 0).length,
-                      ],
-                      [
-                        'without',
-                        'Без фото',
-                        data.products.filter((p) => !p.images.length).length,
-                      ],
-                      [
-                        'category',
-                        'Без категории',
-                        active.filter((p) => p.category === 'Без категории')
-                          .length,
-                      ],
-                    ].map(([value, name, count]) => (
-                      <button
-                        key={value}
-                        type="button"
-                        aria-pressed={photoFilter === value}
-                        onClick={() => {
-                          setPhotoFilter(String(value));
-                          resetSelection();
-                        }}
-                      >
-                        {name}
-                        <span>{count}</span>
-                      </button>
-                    ))}
-                  </div>
+                    {archiveOnly ? 'Назад к товарам' : 'Открыть архив'}
+                  </button>
                   {!selecting ? (
                     <>
-                      {publication === 'archive' ? (
+                      {archiveOnly ? (
                         owner &&
                         visible.length > 0 && (
                           <button
@@ -1489,20 +1555,45 @@ export function AdminPanel({
                         )
                       ) : (
                         <button
-                          disabled={loading || !list.length}
-                          onClick={() => startReview(list)}
+                          disabled={loading || !reviewSet.length}
+                          aria-expanded={reviewSummary}
+                          aria-controls="admin-review-summary"
+                          onClick={() => setReviewSummary((value) => !value)}
                         >
-                          Проверить ассортимент
+                          {reviewSummary
+                            ? 'Закрыть проверку'
+                            : 'Проверить ассортимент'}
                         </button>
+                      )}
+                      {reviewSummary && publication !== 'archive' && (
+                        <section
+                          id="admin-review-summary"
+                          className="admin-card"
+                          aria-label="Сводка проверки ассортимента"
+                        >
+                          <p>
+                            В списке: {reviewSet.length}. Готовы к публикации:{' '}
+                            {reviewReady}. Требуют проверки: {reviewNeedsWork}.
+                          </p>
+                          <p>Выберите товар кнопкой «Проверить».</p>
+                          {reviewResume && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                startReview(reviewSet, reviewResume)
+                              }
+                            >
+                              Продолжить проверку
+                            </button>
+                          )}
+                        </section>
                       )}
                       <button className="primary" onClick={() => open()}>
                         Добавить товар
                       </button>
                       <div className="admin-bulk-grid">
                         <button
-                          disabled={
-                            loading || !list.length || publication === 'archive'
-                          }
+                          disabled={loading || !list.length || archiveOnly}
                           onClick={() => {
                             resetSelection();
                             setSelecting(true);
@@ -1785,7 +1876,17 @@ export function AdminPanel({
                     )}
                     {!selecting && !p.archivedAt && (
                       <div className="row">
-                        <button onClick={() => open(p)}>Редактировать</button>
+                        <button
+                          onClick={() =>
+                            reviewSummary && !p.isDemo
+                              ? startReview(reviewSet, p.id)
+                              : open(p)
+                          }
+                        >
+                          {reviewSummary && !p.isDemo
+                            ? 'Проверить'
+                            : 'Редактировать'}
+                        </button>
                         <details className="admin-more">
                           <summary
                             aria-label={`Дополнительные действия: ${p.name}`}
@@ -1793,9 +1894,6 @@ export function AdminPanel({
                             ⋯
                           </summary>
                           <div className="admin-more-menu">
-                            <button onClick={() => setPreview(p)}>
-                              Предпросмотр товара
-                            </button>
                             {p.published && !p.isDemo && (
                               <button
                                 onClick={async () => {
@@ -1816,27 +1914,7 @@ export function AdminPanel({
                             )}
                             <button
                               disabled={loading}
-                              onClick={() => {
-                                const {
-                                  id,
-                                  sku,
-                                  sizes,
-                                  availability,
-                                  createdAt,
-                                  updatedAt,
-                                  archivedAt,
-                                  ...input
-                                } = p;
-                                void run(() =>
-                                  api(`/api/admin/products/${p.id}`, {
-                                    method: 'PUT',
-                                    body: JSON.stringify({
-                                      ...input,
-                                      published: !p.published,
-                                    }),
-                                  }),
-                                );
-                              }}
+                              onClick={() => toggleProductPublication(p)}
                             >
                               {p.published ? 'Скрыть' : 'Опубликовать'}
                             </button>
@@ -1897,27 +1975,6 @@ export function AdminPanel({
                 products={data.products}
                 onChanged={() => void load()}
               />
-              <button
-                onClick={async () => {
-                  try {
-                    const value = await api('/api/admin/export');
-                    const url = URL.createObjectURL(
-                      new Blob([JSON.stringify(value, null, 2)], {
-                        type: 'application/json',
-                      }),
-                    );
-                    const link = document.createElement('a');
-                    link.href = url;
-                    link.download = 'vitrina-catalogue.json';
-                    link.click();
-                    setTimeout(() => URL.revokeObjectURL(url), 500);
-                  } catch (e) {
-                    setError((e as Error).message);
-                  }
-                }}
-              >
-                Экспорт каталога
-              </button>
               <WinterSettings enabled={data?.winterSnow !== false} save={run} />
               <form
                 onSubmit={(e) => {

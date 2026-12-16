@@ -877,8 +877,29 @@ dialog::backdrop {
   line-height: 1.5;
   color: #999;
 }
+/* Keep the actions within the WebView even when sizing fields need scrolling. */
 .filter-dialog {
-  padding: 24px 20px calc(24px + var(--safe-bottom));
+  padding: 14px 0 0;
+  overflow: hidden;
+}
+.filter-dialog[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.filter-dialog .filter-head {
+  margin: 0;
+  padding: 0 20px 4px;
+}
+.filter-fields {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 20px 8px;
+  scrollbar-width: thin;
+}
+.filter-actions {
+  padding: 8px 20px calc(6px + var(--safe-bottom));
+  border-top: 1px solid var(--line);
 }
 .filter-head {
   display: flex;
@@ -915,9 +936,12 @@ dialog::backdrop {
   height: 32px;
   accent-color: #111;
 }
-.filter-dialog .primary {
+.filter-actions .primary {
   width: 100%;
-  margin-top: 22px;
+  margin: 0;
+}
+.filter-actions .reset {
+  margin: 0;
 }
 .reset {
   width: 100%;
@@ -2014,9 +2038,7 @@ dialog {
   min-height: 48px;
   font-family: var(--us-font);
 }
-.filter-dialog {
-  padding: 24px 20px calc(24px + var(--safe-bottom));
-}
+
 .filter-dialog input[type='range'] {
   min-height: 44px;
 }
@@ -3176,4 +3198,57 @@ header {
   font-size: 8px;
   background: var(--us-text);
   color: var(--us-ink);
+}
+
+/* Touch opens a field or sheet without drawing a box around its controls. */
+:root[data-focus-navigation='pointer']
+  :where(button, a, input, select, textarea, summary, [tabindex]):focus {
+  outline: none;
+}
+.toolbar .search input:focus-visible {
+  outline: none;
+}
+:root:not([data-focus-navigation='pointer'])
+  .toolbar:has(.search input:focus-visible) {
+  outline: 2px solid var(--us-text);
+  outline-offset: 3px;
+}
+:where(.filter-head button, .address-close, .close-dialog) {
+  border-radius: 50%;
+}
+
+.collection .product-visual .favorite {
+  background: transparent;
+}
+.favorite::before {
+  content: '';
+  position: absolute;
+  inset: 9px;
+  border-radius: 50%;
+  background: #ffffffe0;
+  pointer-events: none;
+}
+.favorite svg {
+  position: relative;
+  width: 14px;
+  height: 14px;
+}
+.header-address-label {
+  display: inline-block;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .header-address-label {
+    animation: address-attention 2.4s ease-in-out 2;
+  }
+}
+@keyframes address-attention {
+  0%,
+  15%,
+  85%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.075);
+  }
 }

@@ -36,7 +36,12 @@ export function buyerAnalyticsSource(startParam?: string): AnalyticsSource {
 const seen = new Map<string, number>();
 export function trackAnalytics(
   event: { kind: BuyerEventKind; productId?: string; size?: string },
-  context: { mode: string; preview?: boolean; startParam?: string | null },
+  context: {
+    mode: string;
+    preview?: boolean;
+    verifiedAccount?: number;
+    startParam?: string | null;
+  },
 ) {
   if (
     context.mode !== 'commercial' ||
@@ -45,7 +50,12 @@ export function trackAnalytics(
   )
     return;
   if (event.kind === 'catalog_view' || event.kind === 'product_view') {
-    const key = `${event.kind}:${event.productId ?? ''}`;
+    if (!context.verifiedAccount) return;
+    const key = JSON.stringify([
+      context.verifiedAccount,
+      event.kind,
+      event.productId,
+    ]);
     const now = Date.now();
     if ((seen.get(key) ?? 0) > now - 30_000) return;
     for (const [k, t] of seen) if (t <= now - 30_000) seen.delete(k);

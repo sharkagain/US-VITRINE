@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { type Express, type Request } from 'express';
 import { rateLimit } from 'express-rate-limit';
@@ -48,13 +48,34 @@ const buyerInput = z
   })
   .strict();
 
-export function createAnalytics(db: DatabaseSync, now = Date.now) {
+type ViewKind = 'catalog_view' | 'product_view';
+export function createAnalytics(
+  db: DatabaseSync,
+  viewSecret: string,
+  now = Date.now,
+) {
   // Additive and backward-compatible with v3. No customer data or raw order IDs.
   db.exec(`CREATE TABLE IF NOT EXISTS analytics_events (
     event_key TEXT PRIMARY KEY, created_at INTEGER NOT NULL,
     kind TEXT NOT NULL, source TEXT NOT NULL, brand TEXT, size TEXT, sku TEXT
   );
-  CREATE INDEX IF NOT EXISTS analytics_by_time ON analytics_events(created_at);`);
+  CREATE INDEX IF NOT EXISTS analytics_by_time ON analytics_events(created_at);
+  CREATE TABLE IF NOT EXISTS analytics_unique_views (
+    view_key TEXT PRIMARY KEY, visited_at INTEGER NOT NULL,
+    kind TEXT NOT NULL, source TEXT NOT NULL, sku TEXT
+  );
+  CREATE INDEX IF NOT EXISTS analytics_unique_by_time ON analytics_unique_views(visited_at);`);
+  const updateView = db.prepare(`INSERT INTO analytics_unique_views
+    (view_key,visited_at,kind,source,sku) VALUES (?,?,?,?,?)
+    ON CONFLICT(view_key) DO UPDATE SET visited_at=excluded.visited_at,
+      source=excluded.source,sku=excluded.sku
+    WHERE excluded.visited_at >= analytics_unique_views.visited_at`);
+  const viewKey = createHmac('sha256', viewSecret)
+    .update('vitrina:analytics:unique:v1')
+    .digest();
+  const reportRows = `SELECT kind, source FROM analytics_events
+        WHERE created_at >= ? AND kind NOT IN ('catalog_view','product_view')
+      UNION ALL SELECT kind, source FROM analytics_unique_views WHERE visited_at >= ?`;
   const insert = db.prepare(`INSERT OR IGNORE INTO analytics_events
     (event_key,created_at,kind,source,brand,size,sku) VALUES(?,?,?,?,?,?,?)`);
   let nextPurge = 0;
@@ -62,6 +83,9 @@ export function createAnalytics(db: DatabaseSync, now = Date.now) {
     const time = now();
     if (time < nextPurge) return;
     db.prepare('DELETE FROM analytics_events WHERE created_at < ?').run(
+      time - 90 * day,
+    );
+    db.prepare('DELETE FROM analytics_unique_views WHERE visited_at < ?').run(
       time - 90 * day,
     );
     nextPurge = time + day;
@@ -88,24 +112,42 @@ export function createAnalytics(db: DatabaseSync, now = Date.now) {
       ).changes > 0
     );
   }
+  function recordVerifiedView(
+    account: number,
+    kind: ViewKind,
+    source: AnalyticsSource,
+    product?: Product,
+  ) {
+    if (
+      !Number.isSafeInteger(account) ||
+      account <= 0 ||
+      (kind === 'product_view' && !product)
+    )
+      return;
+    const productId = kind === 'product_view' ? product!.id : null;
+    const key = createHmac('sha256', viewKey)
+      .update(JSON.stringify([kind, productId, account]))
+      .digest('hex');
+    purge();
+    updateView.run(key, now(), kind, source, productId ? product!.sku : null);
+  }
   function report(days: AnalyticsDays): AnalyticsReport {
     purge();
     const cutoff = now() - days * day;
     const totals = Object.fromEntries(
       db
         .prepare(
-          `SELECT kind, COUNT(*) AS count
-      FROM analytics_events WHERE created_at >= ? GROUP BY kind`,
+          `SELECT kind, COUNT(*) AS count FROM (${reportRows}) GROUP BY kind`,
         )
-        .all(cutoff)
+        .all(cutoff, cutoff)
         .map((r) => [r.kind, r.count]),
     );
     const sources = db
       .prepare(
-        `SELECT source, kind, COUNT(*) AS count FROM analytics_events
-      WHERE created_at >= ? GROUP BY source, kind ORDER BY source,kind`,
+        `SELECT source, kind, COUNT(*) AS count FROM (${reportRows})
+      GROUP BY source, kind ORDER BY source,kind`,
       )
-      .all(cutoff) as AnalyticsReport['sources'];
+      .all(cutoff, cutoff) as AnalyticsReport['sources'];
     function top(field: 'size' | 'brand') {
       return db
         .prepare(
@@ -118,12 +160,20 @@ export function createAnalytics(db: DatabaseSync, now = Date.now) {
     }
     const products = db
       .prepare(
-        `SELECT sku AS value, COUNT(*) AS count FROM analytics_events
-        WHERE created_at >= ? AND sku IS NOT NULL AND kind='product_view'
+        `SELECT sku AS value, COUNT(*) AS count FROM analytics_unique_views
+        WHERE visited_at >= ? AND sku IS NOT NULL AND kind='product_view'
         GROUP BY sku ORDER BY count DESC,value LIMIT 10`,
       )
       .all(cutoff) as AnalyticsReport['products'];
+    const legacy = db
+      .prepare(
+        `SELECT kind, COUNT(*) AS count FROM analytics_events
+      WHERE created_at >= ? AND kind IN ('catalog_view','product_view') GROUP BY kind`,
+      )
+      .all(cutoff)
+      .map((r) => [r.kind, r.count]);
     return {
+      legacyViews: Object.fromEntries(legacy),
       days,
       totals,
       sources,
@@ -134,6 +184,7 @@ export function createAnalytics(db: DatabaseSync, now = Date.now) {
   }
   return {
     record,
+    recordVerifiedView,
     report,
     recordSnapshot(id: string, source: AnalyticsSource) {
       return record(id, 'cart_snapshot', source);
@@ -159,6 +210,7 @@ export function registerAnalytics(
     analytics: ReturnType<typeof createAnalytics>;
     origin: string;
     isStaff: (request: Request) => boolean;
+    verifiedAccount: (request: Request) => number | undefined;
     findPublicProduct: (id: string) => Product | undefined | null;
     findSnapshot: (id: string) => OrderSnapshot | undefined | null;
   },
@@ -192,6 +244,17 @@ export function registerAnalytics(
         return res.sendStatus(204);
       if (kind === 'cart_add' && (!size || !product || product.stock[size] < 1))
         return res.sendStatus(204);
+      if (kind === 'catalog_view' || kind === 'product_view') {
+        const account = deps.verifiedAccount(req);
+        if (account !== undefined)
+          analytics.recordVerifiedView(
+            account,
+            kind,
+            source,
+            product ?? undefined,
+          );
+        return res.sendStatus(204);
+      }
       analytics.record(
         eventId,
         kind,

@@ -1890,3 +1890,79 @@ it('разрешает браузеру читать выбранное лока
   expect(csp.split(';')).toContain("media-src 'self' blob:");
   expect(csp.split(';')).toContain("connect-src 'self'");
 });
+
+it('считает Telegram-аккаунт один раз даже в разных сессиях, гостя и сотрудника не считает', async () => {
+  const { agent, app, store } = await setup();
+  const firstProduct = store.write(input('/images/coat.jpg'));
+  const secondProduct = store.write({
+    ...input('/images/coat.jpg'),
+    name: 'Другая куртка',
+  });
+  const model = 'commercial';
+  const event = (
+    kind: 'catalog_view' | 'product_view',
+    productId?: string,
+  ) => ({
+    kind,
+    mode: model,
+    source: 'telegram',
+    eventId: randomUUID(),
+    ...(productId ? { productId } : {}),
+  });
+  const guest = request.agent(app);
+  await guest
+    .post('/api/analytics/events')
+    .send(event('catalog_view'))
+    .expect(204);
+  await guest
+    .post('/api/analytics/events')
+    .send({ ...event('catalog_view'), account: 2002 })
+    .expect(400);
+  await guest
+    .post('/api/auth/telegram')
+    .send({ initData: signInitData(2002, undefined, 'bad token') })
+    .expect(401);
+  await guest
+    .post('/api/analytics/events')
+    .send(event('product_view', firstProduct.id))
+    .expect(204);
+  await agent
+    .post('/api/analytics/events')
+    .send(event('catalog_view'))
+    .expect(204);
+  const clients = [request.agent(app), request.agent(app), request.agent(app)];
+  for (const [i, client] of clients.entries()) {
+    await client
+      .post('/api/auth/telegram')
+      .send({ initData: signInitData(i === 2 ? 3003 : 2002) })
+      .expect(200);
+    for (let n = 0; n < 3; n++) {
+      await client
+        .post('/api/analytics/events')
+        .send(event('catalog_view'))
+        .expect(204);
+      await client
+        .post('/api/analytics/events')
+        .send(event('product_view', firstProduct.id))
+        .expect(204);
+    }
+    if (i === 1)
+      await client
+        .post('/api/analytics/events')
+        .send(event('product_view', secondProduct.id))
+        .expect(204);
+  }
+  const metrics = await agent.get('/api/admin/analytics?days=7').expect(200);
+  expect(metrics.body).toMatchObject({
+    totals: { catalog_view: 2, product_view: 3 },
+    products: [
+      { value: firstProduct.sku, count: 2 },
+      { value: secondProduct.sku, count: 1 },
+    ],
+    sources: [
+      { source: 'telegram', kind: 'catalog_view', count: 2 },
+      { source: 'telegram', kind: 'product_view', count: 3 },
+    ],
+    legacyViews: {},
+  });
+});

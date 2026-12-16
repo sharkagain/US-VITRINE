@@ -24,6 +24,7 @@ export type AnalyticsKind =
 export type AnalyticsDays = 7 | 30 | 90;
 export type AnalyticsReport = {
   days: AnalyticsDays;
+  legacyViews: Partial<Record<'catalog_view' | 'product_view', number>>;
   totals: Partial<Record<AnalyticsKind, number>>;
   sources: { source: AnalyticsSource; kind: AnalyticsKind; count: number }[];
   products: { value: string; count: number }[];

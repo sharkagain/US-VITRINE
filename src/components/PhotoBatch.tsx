@@ -139,7 +139,7 @@ export function PhotoBatch({
     });
   return (
     <details className="photo-batch">
-      <summary>Первые фото · US STONE</summary>
+      <summary>Обработка главного фото</summary>
       {message && <p role="status">{message}</p>}
       {loaded && !job && (
         <>

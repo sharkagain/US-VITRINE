@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
+import { downloadApprovedPhoto } from '../admin-photo-import';
 import {
   canExtractSpinVideo,
   extractSpinFrames,
@@ -20,16 +21,26 @@ export function Spin360Editor({
   disabled,
   onChange,
   onUploadingChange,
+  productName,
+  productColor,
 }: {
   value: Spin360 | null;
   disabled: boolean;
-  onChange: (value: Spin360 | null) => void;
+  onChange: (value: Spin360 | null, source?: 'internet') => void;
+  productName: string;
+  productColor: string;
   onUploadingChange: (uploading: boolean) => void;
 }) {
   const operation = useRef<AbortController | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const videoInput = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState('');
+  const [manufacturerSku, setManufacturerSku] = useState<string>();
+  const codes =
+    productName
+      .match(/\b(?=[a-z\d-]*\d)[a-z\d-]{5,}\b/gi)
+      ?.filter((part) => /[a-z]/i.test(part) && !/^US-\d+$/i.test(part)) ?? [];
+  const exactSku = manufacturerSku ?? (codes.length === 1 ? codes[0] : '');
   useEffect(() => () => operation.current?.abort(), []);
   async function upload(files: FileList | null) {
     if (!files || operation.current) return;
@@ -57,14 +68,17 @@ export function Spin360Editor({
     }
     await uploadSeries(ordered);
   }
-  async function uploadSeries(input: File[] | File) {
+  async function uploadSeries(
+    input: File[] | File | ((signal: AbortSignal) => Promise<File[]>),
+  ) {
     if (operation.current) return;
     const controller = new AbortController();
     operation.current = controller;
     onUploadingChange(true);
     try {
       let ordered: File[];
-      if (Array.isArray(input)) ordered = input;
+      if (typeof input === 'function') ordered = await input(controller.signal);
+      else if (Array.isArray(input)) ordered = input;
       else {
         setMessage('Читаем видео…');
         ordered = await extractSpinFrames(input, controller.signal, (done) =>
@@ -90,7 +104,10 @@ export function Spin360Editor({
           throw new DOMException('Загрузка отменена', 'AbortError');
         frames.push(url);
       }
-      onChange({ kind: 'frames', frames });
+      onChange(
+        { kind: 'frames', frames },
+        typeof input === 'function' ? 'internet' : undefined,
+      );
       setMessage(
         'Серия готова. Чтобы добавить её к товару, сохраните карточку.',
       );
@@ -107,9 +124,68 @@ export function Spin360Editor({
       onUploadingChange(false);
     }
   }
+  async function importOnline(signal: AbortSignal) {
+    setMessage('Ищем серию по артикулу и цвету…');
+    const result = await api<{
+      state: 'ready' | 'disabled' | 'not-found';
+      frames?: string[];
+    }>('/api/admin/internet-spin', {
+      method: 'POST',
+      signal,
+      body: JSON.stringify({
+        sku: exactSku.trim(),
+        color: productColor.trim(),
+      }),
+    });
+    if (result.state === 'disabled')
+      throw Error('Каталог серий 360° не подключён.');
+    const urls = result.frames;
+    if (
+      result.state !== 'ready' ||
+      !urls ||
+      urls.length < spinMinFrames ||
+      urls.length > spinMaxFrames
+    )
+      throw Error('Точная серия 360° для этого артикула и цвета не найдена.');
+    let size = 0;
+    const seen = new Set<string>();
+    const photos: File[] = [];
+    for (const url of urls) {
+      setMessage(`Кадры поставщика: ${photos.length} из ${urls.length}`);
+      const file = await downloadApprovedPhoto(url, signal);
+      size += file.size;
+      if (size > spinSeriesInputBytes)
+        throw Error('Серия поставщика превышает 72 МБ.');
+      const digest = new Uint8Array(
+        await crypto.subtle.digest('SHA-256', await file.arrayBuffer()),
+      ).join(',');
+      if (seen.has(digest))
+        throw Error('Серия поставщика содержит одинаковые кадры.');
+      seen.add(digest);
+      photos.push(file);
+    }
+    return photos;
+  }
   return (
     <details className="notice">
       <summary>360°{value ? ` (${value.frames.length})` : ''}</summary>
+      <label>
+        Артикул производителя для 360°
+        <input
+          value={exactSku}
+          maxLength={64}
+          disabled={disabled}
+          onChange={(event) => setManufacturerSku(event.currentTarget.value)}
+        />
+      </label>
+      <button
+        type="button"
+        disabled={disabled || !exactSku.trim() || !productColor.trim()}
+        onClick={() => void uploadSeries(importOnline)}
+      >
+        Найти 360° у поставщика
+      </button>
+      <p>Серия поставщика показывает модель, не состояние вашей вещи.</p>
       {canExtractSpinVideo() ? (
         <>
           <button

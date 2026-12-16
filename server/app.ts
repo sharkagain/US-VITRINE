@@ -8,6 +8,7 @@ import { rateLimit } from 'express-rate-limit';
 import cookieParser from 'cookie-parser';
 import multer from 'multer';
 import { optimizeImage } from './images';
+import { loadInternetSpins, registerInternetSpins } from './internet-spin';
 import {
   photoSearchPreviewOrigins,
   selectPhotoSearchProvider,
@@ -60,6 +61,7 @@ export type Config = {
   photoSearchProvider?: string;
   photoImportHosts?: string;
   photoAutoImport?: boolean;
+  photoSpinImport?: boolean;
   sabyCredentialFile?: string;
   aiServiceUrl?: string;
   aiUsageMode?: 'internal-test';
@@ -86,9 +88,12 @@ export function createApp(config: Config) {
     ),
   );
   const photoSearch = selectPhotoSearchProvider(config);
-  const importOrigins = photoSearch
-    ? photoImportOrigins(config.photoImportHosts)
-    : [];
+  const approvedOrigins = photoImportOrigins(config.photoImportHosts);
+  const internetSpins = config.photoSpinImport
+    ? loadInternetSpins(config.dataDir, approvedOrigins)
+    : new Map();
+  const importOrigins =
+    photoSearch || internetSpins.size ? approvedOrigins : [];
   const base = config.publicUrl.replace(/\/$/, '');
   if (config.production && !base.startsWith('https://'))
     throw new Error('Production PUBLIC_URL должен использовать HTTPS');
@@ -166,7 +171,7 @@ export function createApp(config: Config) {
     next();
   }
   app.use('/api', identity);
-  const analytics = createAnalytics(store.db);
+  const analytics = createAnalytics(store.db, config.botToken);
   const isStaff = (req: Request) =>
     Boolean(role((req as AuthRequest).identity?.user.id));
   function role(id?: number) {
@@ -523,6 +528,7 @@ export function createApp(config: Config) {
     });
   });
   app.use('/api/admin', staff);
+  registerInternetSpins(app, internetSpins);
   registerImageSearch(app, photoSearch?.key, {
     provider: photoSearch?.provider,
     importOrigins,
@@ -535,6 +541,7 @@ export function createApp(config: Config) {
     analytics,
     origin: new URL(base).origin,
     isStaff,
+    verifiedAccount: (req) => (req as AuthRequest).identity?.user.id,
     findPublicProduct: (id) => {
       const p = store.get(id);
       return p && !p.archivedAt && p.availability === 'available'
@@ -745,6 +752,45 @@ export function createApp(config: Config) {
       return updated;
     });
     res.json(p);
+  });
+  app.patch('/api/admin/products/:id/publication', (req: AuthRequest, res) => {
+    const { version, published } = z
+      .object({
+        version: z.number().int().positive(),
+        published: z.boolean(),
+      })
+      .strict()
+      .parse(req.body);
+    const id = String(req.params.id);
+    const p = store.get(id);
+    if (!p) return res.status(404).json({ error: 'Карточка не найдена.' });
+    if (p.archivedAt)
+      return res
+        .status(409)
+        .json({ error: 'Сначала восстановите карточку из архива.' });
+    if (p.version !== version)
+      return res
+        .status(409)
+        .json({ error: 'Карточка изменилась. Обновите список.', current: p });
+    if (p.published === published) return res.json(p);
+    const input = { ...p, published };
+    if (published) {
+      assertNewPublication(input, p);
+      validateImages(input);
+    }
+    saby.guardEdit(p, input);
+    const next = store.transaction(() => {
+      const updated = store.write(input, id, version);
+      saby.afterEdit(p, updated);
+      store.audit(
+        req.identity!.user,
+        published ? 'publish' : 'unpublish',
+        id,
+        p,
+      );
+      return updated;
+    });
+    res.json(next);
   });
   app.patch('/api/admin/products/:id/stock', (req: AuthRequest, res) => {
     const { version, stock } = z
@@ -1119,23 +1165,9 @@ export function createApp(config: Config) {
           skip(issue ?? 'исключён из СБИС');
           continue;
         }
-        const {
-          id: _id,
-          sku,
-          archivedAt: _archivedAt,
-          sizes,
-          availability,
-          createdAt,
-          updatedAt,
-          version: _version,
-          ...raw
-        } = p;
-        const checked = productInput.safeParse({ ...raw, published: true });
-        if (!checked.success) {
-          skip('требуется проверка карточки');
-          continue;
-        }
-        const input = checked.data;
+        // A stored catalogue card has already passed its editor/import schema.
+        // Status-only updates must not re-submit unrelated legacy media fields.
+        const input = { ...p, published: true };
         try {
           validateImages(input);
           saby.guardEdit(p, input);

@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { testInitData } from './telegram-fixture';
 
 test.beforeEach(async ({ page }) => {
@@ -636,7 +636,9 @@ test('из редактора: один запрос сохраняет L=1 и �
   await expect(page.getByLabel('Опубликовать в каталоге')).not.toBeChecked();
   await expect(publish).toBeEnabled();
   await publish.click();
-  await expect(page.getByText('Товар сохранён', { exact: true })).toBeVisible();
+  await expect(
+    page.getByText('Товар опубликован', { exact: true }),
+  ).toBeVisible();
   expect(saves).toBe(1);
 });
 
@@ -717,4 +719,90 @@ test('после потери ответа и перезагрузки прод�
       })
     ).ok(),
   ).toBe(true);
+});
+
+test('прямая ссылка считает просмотр только после поздней авторизации Telegram', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const auth = await page.request.post('/api/auth/telegram', {
+    data: { initData: testInitData() },
+  });
+  expect(auth.ok()).toBe(true);
+  const headers = { 'X-CSRF-Token': (await auth.json()).csrfToken };
+  const upload = await page.request.post('/api/admin/images', {
+    headers,
+    multipart: {
+      image: {
+        name: 'coat.jpg',
+        mimeType: 'image/jpeg',
+        buffer: await readFile('public/images/coat.jpg'),
+      },
+    },
+  });
+  expect(upload.status()).toBe(201);
+  const created = await page.request.post('/api/admin/products', {
+    headers,
+    data: {
+      name: 'Тест уникального просмотра',
+      brand: 'Тест',
+      category: 'Одежда',
+      price: 1200,
+      hasSizes: true,
+      stock: { M: 1 },
+      images: [(await upload.json()).url],
+      published: true,
+      isDemo: false,
+      stockConfirmed: true,
+    },
+  });
+  expect(created.status()).toBe(201);
+  const product = await created.json();
+  const buyer = await browser.newContext({ baseURL });
+  let allowSDK!: () => void;
+  const waitSDK = new Promise<void>((resolve) => {
+    allowSDK = resolve;
+  });
+  try {
+    const customer = await buyer.newPage();
+    await customer.route(
+      'https://telegram.org/js/telegram-web-app.js',
+      async (route) => {
+        await waitSDK;
+        await route.fulfill({
+          contentType: 'application/javascript',
+          body: `window.Telegram={WebApp:{initData:${JSON.stringify(testInitData(2002))},ready(){},expand(){},onEvent(){},offEvent(){}}};`,
+        });
+      },
+    );
+    await customer.goto('/?product=' + encodeURIComponent(product.id), {
+      waitUntil: 'domcontentloaded',
+    });
+    await expect(
+      customer.getByRole('dialog', { name: product.name }),
+    ).toBeVisible();
+    const seen = customer.waitForResponse(
+      (resp) =>
+        resp.url().endsWith('/api/analytics/events') &&
+        resp.request().postDataJSON().kind === 'product_view',
+    );
+    allowSDK();
+    const view = await seen;
+    expect(view.status()).toBe(204);
+    expect(view.request().postDataJSON()).not.toHaveProperty('verifiedAccount');
+    const report = await page.request.get('/api/admin/analytics?days=7');
+    expect(report.ok()).toBe(true);
+    expect((await report.json()).products).toContainEqual({
+      value: product.sku,
+      count: 1,
+    });
+  } finally {
+    allowSDK();
+    await buyer.close();
+    await page.request.delete('/api/admin/products/' + product.id, {
+      headers,
+      data: { version: product.version },
+    });
+  }
 });

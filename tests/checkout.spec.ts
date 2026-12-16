@@ -81,7 +81,7 @@ test('поздний SDK, safe area, BackButton и заказ менеджеру
   await expect(page.locator('.cart-item')).toHaveCount(1);
 });
 
-test('три входа под заказ, кодирование запроса и снимок на другом устройстве', async ({
+test('два входа под заказ, кодирование запроса и снимок на другом устройстве', async ({
   page,
   browser,
 }) => {
@@ -92,10 +92,15 @@ test('три входа под заказ, кодирование запроса
     }),
   );
   await page.goto('/');
-  const endOfCatalog = page.locator('.sourcing-end');
-  await expect(endOfCatalog).toHaveCount(1);
-  await endOfCatalog
-    .getByRole('button', { name: 'Связаться с менеджером' })
+  await expect(
+    page.getByRole('complementary', { name: 'Товар под заказ' }),
+  ).toHaveCount(0);
+  await page.getByLabel('Поиск товаров').fill('модель & + #42 🖤');
+  await expect(
+    page.getByRole('heading', { name: 'Не нашли то, что искали❓' }),
+  ).toBeVisible();
+  await page
+    .getByRole('button', { name: 'связаться с менеджером ➡️', exact: true })
     .click();
   await expect
     .poll(() => page.evaluate(() => (window as any).links.length))
@@ -103,21 +108,6 @@ test('три входа под заказ, кодирование запроса
   expect(
     new URL(
       await page.evaluate(() => (window as any).links[0]),
-    ).searchParams.get('text'),
-  ).toBe('Здравствуйте! Хочу заказать товар через ВИТРИНА US?');
-  await page.getByLabel('Поиск товаров').fill('модель & + #42 🖤');
-  await expect(
-    page.getByRole('heading', { name: 'Не нашли нужный товар?' }),
-  ).toBeVisible();
-  await page
-    .getByRole('button', { name: 'Заказать через менеджера', exact: true })
-    .click();
-  await expect
-    .poll(() => page.evaluate(() => (window as any).links.length))
-    .toBe(2);
-  expect(
-    new URL(
-      await page.evaluate(() => (window as any).links[1]),
     ).searchParams.get('text'),
   ).toContain('Поисковый запрос: модель & + #42 🖤');
   await page.screenshot({
@@ -131,12 +121,17 @@ test('три входа под заказ, кодирование запроса
     .getByRole('button', { name: 'Магазин', exact: true })
     .click();
   await page
-    .locator('.sourcing-end')
-    .getByRole('button', { name: 'Связаться с менеджером', exact: true })
+    .getByRole('complementary', { name: 'Товар под заказ' })
+    .getByRole('button', { name: 'связаться с менеджером ➡️', exact: true })
     .click();
   await expect
     .poll(() => page.evaluate(() => (window as any).links.length))
-    .toBe(3);
+    .toBe(2);
+  expect(
+    new URL(
+      await page.evaluate(() => (window as any).links[1]),
+    ).searchParams.get('text'),
+  ).toBe('Здравствуйте! Хочу заказать товар через ВИТРИНА US?');
   await navigation
     .getByRole('button', { name: 'Каталог', exact: true })
     .click();
@@ -170,9 +165,9 @@ test('три входа под заказ, кодирование запроса
     .click();
   await expect
     .poll(() => page.evaluate(() => (window as any).links.length))
-    .toBe(4);
+    .toBe(3);
   const message = new URL(
-    await page.evaluate(() => (window as any).links[3]),
+    await page.evaluate(() => (window as any).links[2]),
   ).searchParams.get('text')!;
   const link = message.match(
     /http:\/\/127.0.0.1:5174\/\?order=([a-f0-9]{64})/,

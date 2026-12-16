@@ -14,33 +14,47 @@ export function FilterDialog({
   open,
   focusSizes,
   value,
-  products,
+  productsForCategory,
+  category,
+  categories,
   onClose,
   onApply,
   mySizes,
-  onMySizesChange,
 }: {
   mySizes: MySizes;
-  onMySizesChange: (sizes: MySizes) => void;
   open: boolean;
   focusSizes: boolean;
   value: Filters;
-  products: Product[];
+  productsForCategory: (category: string, sizes: MySizes) => Product[];
+  category: string;
+  categories: string[];
   onClose: () => void;
-  onApply: (value: Filters) => void;
+  onApply: (value: Filters, category: string, sizes: MySizes) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const sizing = useRef<HTMLFieldSetElement>(null);
   const [draft, setDraft] = useState(value);
   const [draftSizes, setDraftSizes] = useState(mySizes);
+  const [draftCategory, setDraftCategory] = useState(category);
+  const [categoryTouched, setCategoryTouched] = useState(false);
+  const hasMySizes = Object.values(draftSizes).some((size) => size.trim());
+  const selectedCategory =
+    focusSizes && !categoryTouched && hasMySizes
+      ? 'Мой размер'
+      : draftCategory === 'Мой размер' && !hasMySizes
+        ? 'Всё'
+        : draftCategory;
+  const products = productsForCategory(selectedCategory, draftSizes);
   useEffect(() => {
     if (open && !dialog.current?.open) {
       setDraft(value);
       setDraftSizes(mySizes);
+      setDraftCategory(category);
+      setCategoryTouched(false);
       dialog.current?.showModal();
       if (focusSizes) sizing.current?.focus();
     } else if (!open) dialog.current?.close();
-  }, [open, value, mySizes, focusSizes]);
+  }, [open, value, mySizes, focusSizes, category]);
   return (
     <dialog
       className="filter-dialog"
@@ -57,122 +71,150 @@ export function FilterDialog({
           <X />
         </button>
       </div>
-      <label>
-        Сортировка
-        <select
-          aria-label="Сортировка"
-          value={draft.sort}
-          onChange={(e) =>
-            setDraft({ ...draft, sort: e.target.value as Filters['sort'] })
-          }
-        >
-          <option value="edit">По умолчанию</option>
-          <option value="asc">Сначала дешевле</option>
-          <option value="desc">Сначала дороже</option>
-        </select>
-      </label>
-      <label>
-        Бренд
-        <select
-          aria-label="Бренд"
-          value={draft.brand}
-          onChange={(e) => setDraft({ ...draft, brand: e.target.value })}
-        >
-          <option value="">Все бренды</option>
-          {[
-            ...new Set(
-              products
-                .map((p) => p.brand)
-                .filter((b) => b && b.toLowerCase() !== 'не указан'),
-            ),
-          ].map((b) => (
-            <option key={b}>{b}</option>
+      <div className="filter-fields">
+        <label>
+          Сортировка
+          <select
+            aria-label="Сортировка"
+            value={draft.sort}
+            onChange={(e) =>
+              setDraft({ ...draft, sort: e.target.value as Filters['sort'] })
+            }
+          >
+            <option value="edit">По умолчанию</option>
+            <option value="asc">Сначала дешевле</option>
+            <option value="desc">Сначала дороже</option>
+          </select>
+        </label>
+        <label>
+          Категория
+          <select
+            aria-label="Категория"
+            value={selectedCategory}
+            onChange={(e) => {
+              setDraftCategory(e.target.value);
+              setCategoryTouched(true);
+            }}
+          >
+            {categories
+              .filter((item) => item !== 'Мой размер' || hasMySizes)
+              .map((item) => (
+                <option value={item} key={item}>
+                  {item === 'Всё' ? 'Все категории' : item}
+                </option>
+              ))}
+          </select>
+        </label>
+        <label>
+          Бренд
+          <select
+            aria-label="Бренд"
+            value={draft.brand}
+            onChange={(e) => setDraft({ ...draft, brand: e.target.value })}
+          >
+            <option value="">Все бренды</option>
+            {[
+              ...new Set([
+                ...products
+                  .map((p) => p.brand)
+                  .filter((b) => b && b.toLowerCase() !== 'не указан'),
+                ...(draft.brand ? [draft.brand] : []),
+              ]),
+            ].map((b) => (
+              <option key={b}>{b}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Размер
+          <select
+            aria-label="Размер"
+            value={draft.size}
+            onChange={(e) => setDraft({ ...draft, size: e.target.value })}
+          >
+            <option value="">Все размеры</option>
+            {[
+              ...new Set([
+                ...products.flatMap(availableSizes),
+                ...(draft.size ? [draft.size] : []),
+              ]),
+            ].map((s) => (
+              <option key={s} value={s}>
+                {s === NO_SIZE ? 'Без размера' : s}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Цена: {draft.price === null ? 'любая' : `до ${money(draft.price)}`}
+          <input
+            aria-label="Максимальная цена"
+            type="number"
+            min="0"
+            step="0.01"
+            inputMode="decimal"
+            placeholder="Без ограничения"
+            value={draft.price ?? ''}
+            onChange={(e) =>
+              setDraft({
+                ...draft,
+                price:
+                  e.target.value === ''
+                    ? null
+                    : Math.max(0, e.target.valueAsNumber),
+              })
+            }
+          />
+        </label>
+        <fieldset className="my-sizes" ref={sizing} tabIndex={-1}>
+          <legend>Мой размер</legend>
+          {(
+            [
+              ['top', 'Верх'],
+              ['bottom', 'Низ'],
+              ['shoes', 'Обувь'],
+            ] as const
+          ).map(([key, label]) => (
+            <label key={key}>
+              {label}
+              <input
+                maxLength={24}
+                placeholder="Не выбран"
+                value={draftSizes[key]}
+                onChange={(e) =>
+                  setDraftSizes({ ...draftSizes, [key]: e.target.value })
+                }
+              />
+            </label>
           ))}
-        </select>
-      </label>
-      <label>
-        Размер
-        <select
-          aria-label="Размер"
-          value={draft.size}
-          onChange={(e) => setDraft({ ...draft, size: e.target.value })}
-        >
-          <option value="">Все размеры</option>
-          {[
-            ...new Set([
-              ...products.flatMap(availableSizes),
-              ...(draft.size ? [draft.size] : []),
-            ]),
-          ].map((s) => (
-            <option key={s} value={s}>
-              {s === NO_SIZE ? 'Без размера' : s}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Цена: {draft.price === null ? 'любая' : `до ${money(draft.price)}`}
-        <input
-          aria-label="Максимальная цена"
-          type="number"
-          min="0"
-          step="0.01"
-          inputMode="decimal"
-          placeholder="Без ограничения"
-          value={draft.price ?? ''}
-          onChange={(e) =>
-            setDraft({
-              ...draft,
-              price:
-                e.target.value === ''
-                  ? null
-                  : Math.max(0, e.target.valueAsNumber),
-            })
-          }
-        />
-      </label>
-      <fieldset className="my-sizes" ref={sizing} tabIndex={-1}>
-        <legend>Мой размер</legend>
-        {(
-          [
-            ['top', 'Верх'],
-            ['bottom', 'Низ'],
-            ['shoes', 'Обувь'],
-          ] as const
-        ).map(([key, label]) => (
-          <label key={key}>
-            {label}
-            <input
-              maxLength={24}
-              placeholder="Не выбран"
-              value={draftSizes[key]}
-              onChange={(e) =>
-                setDraftSizes({ ...draftSizes, [key]: e.target.value })
-              }
-            />
-          </label>
-        ))}
+          <button
+            type="button"
+            className="reset"
+            onClick={() => setDraftSizes({ top: '', bottom: '', shoes: '' })}
+          >
+            Выключить «Мой размер»
+          </button>
+        </fieldset>
+      </div>
+      <div className="filter-actions">
         <button
-          type="button"
-          className="reset"
-          onClick={() => setDraftSizes({ top: '', bottom: '', shoes: '' })}
+          className="primary"
+          onClick={() => onApply(draft, selectedCategory, draftSizes)}
         >
-          Выключить «Мой размер»
+          Показать ({filterProducts(products, draft).length}){' '}
+          <ArrowRight size={18} />
         </button>
-      </fieldset>
-      <button
-        className="primary"
-        onClick={() => {
-          onMySizesChange(draftSizes);
-          onApply(draft);
-        }}
-      >
-        Показать ({filterProducts(products, draft).length}){' '}
-        <ArrowRight size={18} />
-      </button>
-      <button className="reset" onClick={() => setDraft(defaultFilters)}>
-        Сбросить фильтры
-      </button>
+        <button
+          className="reset"
+          onClick={() => {
+            setDraft(defaultFilters);
+            setDraftCategory('Всё');
+            setCategoryTouched(true);
+          }}
+        >
+          Сбросить фильтры
+        </button>
+      </div>
     </dialog>
   );
 }

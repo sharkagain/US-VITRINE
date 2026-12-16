@@ -8,8 +8,8 @@ import type {
 } from '../../shared/analytics';
 
 const labels: Record<AnalyticsKind, string> = {
-  catalog_view: 'Просмотры каталога',
-  product_view: 'Просмотры товаров',
+  catalog_view: 'Уникальные посетители каталога',
+  product_view: 'Уникальные просмотры товаров',
   favorite_add: 'Добавления в избранное',
   cart_add: 'Добавления в корзину',
   manager_click: 'Переходы к менеджеру',
@@ -104,6 +104,12 @@ export default function AnalyticsPanel() {
     <section aria-label="Аналитика магазина">
       <h2>Аналитика магазина</h2>
       <p>
+        Один подтверждённый аккаунт Telegram считается один раз за период для
+        каталога и один раз для каждого товара. Источник указываем по последнему
+        просмотру. Гостевые просмотры не входят в эти числа.
+      </p>
+
+      <p>
         Переходы в Telegram не считаются заявками. Продажи отмечает сотрудник.
       </p>
       <label>
@@ -144,6 +150,15 @@ export default function AnalyticsPanel() {
             report.brands.length === 0 && <p>Пока нет данных.</p>}
           {report.sources.length > 0 && (
             <>
+              {report.legacyViews?.catalog_view ||
+              report.legacyViews?.product_view ? (
+                <p>
+                  До обновления счётчика: каталог —{' '}
+                  {report.legacyViews.catalog_view ?? 0}, товары —{' '}
+                  {report.legacyViews.product_view ?? 0}. Это события, а не
+                  уникальные аккаунты.
+                </p>
+              ) : null}
               <h3>Источники</h3>
               <ul>
                 {report.sources.map(({ source, kind, count }) => (

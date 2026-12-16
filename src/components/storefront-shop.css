@@ -1,0 +1,94 @@
+.storefront-info .shop-address {
+  margin: 0 0 12px;
+}
+.shop-address button {
+  min-height: 46px;
+  width: 100%;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: var(--us-radius-field);
+  background: var(--surface);
+  gap: 7px;
+  text-align: left;
+  font-size: clamp(17px, 4.7vw, 22px);
+  font-weight: 650;
+  line-height: 1.24;
+  overflow-wrap: anywhere;
+}
+.shop-address svg,
+.shop-socials svg {
+  flex: none;
+  opacity: 0.72;
+}
+.shop-info-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.shop-info-tile {
+  min-width: 0;
+  padding: 11px 12px;
+  border-radius: var(--us-radius-card);
+  background: var(--surface);
+  text-align: left;
+}
+.shop-info-tile h2 {
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.2;
+}
+.storefront-info .shop-info-tile p {
+  margin: 5px 0 0;
+  font-size: 13px;
+  line-height: 1.34;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.shop-socials {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0;
+}
+.shop-socials a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--us-radius-pill);
+  color: inherit;
+  text-decoration: none;
+}
+.special-order-cta {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  max-width: 420px;
+  margin: 12px auto;
+  padding: 13px 10px 9px;
+  border-radius: var(--us-radius-card);
+  background: var(--surface);
+  text-align: center;
+}
+.special-order-cta h2 {
+  font-size: clamp(16px, 4.4vw, 19px);
+  font-weight: 650;
+  line-height: 1.25;
+}
+.special-order-cta p,
+.storefront-info .special-order-cta p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.special-order-cta button {
+  min-height: 44px;
+  padding: 0 13px;
+  font-size: 14px;
+  font-weight: 650;
+}

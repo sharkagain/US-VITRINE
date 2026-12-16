@@ -1,13 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import {
-  SlidersHorizontal,
-  Heart,
-  ArrowUpRight,
-  ArrowRight,
-  X,
-  Check,
-} from 'lucide-react';
+import { SlidersHorizontal, Heart, ArrowRight, X, Check } from 'lucide-react';
 import {
   money,
   defaultFilters,
@@ -19,8 +12,6 @@ import {
   type MySizes,
   matchesCategory,
   storefrontCategories,
-  managerUrl,
-  orderText,
   type Product,
   type CartItem,
 } from './catalog';
@@ -34,6 +25,7 @@ import { buyerAnalyticsSource, trackAnalytics } from './analytics';
 import { ProductDetail, initialProductSize } from './components/ProductDetail';
 import { CartView } from './components/CartView';
 import { CollectionView } from './components/CollectionView';
+import { SpecialOrderCTA, StorefrontShop } from './components/StorefrontShop';
 import { useCatalog } from './hooks/useCatalog';
 import { useSession } from './hooks/useSession';
 import { AdminPanel } from './components/AdminPanel';
@@ -75,7 +67,6 @@ function App() {
     [active, setActive] = useState<Product | null>(null),
     [size, setSize] = useState(''),
     [toast, setToast] = useState('');
-  const [sourcingDraft, setSourcingDraft] = useState('');
   const [mode, setMode] = useState<'demo' | 'commercial'>(() =>
     new URLSearchParams(location.search).get('mode') === 'demo' ||
     import.meta.env.VITE_CATALOG_MODE === 'demo'
@@ -107,9 +98,6 @@ function App() {
     ) as MySizes;
     setMySizes(next);
     save('vitrina:my-sizes:v1', next);
-    const configured = Object.values(next).some(Boolean);
-    if (sizeSetup && configured) setCategory('Мой размер');
-    if (!configured && category === 'Мой размер') setCategory('Всё');
   };
   useLayoutEffect(() => {
     if (view !== 'Каталог') {
@@ -132,13 +120,29 @@ function App() {
   const [orderId, setOrderId] = useState('');
   const [collectionId, setCollectionId] = useState('');
   const [unavailable, setUnavailable] = useState(false);
-  const [inquiryDraft, setInquiryDraft] = useState('');
+  useEffect(() => {
+    const root = document.documentElement;
+    const markPointer = () => {
+      root.dataset.focusNavigation = 'pointer';
+    };
+    const markKeyboard = (event: KeyboardEvent) => {
+      if (event.key === 'Tab') root.dataset.focusNavigation = 'keyboard';
+    };
+    document.addEventListener('pointerdown', markPointer, true);
+    document.addEventListener('keydown', markKeyboard, true);
+    return () => {
+      document.removeEventListener('pointerdown', markPointer, true);
+      document.removeEventListener('keydown', markKeyboard, true);
+      delete root.dataset.focusNavigation;
+    };
+  }, []);
   const app = useTelegram();
   const { session, logout } = useSession(app?.initData);
   const startParam = new URLSearchParams(app?.initData).get('start_param');
   const analyticsContext = {
     mode,
     preview: session.isAdmin || (!!app?.initData && !session.user),
+    verifiedAccount: session.user?.id,
     startParam,
   };
   useEffect(() => {
@@ -181,11 +185,6 @@ function App() {
       void api<Product>(`/api/products/${encodeURIComponent(destination.id)}`)
         .then((p) => {
           setMode(p.isDemo ? 'demo' : 'commercial');
-          trackAnalytics(
-            { kind: 'product_view', productId: p.id },
-            { ...analyticsContext, mode: p.isDemo ? 'demo' : 'commercial' },
-          );
-          setInquiryDraft('');
           setSize(initialProductSize(p));
           setActive(p);
         })
@@ -298,12 +297,8 @@ function App() {
   };
   const open = (p: Product) => {
     haptic();
-    trackAnalytics(
-      { kind: 'product_view', productId: p.id },
-      { ...analyticsContext, mode: p.isDemo ? 'demo' : 'commercial' },
-    );
     setActive(p);
-    setInquiryDraft('');
+
     setSize(initialProductSize(p));
   };
   const add = () => {
@@ -348,39 +343,73 @@ function App() {
   };
   const sections = storefrontCategories(products, store, mySizes);
   const effectiveCategory = sections.includes(category) ? category : 'Всё';
-  const baseResults = products.filter(
-    (p) =>
-      (view === 'Избранное'
-        ? favorites.includes(p.id)
-        : p.availability === 'available') &&
-      (view === 'Избранное' ||
-        matchesCategory(p, effectiveCategory, store, mySizes)) &&
-      (view === 'Избранное' || searchProduct(p, query, store)),
-  );
+  const productsForCategory = (selectedCategory: string, sizes: MySizes) =>
+    products.filter(
+      (p) =>
+        p.availability === 'available' &&
+        matchesCategory(p, selectedCategory, store, sizes) &&
+        searchProduct(p, query, store),
+    );
+  const baseResults =
+    view === 'Избранное'
+      ? products.filter((p) => favorites.includes(p.id))
+      : productsForCategory(effectiveCategory, mySizes);
   const filtered =
     view === 'Избранное'
       ? baseResults
       : filterProducts(baseResults, appliedFilters);
+  const showSearchOrder =
+    view === 'Каталог' &&
+    status === 'ready' &&
+    !filtered.length &&
+    Boolean(query.trim()) &&
+    !products.some(
+      (product) =>
+        product.availability === 'available' &&
+        searchProduct(product, query, store),
+    );
   const count = cart.reduce((s, i) => s + i.quantity, 0);
   const filterCount =
     Number(!!brand) +
     Number(!!sizeFilter) +
     Number(price !== null) +
     Number(sort !== 'edit');
-  const catalogTracked = useRef(false);
   useEffect(() => {
     if (
       view === 'Каталог' &&
       mode === 'commercial' &&
       loadedMode === mode &&
       status === 'ready' &&
-      !analyticsContext.preview &&
-      !catalogTracked.current
-    ) {
-      catalogTracked.current = true;
+      analyticsContext.verifiedAccount &&
+      !analyticsContext.preview
+    )
       trackAnalytics({ kind: 'catalog_view' }, analyticsContext);
-    }
-  }, [view, mode, loadedMode, status, analyticsContext.preview, startParam]);
+  }, [
+    view,
+    mode,
+    loadedMode,
+    status,
+    analyticsContext.verifiedAccount,
+    analyticsContext.preview,
+    startParam,
+  ]);
+  const activeCommercialId = active && !active.isDemo ? active.id : null;
+  useEffect(() => {
+    if (
+      activeCommercialId &&
+      analyticsContext.verifiedAccount &&
+      !analyticsContext.preview
+    )
+      trackAnalytics(
+        { kind: 'product_view', productId: activeCommercialId },
+        { ...analyticsContext, mode: 'commercial' },
+      );
+  }, [
+    activeCommercialId,
+    analyticsContext.verifiedAccount,
+    analyticsContext.preview,
+    startParam,
+  ]);
   useEffect(() => {
     if (
       view !== 'Каталог' ||
@@ -421,29 +450,6 @@ function App() {
         })),
       }),
     });
-  const copyOrder = async () => {
-    try {
-      const result = await checkQuote();
-      setQuote(result);
-      if (!result.ok) {
-        setToast('Заказ требует проверки. Посмотрите уведомления в корзине.');
-        return;
-      }
-      try {
-        await navigator.clipboard.writeText(result.message);
-        haptic();
-        setToast('Текст заказа скопирован');
-      } catch {
-        setToast('Копирование недоступно. Выделите текст заказа ниже.');
-      }
-    } catch (e) {
-      setToast(
-        e instanceof Error
-          ? e.message
-          : 'Копирование недоступно. Выделите текст заказа ниже.',
-      );
-    }
-  };
   const checkout = async () => {
     if (checking) return;
     setChecking(true);
@@ -472,9 +478,9 @@ function App() {
   const askDetails = async () => {
     if (!active || checking) return;
     setChecking(true);
-    setInquiryDraft('');
+
     try {
-      const result = await api<{ url: string | null; message: string }>(
+      const result = await api<{ url: string | null }>(
         `/api/products/${encodeURIComponent(active.id)}/inquiry`,
         {
           method: 'POST',
@@ -487,7 +493,7 @@ function App() {
         setToast('Менеджер ещё не подключён');
         return;
       }
-      setInquiryDraft(result.message);
+
       haptic();
       trackAnalytics(
         {
@@ -529,14 +535,10 @@ function App() {
     if (checking) return;
     setChecking(true);
     try {
-      const result = await api<{ url: string | null; message?: string }>(
-        '/api/contact',
-        {
-          method: 'POST',
-          body: JSON.stringify({ query: term.slice(0, 300) }),
-        },
-      );
-      setSourcingDraft(result.message ?? '');
+      const result = await api<{ url: string | null }>('/api/contact', {
+        method: 'POST',
+        body: JSON.stringify({ query: term.slice(0, 300) }),
+      });
       if (!result.url) {
         setToast('Менеджер ещё не подключён');
         return;
@@ -552,30 +554,6 @@ function App() {
       setChecking(false);
     }
   };
-  const sourcingCopy = sourcingDraft && (
-    <details className="store-info-box">
-      <summary>Текст запроса</summary>
-      <textarea
-        aria-label="Запрос под заказ"
-        value={sourcingDraft}
-        readOnly
-        onFocus={(e) => e.currentTarget.select()}
-      />
-      <button
-        className="reset"
-        onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(sourcingDraft);
-            setToast('Запрос скопирован');
-          } catch {
-            setToast('Выделите и скопируйте текст вручную');
-          }
-        }}
-      >
-        Скопировать
-      </button>
-    </details>
-  );
   const missing = (id: string): Product => ({
     id,
     sku: id,
@@ -609,15 +587,17 @@ function App() {
             <Wordmark />
           </button>
 
-          <button
-            className="header-address"
-            onClick={() => {
-              haptic();
-              setAddressOpen(true);
-            }}
-          >
-            АДРЕС
-          </button>
+          {view !== 'Магазин' && (
+            <button
+              className="header-address"
+              onClick={() => {
+                haptic();
+                setAddressOpen(true);
+              }}
+            >
+              <span className="header-address-label">АДРЕС</span>
+            </button>
+          )}
         </header>
       )}
       <main
@@ -798,50 +778,42 @@ function App() {
                 </button>
               </div>
             )}
-            {status === 'ready' && !filtered.length && (
-              <div className="empty">
-                <Heart size={32} />
-                <h3>
-                  {view === 'Избранное' && !favorites.length
-                    ? 'В избранном пока ничего нет'
-                    : view === 'Каталог'
-                      ? 'Не нашли нужный товар?'
+            {status === 'ready' &&
+              !filtered.length &&
+              (showSearchOrder ? (
+                <SpecialOrderCTA
+                  disabled={checking}
+                  onContact={() => void customOrder()}
+                />
+              ) : (
+                <div className="empty">
+                  <Heart size={32} />
+                  <h3>
+                    {view === 'Избранное' && !favorites.length
+                      ? 'В избранном пока ничего нет'
                       : 'Ничего не найдено'}
-                </h3>
-                <button
-                  className="primary"
-                  disabled={view === 'Каталог' && checking}
-                  onClick={() => {
-                    if (view === 'Каталог') {
-                      void customOrder();
-                      return;
-                    }
-                    reset();
-                    navigate('Каталог');
-                  }}
-                >
-                  {view === 'Каталог'
-                    ? 'Заказать через менеджера'
-                    : 'Перейти в каталог'}{' '}
-                  <ArrowRight size={18} />
-                </button>
-              </div>
-            )}
-            {view === 'Каталог' &&
-              status === 'ready' &&
-              filtered.length > 0 && (
-                <div className="sourcing-end">
-                  <h3>Под заказ</h3>
-                  <button
-                    className="primary"
-                    disabled={checking}
-                    onClick={() => void customOrder()}
-                  >
-                    Связаться с менеджером <ArrowUpRight size={18} />
-                  </button>
+                  </h3>
+                  {view === 'Избранное' ? (
+                    <button
+                      className="primary"
+                      onClick={() => {
+                        reset();
+                        navigate('Каталог');
+                      }}
+                    >
+                      Перейти в каталог <ArrowRight size={18} />
+                    </button>
+                  ) : (
+                    (filterCount > 0 ||
+                      effectiveCategory !== 'Всё' ||
+                      Boolean(query.trim())) && (
+                      <button className="primary" onClick={reset}>
+                        Сбросить фильтры
+                      </button>
+                    )
+                  )}
                 </div>
-              )}
-            {view === 'Каталог' && sourcingCopy}
+              ))}
           </section>
         )}
         {view === 'Подборка' && collectionId && (
@@ -901,19 +873,20 @@ function App() {
               retry();
             }}
             onCheckout={checkout}
-            onCopy={copyOrder}
-            onPreview={() =>
-              void checkQuote()
-                .then(setQuote)
-                .catch((e) => setToast(e.message))
-            }
             onEmptyAction={() => navigate('Каталог')}
           />
         )}
         {view === 'Магазин' && (
           <section className="collection profile storefront-info">
-            <h1>Магазин US?</h1>
-            {store.about && <p>{store.about}</p>}
+            <StorefrontShop
+              store={store}
+              onAddress={() => {
+                haptic();
+                setAddressOpen(true);
+              }}
+              disabled={checking || !managerConfigured}
+              onContact={() => void customOrder('')}
+            />
             {session.isAdmin && (
               <button
                 className="staff-link"
@@ -922,65 +895,6 @@ function App() {
                 Управление магазином <ArrowRight size={16} />
               </button>
             )}
-            <button
-              className="staff-link"
-              onClick={() => {
-                haptic();
-                setAddressOpen(true);
-              }}
-            >
-              {store.city}, {store.address} <ArrowRight size={16} />
-            </button>
-            {(
-              [
-                ['Часы работы', store.hours],
-                ['Примерка', store.fitting],
-                ['Доставка', store.delivery],
-                ['Оплата', store.payment],
-                ['Возврат', store.returns],
-              ] as const
-            ).map(
-              ([label, value]) =>
-                value && (
-                  <div key={label} className="store-info-box">
-                    <h2>{label}</h2>
-                    <p>{value}</p>
-                  </div>
-                ),
-            )}
-            <div className="store-links">
-              {(
-                [
-                  ['Отзывы', store.reviewsUrl],
-                  ['Telegram', store.telegramUrl],
-                  ['ВК', store.vkUrl],
-                ] as const
-              ).map(
-                ([label, url]) =>
-                  url && (
-                    <a
-                      key={label}
-                      href={url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      {label} <ArrowUpRight size={16} />
-                    </a>
-                  ),
-              )}
-            </div>
-            <div className="sourcing-end">
-              <h2>Под заказ</h2>
-              {store.orderText && <p>{store.orderText}</p>}
-              <button
-                className="primary"
-                disabled={checking || !managerConfigured}
-                onClick={() => void customOrder('')}
-              >
-                Связаться с менеджером <ArrowUpRight size={18} />
-              </button>
-            </div>
-            {sourcingCopy}
             {(session.isAdmin || mode === 'demo') && settings.allowDemo && (
               <div className="demo-switch">
                 <button
@@ -1053,7 +967,6 @@ function App() {
             favorite={favorites.includes(active.id)}
             checking={checking}
             canContact={managerConfigured}
-            inquiryDraft={inquiryDraft}
             onSize={(value) => {
               setSize(value);
               haptic();
@@ -1086,11 +999,14 @@ function App() {
         open={filters}
         focusSizes={sizeSetup}
         value={appliedFilters}
-        products={baseResults}
+        productsForCategory={productsForCategory}
+        category={effectiveCategory}
+        categories={sections}
         mySizes={mySizes}
-        onMySizesChange={updateMySizes}
         onClose={() => setFilters(false)}
-        onApply={(value) => {
+        onApply={(value, nextCategory, sizes) => {
+          updateMySizes(sizes);
+          setCategory(nextCategory);
           setAppliedFilters(value);
           setFilters(false);
           haptic();

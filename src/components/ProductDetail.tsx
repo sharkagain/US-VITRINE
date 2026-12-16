@@ -22,7 +22,6 @@ type Props = {
   favorite: boolean;
   checking: boolean;
   canContact: boolean;
-  inquiryDraft: string;
   onSize: (size: string) => void;
   onFavorite: () => void;
   onAdd: () => void;
@@ -37,7 +36,6 @@ export function ProductDetail({
   favorite,
   checking,
   canContact,
-  inquiryDraft,
   onSize,
   onFavorite,
   onAdd,
@@ -151,27 +149,6 @@ export function ProductDetail({
             value={shareFallback}
             onFocus={(event) => event.currentTarget.select()}
           />
-        )}
-        {inquiryDraft && (
-          <details className="order-preview">
-            <summary>Текст сообщения менеджеру</summary>
-            <textarea
-              aria-label="Текст сообщения менеджеру"
-              readOnly
-              value={inquiryDraft}
-              onFocus={(event) => event.currentTarget.select()}
-            />
-            <button
-              className="copy-order"
-              onClick={() =>
-                void copy(inquiryDraft, 'Сообщение скопировано').catch(() =>
-                  onToast('Выделите текст сообщения для копирования'),
-                )
-              }
-            >
-              Скопировать сообщение
-            </button>
-          </details>
         )}
       </div>
     </div>

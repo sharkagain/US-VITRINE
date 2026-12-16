@@ -117,7 +117,10 @@ test('владелец публикует подборку; открываетс
         .getByRole('button', { name: 'Магазин', exact: true })
         .click();
       await expect(
-        buyer.getByRole('heading', { name: 'Магазин US?', exact: true }),
+        buyer.getByRole('heading', {
+          name: 'Воронеж, Проспект Революции, 38',
+          exact: true,
+        }),
       ).toBeVisible();
       await buyer.screenshot({
         path: testInfo.outputPath('shop-demo.png'),
@@ -157,6 +160,7 @@ test('владелец публикует подборку; открываетс
     await page
       .getByRole('button', { name: 'Проверить ассортимент', exact: true })
       .click();
+    await page.getByRole('button', { name: 'Проверить', exact: true }).click();
     await expect(
       page.getByRole('heading', { name: 'Проверка ассортимента', exact: true }),
     ).toBeVisible();

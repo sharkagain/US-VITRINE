@@ -35,7 +35,7 @@ test('отмена фильтров, сортировка, пустой поис
   );
   await page.getByLabel('Поиск товаров').fill('ничего не существует');
   await expect(
-    page.getByRole('heading', { name: 'Не нашли нужный товар?' }),
+    page.getByRole('heading', { name: 'Не нашли то, что искали❓' }),
   ).toBeVisible();
   await page
     .getByRole('navigation')
@@ -47,11 +47,9 @@ test('отмена фильтров, сортировка, пустой поис
   );
 });
 
-test('галерея, два размера и копирование заказа без потери корзины', async ({
+test('галерея и два размера сохраняются в корзине без текста заявки', async ({
   page,
-  context,
 }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/');
   await page
     .getByRole('button', { name: 'Открыть Кроссовки Court Low' })
@@ -83,17 +81,9 @@ test('галерея, два размера и копирование заказ
     .getByRole('button', { name: /Корзина/ })
     .click();
   await expect(page.locator('.cart-item')).toHaveCount(2);
-  await page
-    .locator('.order-preview summary')
-    .getByText('Текст заказа', { exact: true })
-    .click();
-  await page.getByRole('button', { name: 'Скопировать текст заказа' }).click();
-  await expect(page.locator('.toast')).toContainText('Текст заказа скопирован');
-  const copied = await page.evaluate(() => navigator.clipboard.readText());
-  expect(copied).toContain('Размер: 42');
-  expect(copied).toContain('Размер: 43');
-  await expect(page.getByLabel('Текст заказа')).toHaveValue(copied);
-  await expect(page.locator('.cart-item')).toHaveCount(2);
+  await expect(page.getByText('Текст заказа', { exact: true })).toHaveCount(0);
+  await expect(page.locator('.cart-item').first()).toContainText('42');
+  await expect(page.locator('.cart-item').last()).toContainText('43');
 });
 
 test('повреждённое хранилище и недоступное изображение не ломают каталог', async ({
@@ -123,46 +113,18 @@ test('повреждённое хранилище и недоступное из
     .getByRole('button', { name: 'Магазин', exact: true })
     .click();
   await expect(
-    page.getByRole('heading', { name: 'Магазин US?' }),
+    page.getByRole('heading', { name: 'Воронеж, Проспект Революции, 38' }),
   ).toBeVisible();
   await expect(page.getByText('Гостевой режим')).toHaveCount(0);
-  await page.getByRole('button', { name: 'АДРЕС', exact: true }).click();
+  await page
+    .getByRole('button', {
+      name: 'Воронеж, Проспект Революции, 38',
+      exact: true,
+    })
+    .click();
   await expect(page.getByRole('dialog', { name: 'US?' })).toContainText(
     'Проспект Революции, 38',
   );
-});
-
-test('запрет буфера обмена оставляет доступный текст заказа', async ({
-  page,
-}) => {
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, 'clipboard', {
-      value: {
-        writeText: async () => {
-          throw new Error('Permission denied');
-        },
-      },
-    });
-  });
-  await page.goto('/');
-  await page
-    .getByRole('button', { name: 'Открыть Кроссовки Court Low' })
-    .click();
-  await page.getByRole('button', { name: '42', exact: true }).click();
-  await page
-    .getByRole('button', { name: 'Добавить в корзину', exact: true })
-    .click();
-  await page
-    .getByRole('navigation')
-    .getByRole('button', { name: /Корзина/ })
-    .click();
-  await page
-    .locator('.order-preview summary')
-    .getByText('Текст заказа', { exact: true })
-    .click();
-  await page.getByRole('button', { name: 'Скопировать текст заказа' }).click();
-  await expect(page.locator('.toast')).toContainText('Копирование недоступно');
-  await expect(page.getByLabel('Текст заказа')).toHaveValue(/Размер: 42/);
 });
 
 test('аксессуар без размера: фильтр, избранное, корзина и сохранение', async ({
@@ -212,14 +174,7 @@ test('аксессуар без размера: фильтр, избранное
   await page
     .getByRole('button', { name: 'Увеличить количество Плетёный браслет' })
     .click();
-  await page
-    .locator('.order-preview summary')
-    .getByText('Текст заказа', { exact: true })
-    .click();
-  await page.getByRole('button', { name: 'Скопировать текст заказа' }).click();
-  await expect(page.getByLabel('Текст заказа')).toHaveValue(
-    /Размер: не требуется/,
-  );
+  await expect(page.getByText('Текст заказа', { exact: true })).toHaveCount(0);
   await page.reload();
   await expect(page.locator('.quantity span')).toHaveText('3');
 });

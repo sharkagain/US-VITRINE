@@ -1,0 +1,203 @@
+import { expect, test } from '@playwright/test';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import sharp from 'sharp';
+import { createApp } from '../server/app';
+import { testBotToken, testInitData } from './telegram-fixture';
+
+test('мобильная админка реально публикует импорт из СБИС из редактора и списка', async ({
+  page,
+  baseURL,
+}) => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'publish-v3-'));
+  const { app, store, saby } = createApp({
+    dataDir,
+    publicUrl: baseURL!,
+    botToken: testBotToken,
+    adminIds: [1001],
+    manager: 'usmanagerus',
+    allowDemo: false,
+    production: false,
+  });
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await new Promise<void>((resolve) => server.once('listening', resolve));
+    const address = server.address() as { port: number };
+    const backend = 'http://127.0.0.1:' + address.port;
+    const image = '/uploads/abcd.webp';
+    await writeFile(
+      path.join(dataDir, image.slice(1)),
+      await sharp({
+        create: { width: 72, height: 72, channels: 3, background: '#74554d' },
+      })
+        .webp()
+        .toBuffer(),
+    );
+    store.db
+      .prepare('INSERT INTO media VALUES(?,?)')
+      .run(image, new Date().toISOString());
+    saby.saveConfig({
+      ...saby.config(),
+      inventoryMode: 'catalogue',
+      autoPublish: false,
+    });
+    const add = (name: string, stock: number, stockConfirmed: boolean) => {
+      const item = store.write({
+        name,
+        brand: 'STONE ISLAND',
+        category: 'Свитшоты',
+        price: 24990.75,
+        images: [image],
+        hasSizes: true,
+        stock: { L: stock },
+        stockConfirmed,
+        published: false,
+        isDemo: false,
+      });
+      store.db
+        .prepare('INSERT INTO saby_groups(key,product_id,hidden) VALUES(?,?,1)')
+        .run('source:' + item.id, item.id);
+      return item;
+    };
+    const pending = add('Свитшот из СБИС — подтвердить', 1, false);
+    const ready = add('Свитшот из СБИС — готов', 1, true);
+    // A migrated card can retain informational JSON fields. A status-only
+    // change must not send them through the strict full editor schema.
+    store.db.prepare('UPDATE products SET data=? WHERE id=?').run(
+      JSON.stringify({
+        ...ready,
+        legacyReference: 'synthetic-adoption-data',
+      }),
+      ready.id,
+    );
+
+    const zero = add('Свитшот из СБИС — ноль', 0, false);
+    await page.setViewportSize({ width: 393, height: 852 });
+    await page.route('https://telegram.org/js/telegram-web-app.js', (route) =>
+      route.fulfill({
+        contentType: 'application/javascript',
+        body: `window.Telegram={WebApp:{initData:${JSON.stringify(testInitData())},ready(){},expand(){}}};`,
+      }),
+    );
+    await page.route(/\/(?:api|uploads)\//, async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      const response = await route.fetch({
+        url: backend + url.pathname + url.search,
+        method: req.method(),
+      });
+      await route.fulfill({ response });
+    });
+    await page.goto('/#admin');
+    const card = (name: string) =>
+      page.locator('.admin-card').filter({ hasText: name });
+    await expect(card(pending.name)).toBeVisible();
+    await page
+      .getByRole('button', { name: 'Проверить ассортимент', exact: true })
+      .click();
+    await expect(
+      page.getByRole('region', { name: 'Сводка проверки ассортимента' }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: 'Редактирование', exact: true }),
+    ).toHaveCount(0);
+    if (process.env.VITRINA_CAPTURE_PUBLISH === '1')
+      await page.screenshot({
+        path: '/tmp/vitrina-admin-review-overview-393.png',
+        animations: 'disabled',
+      });
+    await card(pending.name)
+      .getByRole('button', { name: 'Проверить', exact: true })
+      .click();
+    await expect(
+      page.getByRole('heading', { name: 'Проверка ассортимента', exact: true }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Отмена', exact: true }).click();
+    await page
+      .getByRole('button', { name: 'Закрыть проверку', exact: true })
+      .click();
+
+    await card(pending.name)
+      .getByRole('button', { name: 'Редактировать', exact: true })
+      .click();
+    const publish = page.getByRole('button', {
+      name: 'Сохранить и опубликовать',
+      exact: true,
+    });
+    await expect(publish).toBeEnabled();
+    if (process.env.VITRINA_CAPTURE_PUBLISH === '1') {
+      await publish.scrollIntoViewIfNeeded();
+      await page.screenshot({
+        path: '/tmp/vitrina-admin-publish-ready-393.png',
+        animations: 'disabled',
+      });
+    }
+    await publish.click();
+    await expect(
+      page.getByText('Товар опубликован', { exact: true }),
+    ).toBeVisible();
+    expect(store.get(pending.id)).toMatchObject({
+      published: true,
+      stockConfirmed: true,
+      stock: { L: 1 },
+      price: 24990.75,
+    });
+    expect(JSON.parse(store.setting('saby_local_' + pending.id))).toMatchObject(
+      { stockConfirmed: true, stock: { L: 1 } },
+    );
+
+    const list = card(ready.name);
+    await list.locator('.admin-more > summary').click();
+    const response = page.waitForResponse(
+      '**/api/admin/products/' + ready.id + '/publication',
+    );
+    await list
+      .getByRole('button', { name: 'Опубликовать', exact: true })
+      .click();
+    expect((await response).status()).toBe(200);
+    expect(store.get(ready.id)).toMatchObject({
+      published: true,
+      stock: { L: 1 },
+      price: 24990.75,
+    });
+
+    await card(zero.name)
+      .getByRole('button', { name: 'Редактировать', exact: true })
+      .click();
+    await expect(
+      page.getByRole('button', {
+        name: 'Сохранить и опубликовать',
+        exact: true,
+      }),
+    ).toBeDisabled();
+    expect(store.get(zero.id)?.published).toBe(false);
+    await page.getByRole('button', { name: 'Отмена', exact: true }).click();
+    await list.locator('.admin-more > summary').click();
+    await list.getByRole('button', { name: 'Скрыть', exact: true }).click();
+    await expect(page.getByText('Товар скрыт', { exact: true })).toBeVisible();
+    await page
+      .getByRole('button', { name: 'Опубликовать все', exact: true })
+      .click();
+    await page
+      .getByRole('button', { name: 'Подтвердить публикацию', exact: true })
+      .click();
+    await expect(page.getByText(/Опубликовано: 1/)).toBeVisible();
+    expect(store.get(ready.id)).toMatchObject({
+      published: true,
+      stock: { L: 1 },
+      price: 24990.75,
+    });
+    expect(store.get(zero.id)?.published).toBe(false);
+    const publicResponse = await fetch(backend + '/api/products/' + pending.id);
+    expect(publicResponse.ok).toBe(true);
+    expect(await publicResponse.json()).toMatchObject({
+      published: true,
+      stock: { L: 1 },
+    });
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    store.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
