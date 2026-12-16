@@ -33,23 +33,3 @@
 .gallery > .stone-photo img.surface-stone {
   padding: clamp(6px, 3%, 14px);
 }
-
-.photo-editor .stone-photo,
-.photo-editor .mask-preview {
-  display: block;
-  width: fit-content;
-  max-width: 100%;
-  margin-inline: auto;
-  border-radius: var(--us-radius-field, 12px);
-}
-
-.photo-editor .mask-preview.surface-stone {
-  background: #e2e0da url('/us-stone.svg') center / cover;
-  overflow: hidden;
-  isolation: isolate;
-}
-
-.photo-editor .mask-preview.surface-stone .mask-canvas {
-  background: none;
-  filter: drop-shadow(0 2px 3px rgb(52 47 39 / 16%));
-}

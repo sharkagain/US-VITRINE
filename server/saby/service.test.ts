@@ -938,6 +938,39 @@ it('catalogue-only imports unknown stock, missing categories/photos as drafts an
   expect(t.store.get(p.id)?.stock[NO_SIZE]).toBe(0);
   expect(t.store.get(p.id)?.sku).toBe(sku);
 });
+it('retains a manually published empty gallery through Saby sync', async () => {
+  const t = await setup(2);
+  t.setItems([
+    { ...item(1), images: [] },
+    { ...item(2), images: [] },
+  ]);
+  t.service.begin('full', true);
+  await t.drain();
+  const first = t.store.list().find((p) => p.name === item(1).name)!;
+  const second = t.store.list().find((p) => p.name === item(2).name)!;
+  expect(first.published).toBe(false);
+  expect(second.published).toBe(false);
+  const input = { ...first, published: true };
+  t.service.guardEdit(first, input);
+  const saved = t.store.write(input, first.id, first.version);
+  t.service.afterEdit(first, saved);
+  expect(saved).toMatchObject({ images: [], published: true });
+  t.setItems([
+    { ...item(1), cost: 7777 },
+    { ...item(2), images: [] },
+  ]);
+  t.service.begin('full', true);
+  await t.drain();
+  expect(t.store.get(first.id)).toMatchObject({
+    price: 7777,
+    images: [],
+    published: true,
+  });
+  expect(t.store.get(second.id)).toMatchObject({
+    images: [],
+    published: false,
+  });
+});
 it('adopts completed cached data idempotently without replacing manual products or redownloading photos', async () => {
   const { adoptSavedCatalogue } = await import('./adopt');
   const source = await setup(3);

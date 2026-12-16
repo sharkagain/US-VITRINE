@@ -1,4 +1,3 @@
-import { registerIllustrations } from './illustrations';
 import { validManufacturerSku } from '../shared/media-identity';
 import express, {
   type Request,
@@ -10,13 +9,6 @@ import { rateLimit } from 'express-rate-limit';
 import cookieParser from 'cookie-parser';
 import multer from 'multer';
 import { optimizeImage } from './images';
-import { loadInternetSpins, registerInternetSpins } from './internet-spin';
-import {
-  photoSearchPreviewOrigins,
-  selectPhotoSearchProvider,
-  photoImportOrigins,
-  registerImageSearch,
-} from './image-search';
 import {
   randomBytes,
   randomUUID,
@@ -24,14 +16,14 @@ import {
   timingSafeEqual,
 } from 'node:crypto';
 import { writeFile, unlink, readFile } from 'node:fs/promises';
-import { existsSync, statSync } from 'node:fs';
-import { spinFrameInputBytes, spinSeriesOutputBytes } from '../shared/spin360';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { z, ZodError } from 'zod';
 import { Store } from './database';
 import { createAnalytics, registerAnalytics } from './analytics';
 import { analyticsSource } from '../shared/analytics';
 import { publicationIssue } from '../shared/publication';
+import { galleryPhotoLimit } from '../shared/photo';
 import { hasFractionalRubles, money } from '../shared/money';
 import { registerPhotoThumbnails } from './photo-thumbnails';
 import { mountStoreRoutes, readStoreSettings } from './store';
@@ -91,14 +83,6 @@ export function createApp(config: Config) {
       () => store.setting('ai_internal_enabled', '1') === '1',
     ),
   );
-  const photoSearch = selectPhotoSearchProvider(config);
-  const approvedOrigins = photoImportOrigins(config.photoImportHosts);
-  const internetSpins = loadInternetSpins(config.dataDir, approvedOrigins, {
-    spins: config.photoSpinImport === true,
-    photos: config.photoAutoImport === true,
-  });
-  const importOrigins =
-    photoSearch || internetSpins.size ? approvedOrigins : [];
   const base = config.publicUrl.replace(/\/$/, '');
   if (config.production && !base.startsWith('https://'))
     throw new Error('Production PUBLIC_URL должен использовать HTTPS');
@@ -116,8 +100,13 @@ export function createApp(config: Config) {
     store.setSetting('demoSeeded', '1');
   }
   app.disable('x-powered-by');
-  const publicProduct = (p: Product) =>
-    config.buyerIllustrations ? p : { ...p, illustration360: undefined };
+  // Keep old media on disk for backups and rollback, but don't expose it in the gallery.
+  const galleryProduct = ({
+    spin360: _spin,
+    illustration360: _illustration,
+    photoAngles: _angles,
+    ...product
+  }: Product) => product;
   app.set('trust proxy', config.production ? 1 : false);
   app.use(
     helmet({
@@ -126,14 +115,9 @@ export function createApp(config: Config) {
           defaultSrc: ["'self'"],
           scriptSrc: ["'self'", 'https://telegram.org'],
           styleSrc: ["'self'", "'unsafe-inline'"],
-          imgSrc: [
-            "'self'",
-            'data:',
-            'blob:',
-            ...photoSearchPreviewOrigins(photoSearch?.provider),
-          ],
+          imgSrc: ["'self'", 'data:', 'blob:'],
           mediaSrc: ["'self'", 'blob:'],
-          connectSrc: ["'self'", ...importOrigins],
+          connectSrc: ["'self'"],
           frameAncestors: [
             'https://web.telegram.org',
             'https://*.telegram.org',
@@ -153,9 +137,6 @@ export function createApp(config: Config) {
     rateLimit({
       windowMs: 60000,
       limit: config.production ? 300 : (config.apiRequestLimit ?? 300),
-      skip: (req) =>
-        !!config.buyerIllustrations &&
-        /^\/illustrations\/[a-f0-9-]{36}\/\d{1,2}\.webp$/.test(req.path),
       standardHeaders: 'draft-7',
       legacyHeaders: false,
     }),
@@ -318,7 +299,7 @@ export function createApp(config: Config) {
     const products = store
       .list()
       .filter((p) => !p.archivedAt && p.published && p.isDemo === demo)
-      .map(publicProduct);
+      .map(galleryProduct);
     res.json({
       products,
       brands: [...new Set(products.map((p) => p.brand))],
@@ -352,7 +333,7 @@ export function createApp(config: Config) {
       (p.isDemo && !config.allowDemo)
     )
       return res.status(404).json({ error: 'Товар недоступен' });
-    res.json(publicProduct(p));
+    res.json(galleryProduct(p));
   });
   const snapshotLimit = rateLimit({
     windowMs: 60000,
@@ -539,18 +520,6 @@ export function createApp(config: Config) {
     });
   });
   app.use('/api/admin', staff);
-  registerInternetSpins(app, internetSpins);
-  registerImageSearch(app, photoSearch?.key, {
-    provider: photoSearch?.provider,
-    importOrigins,
-    automaticEnabled: config.photoAutoImport,
-  });
-  const adminIllustrations = config.adminIllustrations === true;
-  if (adminIllustrations || config.buyerIllustrations)
-    registerIllustrations(app, store, ownerOnly, config.allowDemo, {
-      admin: adminIllustrations,
-      buyer: !!config.buyerIllustrations,
-    });
   mountStoreRoutes(app, store, config, ownerOnly);
   app.use('/api/admin/saby', ownerOnly);
   app.use('/api/admin/analytics', ownerOnly);
@@ -629,7 +598,7 @@ export function createApp(config: Config) {
   });
   app.get('/api/admin/export', ownerOnly, (_req, res) => {
     res.attachment('vitrina-catalogue.json').json({
-      products: store.list(),
+      products: store.list().map(galleryProduct),
       brands: store.tags('brands'),
       categories: store.tags('categories'),
       store: readStoreSettings(store),
@@ -648,10 +617,9 @@ export function createApp(config: Config) {
     res.json({
       products: store
         .list()
-        .filter((p) => p.archivedAt || saby.info(p.id)?.hidden !== 2),
-      illustrationEnabled: adminIllustrations,
+        .filter((p) => p.archivedAt || saby.info(p.id)?.hidden !== 2)
+        .map(galleryProduct),
       localAutoPublish: saby.config().autoPublish,
-      supplierCatalog: internetSpins.size > 0,
       manufacturerSkus: Object.fromEntries(
         store.db
           .prepare(
@@ -659,13 +627,6 @@ export function createApp(config: Config) {
           )
           .all()
           .map((row) => [row.id, row.value]),
-      ),
-      photoWarnings: Object.fromEntries(
-        (
-          store.db
-            .prepare('SELECT path,warnings FROM photo_processing')
-            .all() as { path: string; warnings: string }[]
-        ).map((row) => [row.path, JSON.parse(row.warnings)]),
       ),
       sources: Object.fromEntries(
         store
@@ -697,22 +658,43 @@ export function createApp(config: Config) {
           status: 400,
         });
     }
-    let bytes = 0;
-    for (const frame of input.spin360?.frames ?? []) {
-      const file = statSync(path.join(config.dataDir, frame.slice(1)), {
-        throwIfNoEntry: false,
-      });
+  }
+  function assertGalleryLength(images: string[], previous?: Product) {
+    if (images.length <= galleryPhotoLimit) return;
+    if (previous && images.length <= previous.images.length) {
+      // Historic and Saby galleries may have 6–8 photos. Allow the seller
+      // to keep or shorten them, without adding any new photos over the cap.
+      // Centered derivatives count as their input, not as fresh uploads.
+      const parent = store.db.prepare(
+        'SELECT source FROM image_variants WHERE path=?',
+      );
+      const root = (image: string) => {
+        let current = image;
+        for (let depth = 0; depth < 32; depth++) {
+          const row = parent.get(current) as { source: string } | undefined;
+          if (!row) return current;
+          current = row.source;
+        }
+        return image;
+      };
+      const remaining = [...previous.images];
       if (
-        !file?.isFile() ||
-        !store.db.prepare('SELECT 1 FROM media WHERE path=?').get(frame)
+        images.every((image) => {
+          let index = remaining.indexOf(image);
+          if (index < 0 && /-a5\.webp$/.test(image)) {
+            const original = root(image);
+            index = remaining.findIndex((prior) => root(prior) === original);
+          }
+          if (index < 0) return false;
+          remaining.splice(index, 1);
+          return true;
+        })
       )
-        throw Object.assign(new Error('Кадр 360° не найден'), { status: 400 });
-      bytes += file.size;
+        return;
     }
-    if (bytes > spinSeriesOutputBytes)
-      throw Object.assign(new Error('Готовая серия 360° больше 12 МБ'), {
-        status: 400,
-      });
+    throw Object.assign(new Error('Можно добавить не более 5 фотографий.'), {
+      status: 400,
+    });
   }
   function assertNewPublication(
     input: z.infer<typeof productInput>,
@@ -736,12 +718,17 @@ export function createApp(config: Config) {
     .refine(validManufacturerSku, 'Проверьте артикул производителя.')
     .nullable()
     .optional();
+  function stripLegacyGalleryInput(raw: Record<string, unknown>) {
+    const { spin360: _spin, photoAngles: _angles, ...input } = raw;
+    return input;
+  }
   app.post('/api/admin/products', (req: AuthRequest, res) => {
     const { manufacturerSku, ...raw } = z
       .object({ manufacturerSku: labelSku })
       .passthrough()
       .parse(req.body);
-    const input = productInput.parse(raw);
+    const input = productInput.parse(stripLegacyGalleryInput(raw));
+    assertGalleryLength(input.images);
     assertNewPublication(input);
     validateImages(input);
     const p = store.transaction(() => {
@@ -751,7 +738,7 @@ export function createApp(config: Config) {
       store.audit(req.identity!.user, 'create', created.id);
       return created;
     });
-    res.status(201).json(p);
+    res.status(201).json(galleryProduct(p));
   });
   app.put('/api/admin/products/:id', (req: AuthRequest, res) => {
     const { version, manufacturerSku, ...raw } = z
@@ -770,11 +757,11 @@ export function createApp(config: Config) {
     if (previous && previous.version !== version)
       return res.status(409).json({
         error: 'Карточка изменена другим сотрудником.',
-        current: previous,
+        current: galleryProduct(previous),
       });
     const clearColor = raw.color === null;
     if (clearColor) delete raw.color;
-    let input = productInput.parse(raw);
+    let input = productInput.parse(stripLegacyGalleryInput(raw));
     if (previous && source) {
       const stockChanged =
         previous.hasSizes !== input.hasSizes ||
@@ -791,6 +778,7 @@ export function createApp(config: Config) {
           : previous.stockConfirmed,
       });
     }
+    assertGalleryLength(input.images, previous);
     assertNewPublication(input, previous);
     validateImages(input);
     if (previous) saby.guardEdit(previous, input);
@@ -802,7 +790,7 @@ export function createApp(config: Config) {
       store.audit(req.identity!.user, 'update', updated.id, previous);
       return updated;
     });
-    res.json(p);
+    res.json(galleryProduct(p));
   });
   app.patch('/api/admin/products/:id/publication', (req: AuthRequest, res) => {
     const { version, published } = z
@@ -820,10 +808,11 @@ export function createApp(config: Config) {
         .status(409)
         .json({ error: 'Сначала восстановите карточку из архива.' });
     if (p.version !== version)
-      return res
-        .status(409)
-        .json({ error: 'Карточка изменилась. Обновите список.', current: p });
-    if (p.published === published) return res.json(p);
+      return res.status(409).json({
+        error: 'Карточка изменилась. Обновите список.',
+        current: galleryProduct(p),
+      });
+    if (p.published === published) return res.json(galleryProduct(p));
     const input = { ...p, published };
     if (published) {
       assertNewPublication(input, p);
@@ -841,7 +830,7 @@ export function createApp(config: Config) {
       );
       return updated;
     });
-    res.json(next);
+    res.json(galleryProduct(next));
   });
   app.patch('/api/admin/products/:id/stock', (req: AuthRequest, res) => {
     const { version, stock } = z
@@ -879,7 +868,7 @@ export function createApp(config: Config) {
       store.audit(req.identity!.user, 'stock', p.id, p);
       return updated;
     });
-    res.json(value);
+    res.json(galleryProduct(value));
   });
   app.patch('/api/admin/products/:id/price', (req: AuthRequest, res) => {
     const change = z
@@ -928,7 +917,7 @@ export function createApp(config: Config) {
       change.version,
     );
     store.audit(req.identity!.user, 'price', p.id, p);
-    res.json(value);
+    res.json(galleryProduct(value));
   });
   const versionInput = z
     .object({ version: z.number().int().positive() })
@@ -948,9 +937,10 @@ export function createApp(config: Config) {
     if (!p) return res.sendStatus(404);
     if (p.archivedAt) return res.json({ ok: true });
     if (p.version !== version)
-      return res
-        .status(409)
-        .json({ error: 'Товар изменён. Обновите список.', current: p });
+      return res.status(409).json({
+        error: 'Товар изменён. Обновите список.',
+        current: galleryProduct(p),
+      });
     store.transaction(() => archiveProduct(p, req.identity!.user));
     res.json({ ok: true });
   });
@@ -960,16 +950,20 @@ export function createApp(config: Config) {
     if (!p?.archivedAt)
       return res.status(404).json({ error: 'Карточка не в архиве' });
     if (p.version !== version)
-      return res.status(409).json({ error: 'Товар изменён.', current: p });
+      return res
+        .status(409)
+        .json({ error: 'Товар изменён.', current: galleryProduct(p) });
     res.json(
-      store.transaction(() => {
-        const updated = store.setArchive(p, false);
-        store.db
-          .prepare('UPDATE saby_groups SET hidden=1 WHERE product_id=?')
-          .run(p.id);
-        store.audit(req.identity!.user, 'restore', p.id, p);
-        return updated;
-      }),
+      galleryProduct(
+        store.transaction(() => {
+          const updated = store.setArchive(p, false);
+          store.db
+            .prepare('UPDATE saby_groups SET hidden=1 WHERE product_id=?')
+            .run(p.id);
+          store.audit(req.identity!.user, 'restore', p.id, p);
+          return updated;
+        }),
+      ),
     );
   });
   app.post('/api/admin/products/purge', ownerOnly, (req: AuthRequest, res) => {
@@ -1115,7 +1109,7 @@ export function createApp(config: Config) {
         .run(request.key, actor.id, payload, JSON.stringify(value), Date.now());
       return value;
     });
-    res.json(result);
+    res.json(galleryProduct(result));
   });
   app.post('/api/admin/products/bulk', (req: AuthRequest, res) => {
     const { action, items, value, scope } = z
@@ -1250,27 +1244,15 @@ export function createApp(config: Config) {
     storage: multer.memoryStorage(),
     limits: { fileSize: 16 * 1024 * 1024, files: 1, fields: 0 },
   });
-  const uploadFrame = multer({
-    storage: multer.memoryStorage(),
-    limits: { fileSize: spinFrameInputBytes, files: 1, fields: 0 },
-  });
   const imageRate = rateLimit({
     windowMs: 60000,
     limit: 20,
     legacyHeaders: false,
   });
-  const spinRate = rateLimit({
-    windowMs: 60000,
-    limit: 42,
-    legacyHeaders: false,
-  });
-  const isSpinFrame = (req: Request) =>
-    /^\/api\/admin\/images\/spin-frame\/?$/i.test(req.path);
   let imageJobs = 0;
   app.post(
-    ['/api/admin/images', '/api/admin/images/spin-frame'],
-    (req, res, next) =>
-      (isSpinFrame(req) ? spinRate : imageRate)(req, res, next),
+    '/api/admin/images',
+    imageRate,
     (req: AuthRequest, res, next) => {
       if (imageJobs >= 1)
         return res.status(429).json({
@@ -1293,8 +1275,7 @@ export function createApp(config: Config) {
       res.once('close', releaseIdle);
       next();
     },
-    (req, res, next) =>
-      (isSpinFrame(req) ? uploadFrame : upload).single('image')(req, res, next),
+    upload.single('image'),
     async (req: AuthRequest, res) => {
       req.imageRunning = true;
       if (!req.file) {
@@ -1302,11 +1283,8 @@ export function createApp(config: Config) {
         return res.status(400).json({ error: 'Выберите фотографию' });
       }
       try {
-        const frame = isSpinFrame(req);
-        const output = await optimizeImage(req.file.buffer, frame);
-        if (frame && output.length > spinSeriesOutputBytes)
-          throw new Error('Кадр 360° слишком тяжёлый');
-        const name = `${randomUUID()}${frame ? '-f360' : ''}.webp`,
+        const output = await optimizeImage(req.file.buffer);
+        const name = `${randomUUID()}.webp`,
           url = `/uploads/${name}`,
           target = path.join(config.dataDir, 'uploads', name);
         await writeFile(target, output, { flag: 'wx', mode: 0o600 });
@@ -1319,20 +1297,11 @@ export function createApp(config: Config) {
           throw e;
         }
         store.audit(req.identity!.user, 'upload', url);
-        res.status(201).json(
-          frame
-            ? {
-                url,
-                bytes: output.length,
-                digest: createHash('sha256').update(output).digest('hex'),
-              }
-            : { url },
-        );
+        res.status(201).json({ url });
       } catch {
         res.status(400).json({
-          error: isSpinFrame(req)
-            ? 'Не удалось обработать кадр 360°. Выберите JPEG, PNG, WebP, AVIF или HEIC/HEIF до 8 МБ и 50 мегапикселей.'
-            : 'Не удалось обработать фото. Выберите JPEG, PNG, WebP, AVIF или HEIC/HEIF до 16 МБ и 50 мегапикселей.',
+          error:
+            'Не удалось обработать фото. Выберите JPEG, PNG, WebP, AVIF или HEIC/HEIF до 16 МБ и 50 мегапикселей.',
         });
       } finally {
         req.imageRelease?.();
@@ -1419,6 +1388,10 @@ export function createApp(config: Config) {
     store.audit(req.identity!.user, 'tag-delete', `${kind}:${name}`);
     res.json({ ok: true });
   });
+  // Legacy rotations aren't ordinary catalog photos, including cached thumbnail routes.
+  app.use('/uploads', (req, res, next) =>
+    /-f360\.webp(?:\/|$)/i.test(req.path) ? res.sendStatus(404) : next(),
+  );
   registerPhotoThumbnails(app, path.join(config.dataDir, 'uploads'));
   app.use(
     '/uploads',

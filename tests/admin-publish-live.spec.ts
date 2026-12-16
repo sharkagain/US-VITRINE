@@ -211,12 +211,16 @@ test('мобильная админка реально публикует имп
     await page
       .getByRole('button', { name: 'Опубликовать', exact: true })
       .click();
-    await expect(page.getByRole('alert')).toHaveText(/без фото/);
-    await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
+    await expect(
+      page.getByText('Товар опубликован', { exact: true }),
+    ).toBeVisible();
     await expect(card('Новые кроссовки')).toBeVisible();
     expect(
-      store.list().find((p) => p.name === 'Новые кроссовки')?.published,
-    ).toBe(false);
+      store.list().find((p) => p.name === 'Новые кроссовки'),
+    ).toMatchObject({
+      published: true,
+      images: [],
+    });
     await card('Новые кроссовки')
       .getByRole('button', { name: 'Редактировать', exact: true })
       .click();
@@ -232,11 +236,9 @@ test('мобильная админка реально публикует имп
     const uploaded = await uploadResult;
     expect(uploaded.ok(), await uploaded.text()).toBe(true);
     await expect(page.locator('.photo-list img')).toHaveCount(1);
-    await page
-      .getByRole('button', { name: 'Опубликовать', exact: true })
-      .click();
+    await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
     await expect(
-      page.getByText('Товар опубликован', { exact: true }),
+      page.getByText('Товар сохранён', { exact: true }),
     ).toBeVisible();
     expect(
       store.list().find((p) => p.name === 'Новые кроссовки'),

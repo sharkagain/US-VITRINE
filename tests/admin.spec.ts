@@ -110,7 +110,7 @@ test('локальное наличие из редактора и массов�
   await expect(page.getByText('Опубликовать 2 товара?')).toBeVisible();
   await expect(
     page.getByText(
-      'Без фото, категории или подтверждённого наличия товары останутся скрытыми.',
+      'Без категории или подтверждённого наличия товары останутся скрытыми.',
     ),
   ).toBeVisible();
   await page
@@ -382,65 +382,6 @@ test('сотрудник добавляет, редактирует товар, 
   // Leave isolated API clean for the Telegram checkout scenario.
 });
 
-test('локальный ИИ: сравнение, подтверждение, alpha, возврат оригинала и отмена', async ({
-  page,
-}) => {
-  test.skip(
-    !process.env.AI_SERVICE_URL ||
-      process.env.AI_USAGE_MODE !== 'internal-test',
-    'Нужен запущенный настоящий CPU-сервис; не подменяем модель',
-  );
-  const auth = await page.request.post('/api/auth/telegram', {
-    data: { initData: testInitData() },
-  });
-  expect(auth.ok()).toBe(true);
-  await page.goto('/#admin');
-  await page
-    .getByRole('button', { name: 'Добавить товар', exact: true })
-    .click();
-  await page
-    .getByLabel('Фотографии товара', { exact: true })
-    .setInputFiles('public/images/shoe-white1.png');
-  await expect(page.locator('.photo-list img')).toHaveCount(1);
-  const source = await page.locator('.photo-list img').getAttribute('src');
-  await page.getByRole('button', { name: 'Обработать', exact: true }).click();
-  const batch = page.getByRole('dialog', { name: 'Обработать фотографии' });
-  await expect(batch.getByAltText('Фото 1: на US STONE')).toHaveAttribute(
-    'src',
-    /-a5\.webp$/,
-    { timeout: 45000 },
-  );
-  await expect(page.locator('.photo-list img')).toHaveAttribute('src', source!);
-  await batch.getByRole('button', { name: 'Применить к карточке' }).click();
-  await expect(page.locator('.photo-list img')).toHaveAttribute(
-    'src',
-    /-a5\.webp$/,
-  );
-  await page.getByRole('button', { name: 'Исправить маску фото 1' }).click();
-  const panel = page.getByRole('dialog', {
-    name: 'Кисть для маски фотографии',
-  });
-  await panel
-    .getByRole('button', { name: 'Сравнить оригинал и результат' })
-    .click();
-  await expect(panel.getByAltText('Оригинал фотографии')).toHaveAttribute(
-    'src',
-    source!,
-  );
-  await panel.getByRole('button', { name: 'Вернуть оригинал' }).click();
-  await expect(page.locator('.photo-list img')).toHaveAttribute('src', source!);
-  expect((await page.request.get(source!)).ok()).toBe(true);
-  await page.route('**/api/admin/images/process', (r) =>
-    r.fulfill({ status: 503, json: { error: 'ИИ временно недоступен' } }),
-  );
-  await page.getByRole('button', { name: 'Обработать', exact: true }).click();
-  await expect(batch.getByText(/ИИ временно недоступен/)).toBeVisible();
-  await expect(
-    batch.getByRole('button', { name: 'Применить к карточке' }),
-  ).toBeDisabled();
-  await expect(page.locator('.photo-list img')).toHaveAttribute('src', source!);
-});
-
 test('владелец открывает аналитику и меняет период на телефоне', async ({
   page,
 }) => {
@@ -562,16 +503,6 @@ for (const width of [320, 393]) {
     await expect(
       page.getByRole('dialog', { name: 'Фото 1', exact: true }),
     ).toHaveCount(0);
-    await process.click();
-    await expect(
-      page.getByRole('dialog', { name: 'Обработать фотографии', exact: true }),
-    ).toBeVisible();
-    await page
-      .getByRole('button', {
-        name: 'Закрыть обработку фотографий',
-        exact: true,
-      })
-      .click();
     page.once('dialog', (dialog) => dialog.dismiss());
     await remove.click();
     await expect(page.locator('.admin-photo-tile')).toHaveCount(2);

@@ -670,7 +670,10 @@ export class SabyService {
       )
       .run(
         next.published ? 0 : 1,
-        JSON.stringify(previous.images) !== JSON.stringify(next.images) ? 1 : 0,
+        (next.published && next.images.length === 0) ||
+          JSON.stringify(previous.images) !== JSON.stringify(next.images)
+          ? 1
+          : 0,
         previous.name !== next.name ||
           previous.brand !== next.brand ||
           previous.category !== next.category
@@ -1737,6 +1740,13 @@ export class SabyService {
       previous && this.store.setting('saby_local_color_' + previous.id)
         ? previous.color
         : (rule(first, c.colorRule) ?? previous?.color);
+    // A card explicitly published without a photo stays published on sync.
+    // Do not automatically publish a new image-less Saby import or override
+    // other catalog safeguards.
+    const manualEmptyGallery =
+      !!group.local_images &&
+      !!previous?.published &&
+      previous.images.length === 0;
     const input = {
       stockConfirmed:
         c.inventoryMode === 'catalogue'
@@ -1770,7 +1780,7 @@ export class SabyService {
           : stock),
       images: images.length ? images : (previous?.images ?? []),
       published:
-        images.length > 0 &&
+        (images.length > 0 || manualEmptyGallery) &&
         !uncategorized &&
         (c.inventoryMode !== 'catalogue' ||
           (previous !== undefined &&
@@ -1778,7 +1788,7 @@ export class SabyService {
         !unlicensedImages &&
         !group.hidden &&
         !group.archived &&
-        !pending &&
+        (!pending || manualEmptyGallery) &&
         (previous?.published === true ||
           ((c.inventoryMode === 'catalogue'
             ? Object.values(local?.stock ?? previous?.stock ?? {}).some(

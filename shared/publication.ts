@@ -12,7 +12,6 @@ export function publicationIssue(
   card: PublicationCard,
   requireAvailable = true,
 ): string | null {
-  if (!card.images.length) return 'без фото';
   if (!card.category.trim() || card.category.trim() === 'Без категории')
     return 'без категории';
   if (!Number.isFinite(card.price) || card.price < 1 || card.price > 100000000)

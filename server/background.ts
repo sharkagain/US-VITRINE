@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { rateLimit } from 'express-rate-limit';
 import type { Store } from './database';
 import type { User } from '../shared/types';
-import { photoSuffix } from '../shared/photo';
+import { galleryPhotoLimit, photoSuffix } from '../shared/photo';
 import { editAlpha } from './photo-edits';
 import {
   detectForeground,
@@ -232,6 +232,82 @@ export function registerBackground(
         }
       },
     );
+  // One editor operation: segment each upload, find safe bounds, and save
+  // only the final transparent square. ProductImage applies the existing
+  // US STONE backdrop to the centered variant in admin and storefront.
+  app.post('/api/admin/images/editor-batch', limiter, async (req, res) => {
+    const { images } = z
+      .object({
+        images: z
+          .array(imagePath.or(z.string().regex(/^\/images\/[a-zA-Z0-9._-]+$/)))
+          .max(galleryPhotoLimit)
+          .refine((list) => new Set(list).size === list.length),
+      })
+      .strict()
+      .parse(req.body);
+    if (!images.length) return res.json({ results: [] });
+    if (busy)
+      return res.set('Retry-After', '2').status(429).json({
+        error: 'Сейчас уже обрабатываются фотографии.',
+      });
+
+    busy = true;
+    const controller = new AbortController();
+    const cancel = () => {
+      if (!res.writableEnded) controller.abort();
+    };
+    res.on('close', cancel);
+    try {
+      const results: { image: string; url?: string }[] = [];
+      for (const image of images) {
+        if (controller.signal.aborted) return;
+        try {
+          if (!imagePath.safeParse(image).success)
+            throw new Error('Unsupported source');
+          const original = source(image);
+          if (original !== image && /-a5\.webp$/.test(image)) {
+            const meta = await sharp(filename(image)).metadata();
+            if (meta.hasAlpha && meta.width === 1200 && meta.height === 1200) {
+              results.push({ image, url: image });
+              continue;
+            }
+          }
+          // Keep the segmentation conservative: the photo should not lose
+          // fine parts simply to remove a faint edge or shadow.
+          const cleanup = 0.2;
+          const { output, warnings } = await infer(
+            original,
+            cleanup,
+            controller.signal,
+          );
+          if (warnings.some((warning) => maskReviewWarnings.has(warning)))
+            throw new Error('Uncertain foreground');
+          const bounds = await detectForeground(output);
+          const height = targetHeights([bounds], false)[0];
+          if (!bounds || !height) throw new Error('Missing safe bounds');
+          const centered = await renderCentered(output, bounds, height);
+          if (controller.signal.aborted) return;
+          const variant = await save(
+            centered,
+            original,
+            'stone',
+            cleanup,
+            warnings,
+            req,
+            true,
+          );
+          results.push({ image, url: variant.url });
+        } catch {
+          // A questionable crop or failed inference never replaces the upload.
+          results.push({ image });
+        }
+      }
+      if (!res.destroyed) res.status(201).json({ results });
+    } finally {
+      busy = false;
+      res.off('close', cancel);
+    }
+  });
   app.post('/api/admin/images/process', limiter, async (req, res) => {
     const { image, background, cleanup } = z
       .object({

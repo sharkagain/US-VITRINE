@@ -18,7 +18,8 @@ export function registerPhotoThumbnails(app: Express, uploads: string) {
   let queue = Promise.resolve();
   app.get('/uploads/:filename/thumbnail', async (req, res) => {
     const { filename } = req.params;
-    if (!IMAGE_NAME.test(filename)) return res.sendStatus(404);
+    if (!IMAGE_NAME.test(filename) || /-f360\.webp$/i.test(filename))
+      return res.sendStatus(404);
     const original = `/uploads/${filename}`;
     const filepath = path.join(uploads, filename);
     try {

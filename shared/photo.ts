@@ -1,3 +1,5 @@
+export const galleryPhotoLimit = 5;
+
 export type PhotoBackground = 'stone' | 'white' | 'transparent' | 'original';
 export type BrushStroke = {
   mode: 'restore' | 'erase';

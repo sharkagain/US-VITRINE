@@ -13,9 +13,7 @@ jobs:
       - run: npm run format:check
       - run: npm run typecheck
       - run: npm test
-      - run: node --test scripts/tee-profile.test.mjs scripts/jacket-profile.test.mjs scripts/category-engine.test.mjs scripts/preview-cache.test.mjs
       - run: python3 -m unittest ai.test_install scripts.test_release
-      - run: bash -n scripts/launch-private-draft-release.sh && node --test scripts/import-draft-illustrations.test.mjs
       - name: Synthetic mask geometry tests (not model quality)
         run: |
           python3 -m venv /tmp/vitrina-mask-tests
@@ -24,11 +22,6 @@ jobs:
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
-      - name: Opt-in 360° buyer and supplier flows (no real inventory assets)
-        env:
-          VITE_ASTRA_ILLUSTRATION_PILOT: '1'
-          VITE_ASTRA_BUYER_ILLUSTRATIONS: '1'
-        run: npx playwright test buyer-illustration illustration-integrated --project mobile
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

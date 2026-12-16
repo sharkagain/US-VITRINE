@@ -1451,12 +1451,12 @@ it('bulk publishes eligible cards, skips incomplete ones and removes selected ca
     .send(body)
     .expect(200);
   expect(published.body).toEqual({
-    done: 1,
-    skipped: { 'без фото': 1, 'наличие не подтверждено': 1 },
+    done: 2,
+    skipped: { 'наличие не подтверждено': 1 },
   });
   expect(t.store.get(ready.id)?.published).toBe(true);
   expect(t.store.get(unknown.id)?.published).toBe(false);
-  expect(t.store.get(noPhoto.id)?.published).toBe(false);
+  expect(t.store.get(noPhoto.id)?.published).toBe(true);
   await t.agent
     .post('/api/admin/products/bulk')
     .set('X-CSRF-Token', t.csrf)
@@ -1469,7 +1469,10 @@ it('bulk publishes eligible cards, skips incomplete ones and removes selected ca
     .set('X-CSRF-Token', t.csrf)
     .send({
       action: 'delete',
-      items: [items[1], { id: current.id, version: current.version }],
+      items: [
+        { id: noPhoto.id, version: t.store.get(noPhoto.id)!.version },
+        { id: current.id, version: current.version },
+      ],
     })
     .expect(200);
   expect(removed.body.done).toBe(2);
@@ -1965,4 +1968,54 @@ it('считает Telegram-аккаунт один раз даже в разн�
     ],
     legacyViews: {},
   });
+});
+
+it('presents ordinary photos only and does not expose retired 360 or image search routes', async () => {
+  const { agent, app, csrf, store, config } = await setup();
+  const first = (await upload(agent, csrf, 'blue')).body.url as string;
+  const second = (await upload(agent, csrf, 'black')).body.url as string;
+  const frames = Array.from(
+    { length: 12 },
+    () => `/uploads/${randomUUID()}-f360.webp`,
+  );
+  const p = store.write({
+    ...input(first),
+    images: [first, second],
+    spin360: { frames, kind: 'frames' },
+    photoAngles: true,
+  });
+  await writeFile(
+    path.join(config.dataDir, frames[0].slice(1)),
+    Buffer.from('backup'),
+  );
+  const check = (product: Record<string, unknown>) => {
+    expect(product.images).toEqual([first, second]);
+    for (const key of ['spin360', 'illustration360', 'photoAngles'])
+      expect(product).not.toHaveProperty(key);
+  };
+  check(
+    (
+      await request(app)
+        .get('/api/products/' + p.id)
+        .expect(200)
+    ).body,
+  );
+  const admin = await agent.get('/api/admin/products').expect(200);
+  check(admin.body.products.find((item: { id: string }) => item.id === p.id));
+  for (const endpoint of [
+    '/api/admin/images/spin-frame',
+    '/api/admin/image-search',
+    '/api/admin/internet-spin',
+    `/api/admin/products/${p.id}/illustration`,
+  ])
+    await agent.post(endpoint).set('X-CSRF-Token', csrf).send({}).expect(404);
+  await agent
+    .get(`/api/admin/products/${p.id}/illustration/frames/0`)
+    .expect(404);
+  await request(app).get(frames[0]).expect(404);
+  await request(app)
+    .get(frames[0] + '/thumbnail')
+    .expect(404);
+  await request(app).get(first).expect(200);
+  expect(store.get(p.id)?.spin360?.frames).toEqual(frames);
 });

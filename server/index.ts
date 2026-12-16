@@ -13,14 +13,6 @@ const { app, store, saby } = createApp({
   manager:
     process.env.TELEGRAM_MANAGER?.trim().replace(/^@/, '') || 'usmanagerus',
   botUsername: process.env.TELEGRAM_BOT_USERNAME || undefined,
-  braveImageSearchKey: process.env.BRAVE_IMAGE_SEARCH_KEY || undefined,
-  serperApiKey: process.env.SERPER_API_KEY || undefined,
-  photoSearchProvider: process.env.PHOTO_SEARCH_PROVIDER || undefined,
-  photoImportHosts: process.env.PHOTO_IMPORT_HOSTS || undefined,
-  photoAutoImport: process.env.PHOTO_AUTO_IMPORT === '1',
-  photoSpinImport: process.env.PHOTO_SPIN_IMPORT === '1',
-  adminIllustrations: process.env.ASTRA_ADMIN_ILLUSTRATIONS === '1',
-  buyerIllustrations: process.env.ASTRA_BUYER_ILLUSTRATIONS === '1',
   aiServiceUrl: process.env.AI_SERVICE_URL || undefined,
   aiUsageMode:
     process.env.AI_USAGE_MODE === 'internal-test' ? 'internal-test' : undefined,

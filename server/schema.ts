@@ -87,7 +87,7 @@ export const productInput = z
   )
   .refine(
     (v) => !v.published || !publicationIssue(v, false),
-    'Перед публикацией нужны фото, категория и подтверждённое наличие',
+    'Перед публикацией нужны категория и подтверждённое наличие',
   )
   .refine(
     (v) =>
