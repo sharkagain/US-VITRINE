@@ -1523,7 +1523,7 @@ export function AdminPanel({
             </label>
           )}
           <Spin360Editor
-            key={editing?.id ?? 'new'}
+            key={'spin-' + (editing?.id ?? 'new')}
             value={draft.spin360}
             disabled={loading || uploading}
             productBrand={data.supplierCatalog ? supplierBrand : knownBrand}
