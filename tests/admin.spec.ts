@@ -248,21 +248,12 @@ test('сотрудник добавляет, редактирует товар, 
   const uploaded = await page
     .locator('.photo-list img')
     .evaluateAll((imgs) => imgs.map((img) => img.getAttribute('src')));
-  await page
-    .getByRole('button', { name: 'Переместить фото 2 влево', exact: true })
-    .click();
-  await expect(page.locator('.photo-list img').first()).toHaveAttribute(
-    'src',
-    uploaded[1]!,
-  );
-  await page.getByRole('button', { name: 'Обложка', exact: true }).click();
-  await expect(page.locator('.photo-list img').first()).toHaveAttribute(
-    'src',
-    uploaded[0]!,
-  );
-  await page
-    .getByRole('button', { name: 'Переместить фото 1 вправо', exact: true })
-    .click();
+  await expect(
+    page.getByRole('button', { name: /Переместить фото/ }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Обложка', exact: true }),
+  ).toHaveCount(0);
   await page.getByLabel('Количество', { exact: true }).fill('3');
   await page.getByLabel('Опубликовать в каталоге').check();
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -276,7 +267,7 @@ test('сотрудник добавляет, редактирует товар, 
   ).products.find((p: any) => p.name === 'Комплект одежды');
   const sku = created.sku;
   expect(sku).toMatch(/^US-\d{6,}$/);
-  expect(created.images).toEqual([uploaded[1], uploaded[0]]);
+  expect(created.images).toEqual(uploaded);
   await page.getByLabel('Поиск в админ-панели').fill(sku);
   await expect(page.locator('.admin-card')).toHaveCount(1);
   await page.getByText('Цена и скидка', { exact: true }).click();
@@ -556,7 +547,11 @@ for (const width of [320, 393]) {
     ).toBe(true);
     const [image, edit, trash] = boxes;
     expect(edit!.y).toBeGreaterThanOrEqual(image!.y + image!.height);
-    expect(trash!.y - edit!.y - edit!.height).toBeGreaterThanOrEqual(44);
+    expect(trash!.y - edit!.y - edit!.height).toBeGreaterThanOrEqual(8);
+    const nextPhoto = await page
+      .locator('.admin-photo-tile img')
+      .nth(1)
+      .getAttribute('src');
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
@@ -584,5 +579,9 @@ for (const width of [320, 393]) {
     page.once('dialog', (dialog) => dialog.accept());
     await remove.click();
     await expect(page.locator('.admin-photo-tile')).toHaveCount(1);
+    await expect(page.locator('.admin-photo-tile img').first()).toHaveAttribute(
+      'src',
+      nextPhoto!,
+    );
   });
 }

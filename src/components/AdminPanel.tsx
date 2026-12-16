@@ -360,12 +360,6 @@ export function AdminPanel({
       setUploading(false);
     }
   };
-  const movePhoto = (from: number, to: number) =>
-    setDraft((d) => {
-      const images = [...d.images];
-      [images[from], images[to]] = [images[to], images[from]];
-      return { ...d, images };
-    });
   const priceControl = (p: Product) =>
     data.sources?.[p.id] ? (
       <p className="notice">
@@ -724,40 +718,6 @@ export function AdminPanel({
                 >
                   Обработать
                 </button>
-                <div className="photo-order">
-                  <button
-                    type="button"
-                    aria-label={`Переместить фото ${index + 1} влево`}
-                    disabled={index === 0}
-                    onClick={() => movePhoto(index, index - 1)}
-                  >
-                    ←
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Переместить фото ${index + 1} вправо`}
-                    disabled={index === draft.images.length - 1}
-                    onClick={() => movePhoto(index, index + 1)}
-                  >
-                    →
-                  </button>
-                </div>
-                {index > 0 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDraft((d) => ({
-                        ...d,
-                        images: [
-                          image,
-                          ...d.images.filter((_, i) => i !== index),
-                        ],
-                      }))
-                    }
-                  >
-                    Обложка
-                  </button>
-                )}
                 <div className="admin-photo-danger">
                   <button
                     className="admin-danger"

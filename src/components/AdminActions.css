@@ -118,18 +118,13 @@
   background: #171717df;
   color: #fff;
 }
-.admin .admin-photo-tile .photo-order {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(44px, 1fr));
-  gap: 4px;
-}
 .admin .admin-photo-tile :is(.admin-photo-process, .admin-danger) {
   padding-inline: 5px;
   font-size: 13px;
 }
 .admin .admin-photo-danger {
   margin-top: auto;
-  padding-top: 6px;
+  padding-top: 8px;
   border-top: 1px solid #373030;
 }
 .admin .admin-photo-danger > button {
