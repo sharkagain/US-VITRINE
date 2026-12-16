@@ -395,6 +395,13 @@ test('владелец открывает аналитику и меняет п�
   await page.getByRole('button', { name: 'Аналитика', exact: true }).click();
   const panel = page.getByRole('region', { name: 'Аналитика магазина' });
   await expect(panel).toBeVisible();
+  await expect(panel.getByRole('table', { name: 'Сводка' })).toBeVisible();
+  for (const title of ['Популярные размеры', 'Популярные бренды'])
+    await expect(
+      panel
+        .getByRole('table', { name: title })
+        .getByText('Пока нет данных за этот период.'),
+    ).toBeVisible();
   const updated = page.waitForResponse('**/api/admin/analytics?days=7');
   await panel.getByLabel('Период').selectOption('7');
   expect((await updated).status()).toBe(200);
@@ -402,7 +409,81 @@ test('владелец открывает аналитику и меняет п�
   await expect(panel.getByText('Принятые заявки')).toHaveCount(0);
   await expect(panel.getByText('Отметки о продажах')).toBeVisible();
   await expect(page.locator('body')).toHaveJSProperty('scrollWidth', 393);
-  await page.screenshot({ path: test.info().outputPath('analytics-393.png') });
+});
+
+test('сводка показывает реальные значения ответа, разбивка по размерам и брендам помещается на 320 px', async ({
+  page,
+}) => {
+  const auth = await page.request.post('/api/auth/telegram', {
+    data: { initData: testInitData() },
+  });
+  expect(auth.ok()).toBe(true);
+  // Controlled analytics payload for layout. Production still uses its real endpoint.
+  await page.route('**/api/admin/analytics?days=*', (route) =>
+    route.fulfill({
+      json: {
+        days: Number(new URL(route.request().url()).searchParams.get('days')),
+        totals: {
+          catalog_view: 245,
+          product_view: 684,
+          cart_add: 83,
+          favorite_add: 56,
+          manager_click: 19,
+          under_order_click: 7,
+          search_empty: 14,
+          cart_snapshot: 21,
+          sale: 12,
+          lead_accepted: 4,
+        },
+        sizes: [
+          { value: 'L', count: 29 },
+          { value: '42', count: 21 },
+          { value: 'M', count: 18 },
+        ],
+        brands: [
+          { value: 'Stone Island', count: 24 },
+          { value: 'C.P. Company', count: 17 },
+          { value: 'Nike', count: 15 },
+        ],
+        products: [{ value: 'US-000182', count: 55 }],
+        sources: [{ source: 'telegram', kind: 'product_view', count: 684 }],
+        legacyViews: { product_view: 33 },
+      },
+    }),
+  );
+  await page.goto('/#admin');
+  await page.getByRole('button', { name: 'Аналитика', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Аналитика магазина' });
+  await expect(
+    panel.getByRole('row', { name: 'Уникальные посетители каталога 245' }),
+  ).toBeVisible();
+  await expect(
+    panel.getByRole('row', { name: 'Добавления в корзину 83' }),
+  ).toBeVisible();
+  await expect(
+    panel
+      .getByRole('table', { name: 'Популярные размеры' })
+      .getByRole('row', { name: 'L 29' }),
+  ).toBeVisible();
+  await expect(
+    panel
+      .getByRole('table', { name: 'Популярные бренды' })
+      .getByRole('row', { name: 'Stone Island 24' }),
+  ).toBeVisible();
+  await expect(panel.getByText('Принятые заявки')).toHaveCount(0);
+  for (const width of [320, 393]) {
+    await page.setViewportSize({ width, height: 852 });
+    await expect(page.locator('body')).toHaveJSProperty('scrollWidth', width);
+  }
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({
+    path: test.info().outputPath('analytics-tables-393.png'),
+    fullPage: true,
+    animations: 'disabled',
+  });
+  await panel.getByText('Товары и источники').click();
+  await expect(panel.getByRole('row', { name: 'US-000182 55' })).toBeVisible();
+  await expect(panel.getByText(/Старый счётчик.*33/)).toBeVisible();
 });
 
 for (const width of [320, 393]) {

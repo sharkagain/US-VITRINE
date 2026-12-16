@@ -1,0 +1,104 @@
+.admin .analytics-panel {
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+  max-inline-size: 720px;
+  margin-inline: auto;
+  padding-block-end: 16px;
+}
+.analytics-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.analytics-heading h2 {
+  margin: 0;
+  font-size: clamp(18px, 5vw, 22px);
+  letter-spacing: -0.035em;
+}
+.admin .analytics-heading > label {
+  margin: 0;
+  inline-size: auto;
+}
+.admin .analytics-heading select {
+  inline-size: auto;
+  min-height: 44px;
+  margin: 0;
+  padding: 8px 10px;
+}
+.analytics-table-card,
+.analytics-more {
+  min-inline-size: 0;
+  border: 1px solid var(--us-line, #303030);
+  border-radius: 14px;
+  background: var(--us-surface, #141414);
+}
+.analytics-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 1.25;
+}
+.analytics-table caption {
+  padding: 10px 12px;
+  text-align: start;
+  font-size: 14px;
+  font-weight: 650;
+}
+.analytics-table :is(th, td) {
+  padding: 7px 12px;
+  border-block-start: 1px solid var(--us-line, #303030);
+  text-align: start;
+  vertical-align: top;
+}
+.analytics-table th {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.analytics-table thead th {
+  color: var(--us-muted, #aaa);
+  font-size: 11px;
+}
+.analytics-table :is(td, th):not([colspan]):last-child {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.analytics-table td:not([colspan]):last-child {
+  font-weight: 650;
+}
+.analytics-table .analytics-empty {
+  color: var(--us-muted, #aaa);
+  text-align: start;
+}
+.analytics-ranks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  align-items: start;
+  gap: 8px;
+}
+.admin .analytics-note {
+  margin: 0;
+  color: var(--us-muted, #aaa);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.analytics-more {
+  padding-inline: 8px;
+}
+.analytics-more > summary {
+  display: list-item;
+  min-height: 44px;
+  padding: 13px 4px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.analytics-more[open] > :is(.analytics-table-card, .analytics-note) {
+  margin-block-end: 8px;
+}
+.analytics-ranks .analytics-table :is(th, td):last-child:not([colspan]) {
+  inline-size: 1%;
+  padding-inline-start: 4px;
+}

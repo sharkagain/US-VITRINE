@@ -16,7 +16,6 @@ import {
 } from '../sale-recovery';
 import { ProductImage } from './ProductImage';
 import { StoreAdmin } from './StoreAdmin';
-import { PhotoBatch } from './PhotoBatch';
 import AnalyticsPanel from './AnalyticsPanel';
 import { SabyPanel } from './SabyPanel';
 import { SabyPhotoRuns } from './SabyPhotoRuns';
@@ -2008,10 +2007,6 @@ export function AdminPanel({
           {owner && tab === 'Настройки' && (
             <>
               <StoreAdmin session={session} />
-              <PhotoBatch
-                products={data.products}
-                onChanged={() => void load()}
-              />
               <WinterSettings enabled={data?.winterSnow !== false} save={run} />
               <form
                 onSubmit={(e) => {

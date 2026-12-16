@@ -6,13 +6,14 @@ import type {
   AnalyticsReport,
   AnalyticsSource,
 } from '../../shared/analytics';
+import './analytics-panel.css';
 
 type VisibleKind = Exclude<AnalyticsKind, 'lead_accepted'>;
 const labels: Record<VisibleKind, string> = {
   catalog_view: 'Уникальные посетители каталога',
   product_view: 'Уникальные просмотры товаров',
-  favorite_add: 'Добавления в избранное',
   cart_add: 'Добавления в корзину',
+  favorite_add: 'Добавления в избранное',
   manager_click: 'Переходы к менеджеру',
   under_order_click: 'Переходы «Под заказ»',
   search_empty: 'Поиски без результатов',
@@ -26,6 +27,51 @@ const sources: Record<AnalyticsSource, string> = {
   qr: 'QR',
   direct: 'Прямые ссылки',
 };
+const format = new Intl.NumberFormat('ru-RU');
+
+function CountTable({
+  title,
+  name,
+  measure,
+  rows,
+  empty = 'Пока нет данных за этот период.',
+}: {
+  title: string;
+  name: string;
+  measure: string;
+  rows: { value: string; count: number }[];
+  empty?: string;
+}) {
+  return (
+    <div className="analytics-table-card">
+      <table className="analytics-table">
+        <caption>{title}</caption>
+        <thead>
+          <tr>
+            <th scope="col">{name}</th>
+            <th scope="col">{measure}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.length ? (
+            rows.map(({ value, count }) => (
+              <tr key={value}>
+                <th scope="row">{value}</th>
+                <td>{format.format(count)}</td>
+              </tr>
+            ))
+          ) : (
+            <tr>
+              <td colSpan={2} className="analytics-empty">
+                {empty}
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
 export default function AnalyticsPanel() {
   const [days, setDays] = useState<AnalyticsDays>(30);
@@ -47,32 +93,23 @@ export default function AnalyticsPanel() {
       });
     return () => controller.abort();
   }, [days, retry]);
-  const visibleSources =
-    report?.sources.filter(
-      (row): row is typeof row & { kind: VisibleKind } =>
-        row.kind !== 'lead_accepted',
-    ) ?? [];
-  return (
-    <section aria-label="Аналитика магазина">
-      <h2>Аналитика магазина</h2>
-      <p>
-        Один подтверждённый аккаунт Telegram считается один раз за период для
-        каталога и один раз для каждого товара. Источник указываем по последнему
-        просмотру. Гостевые просмотры не входят в эти числа.
-      </p>
 
-      <p>Продажи отмечает сотрудник.</p>
-      <label>
-        Период{' '}
-        <select
-          value={days}
-          onChange={(e) => setDays(Number(e.target.value) as AnalyticsDays)}
-        >
-          <option value="7">7 дней</option>
-          <option value="30">30 дней</option>
-          <option value="90">90 дней</option>
-        </select>
-      </label>
+  return (
+    <section className="analytics-panel" aria-label="Аналитика магазина">
+      <div className="analytics-heading">
+        <h2>Аналитика магазина</h2>
+        <label>
+          <span className="sr-only">Период</span>
+          <select
+            value={days}
+            onChange={(e) => setDays(Number(e.target.value) as AnalyticsDays)}
+          >
+            <option value="7">7 дней</option>
+            <option value="30">30 дней</option>
+            <option value="90">90 дней</option>
+          </select>
+        </label>
+      </div>
       {error ? (
         <div role="alert">
           {error}{' '}
@@ -84,62 +121,70 @@ export default function AnalyticsPanel() {
         <p role="status">Загружаем статистику…</p>
       ) : (
         <>
-          <dl>
-            {(Object.entries(labels) as [VisibleKind, string][]).map(
-              ([key, label]) => (
-                <div key={key}>
-                  <dt>{label}</dt>
-                  <dd>{report.totals[key] ?? 0}</dd>
-                </div>
-              ),
+          <CountTable
+            title="Сводка"
+            name="Показатель"
+            measure="Всего"
+            rows={(Object.entries(labels) as [VisibleKind, string][]).map(
+              ([key, value]) => ({ value, count: report.totals[key] ?? 0 }),
             )}
-          </dl>
-          {visibleSources.length === 0 &&
-            report.products.length === 0 &&
-            report.sizes.length === 0 &&
-            report.brands.length === 0 && <p>Пока нет данных.</p>}
-          {visibleSources.length > 0 && (
-            <>
-              {report.legacyViews?.catalog_view ||
-              report.legacyViews?.product_view ? (
-                <p>
-                  До обновления счётчика: каталог —{' '}
-                  {report.legacyViews.catalog_view ?? 0}, товары —{' '}
-                  {report.legacyViews.product_view ?? 0}. Это события, а не
-                  уникальные аккаунты.
-                </p>
-              ) : null}
-              <h3>Источники</h3>
-              <ul>
-                {visibleSources.map(({ source, kind, count }) => (
-                  <li key={`${source}:${kind}`}>
-                    {sources[source]}: {labels[kind].toLowerCase()} · {count}
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          {(
-            [
-              ['Просмотры товаров по артикулу', report.products],
-              ['Популярные размеры', report.sizes],
-              ['Популярные бренды', report.brands],
-            ] as const
-          ).map(
-            ([title, rows]) =>
-              rows.length > 0 && (
-                <section key={title}>
-                  <h3>{title}</h3>
-                  <ul>
-                    {rows.map(({ value, count }) => (
-                      <li key={value}>
-                        {value} · {count}
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ),
-          )}
+          />
+          <p className="analytics-note">
+            Просмотры: 1 подтверждённый аккаунт за период на каталог или
+            отдельный товар. Остальные строки считают действия, а не людей.
+          </p>
+          <div className="analytics-ranks">
+            <CountTable
+              title="Популярные размеры"
+              name="Размер"
+              measure="Действия"
+              rows={report.sizes}
+            />
+            <CountTable
+              title="Популярные бренды"
+              name="Бренд"
+              measure="Действия"
+              rows={report.brands}
+            />
+          </div>
+          <p className="analytics-note">
+            Рейтинг по сумме добавлений в корзину и отметок о продажах.
+          </p>
+          <details className="analytics-more">
+            <summary>Товары и источники</summary>
+            <CountTable
+              title="Просмотры товаров по артикулу"
+              name="Артикул"
+              measure="Аккаунты"
+              rows={report.products}
+            />
+            <CountTable
+              title="Источники"
+              name="Канал и показатель"
+              measure="Всего"
+              rows={report.sources
+                .filter(
+                  (row): row is typeof row & { kind: VisibleKind } =>
+                    row.kind !== 'lead_accepted',
+                )
+                .map(({ source, kind, count }) => ({
+                  value: `${sources[source]} · ${labels[kind]}`,
+                  count,
+                }))}
+            />
+            <p className="analytics-note">
+              Для уникальных просмотров указываем последний источник.
+            </p>
+            {report.legacyViews?.catalog_view ||
+            report.legacyViews?.product_view ? (
+              <p className="analytics-note">
+                Старый счётчик (неуникальные события): каталог{' '}
+                {format.format(report.legacyViews.catalog_view ?? 0)}, товары{' '}
+                {format.format(report.legacyViews.product_view ?? 0)}. В сводку
+                не входят.
+              </p>
+            ) : null}
+          </details>
         </>
       )}
     </section>
