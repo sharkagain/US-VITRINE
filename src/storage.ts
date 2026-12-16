@@ -47,7 +47,7 @@ export const validCart = (v: unknown): v is CartItem[] => {
     if (
       'unitPrice' in item &&
       (typeof item.unitPrice !== 'number' ||
-        !Number.isInteger(item.unitPrice) ||
+        !Number.isFinite(item.unitPrice) ||
         item.unitPrice < 0)
     )
       return false;

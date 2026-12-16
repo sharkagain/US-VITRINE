@@ -1,0 +1,187 @@
+/* Scoped to staff UI: neutral navigation, white primary, destructive actions in red. */
+.admin :is(button:not([role='switch']), .admin-upload-gallery) {
+  min-height: 44px;
+  max-width: 100%;
+  border-radius: 12px;
+}
+.admin
+  button:not(.primary):not(.admin-danger):not([role='switch']):not(
+    [aria-pressed='true']
+  ):not(.selected):not(.admin-photo-preview) {
+  border-color: var(--us-line-strong, #373737);
+  color: var(--us-text, #fff);
+  background: #1b1b1b;
+}
+.admin button.primary {
+  background: #f5f5f5;
+  color: #141414;
+  border-color: #f5f5f5;
+  font-weight: 700;
+}
+.admin :is(button, .admin-upload-gallery):focus-visible,
+.admin .admin-upload-gallery:focus-within {
+  outline: 2px solid #e8e8e8;
+  outline-offset: 3px;
+}
+.admin button:disabled {
+  opacity: 0.48;
+}
+.admin button.admin-danger {
+  color: #ffabab;
+  border-color: #693e3e;
+  background: #251a1a;
+}
+@media (hover: hover) {
+  .admin button:not(:disabled):hover,
+  .admin .admin-upload-gallery:not(:disabled):hover {
+    filter: brightness(1.16);
+  }
+}
+.admin .upload-label.admin-upload-gallery {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 68px;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: 12px;
+  border-color: #626262;
+}
+.admin .admin-find-process-photo {
+  width: 100%;
+  min-height: 44px;
+  margin-block: 4px 10px;
+}
+.admin .admin-gallery-picker {
+  position: relative;
+}
+.admin .admin-gallery-picker input[type='file'] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 1px;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.admin-gallery-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  line-height: 1.25;
+}
+.admin .photo-list:has(.admin-photo-tile) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr));
+  gap: 8px;
+  margin-block-start: 12px;
+  overflow: visible;
+}
+.admin .photo-list .admin-photo-tile {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--us-line, #303030);
+  border-radius: 12px;
+  background: #121212;
+}
+.admin .admin-photo-preview {
+  width: 100%;
+  position: relative;
+  padding: 0;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: 0;
+  background: #ecebea;
+}
+.admin .photo-list .admin-photo-preview img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: contain;
+}
+.admin .admin-photo-preview > .stone-photo {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.admin-photo-zoom {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: #171717df;
+  color: #fff;
+}
+.admin .admin-photo-tile .admin-photo-process {
+  padding-inline: 5px;
+  font-size: 13px;
+}
+.admin-photo-frame {
+  position: relative;
+  min-width: 0;
+}
+.admin .admin-photo-frame .admin-photo-preview {
+  display: block;
+}
+.admin .admin-photo-frame button.admin-photo-remove {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  display: grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #fff;
+}
+.admin-photo-remove span {
+  display: grid;
+  place-items: center;
+  inline-size: 25px;
+  block-size: 25px;
+  background: #171717eb;
+  border-radius: 50%;
+}
+.admin-photo-dialog {
+  box-sizing: border-box;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  z-index: 20;
+  width: min(94vw, 600px);
+  max-height: 90dvh;
+  padding: 12px;
+  border: 1px solid #404040;
+  border-radius: 16px;
+  background: #151515;
+  color: #fff;
+}
+.admin-photo-dialog::backdrop {
+  background: #000c;
+}
+.admin-photo-dialog img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 70dvh;
+  object-fit: contain;
+  border-radius: 10px;
+}
+.admin-photo-dialog div > button {
+  width: 100%;
+  margin-top: 8px;
+}

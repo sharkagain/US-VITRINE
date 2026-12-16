@@ -31,7 +31,7 @@ class ReleaseTests(unittest.TestCase):
         self.target=ORIGINAL_RUN('git','rev-parse','HEAD');ORIGINAL_RUN('git','switch','--detach',self.old)
         self.events=[];self.fail=None;self.app_new=False;self.background=False;self.gate=None
         self.fake_mounts=[{'Destination':'/data','Type':'volume','Name':'existing_data'},{'Destination':'/backups','Type':'volume','Name':'existing_backups'}]
-        self.patches=[patch.object(release,'run',side_effect=self.command),patch.object(release.shutil,'disk_usage',return_value=type('Disk',(),{'free':30*1024**3})())]
+        self.patches=[patch.object(release,'run',side_effect=self.command),patch.object(release.shutil,'which',side_effect=lambda name: '/fixture/'+name),patch.object(release.shutil,'disk_usage',return_value=type('Disk',(),{'free':30*1024**3})())]
         for item in self.patches:item.start()
         self.updater=release.Release()
     def tearDown(self):
@@ -103,6 +103,24 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(any('build' in e and 'background' in e for e in self.events))
         self.assertEqual((self.root/'.env').read_text(),'TELEGRAM_BOT_TOKEN=unchanged-fixture\n')
         self.updater.restore();self.assertFalse(self.app_new)
+
+    def test_update_3_keeps_ai_off_when_background_is_not_running(self):
+        self.updater.update(self.target,with_ai=False,preserve_ai=True)
+        self.assertTrue(self.app_new);self.assertFalse(self.background)
+        self.assertFalse(any('build' in e and 'background' in e for e in self.events))
+        self.assertFalse(any('ai/download-model.py' in e for e in self.events))
+
+    def test_update_3_refreshes_running_ai_without_overwriting_gate_or_mode(self):
+        self.background=True;self.gate='0'
+        self.updater.update(self.target,with_ai=False,preserve_ai=True)
+        self.assertTrue(self.app_new);self.assertTrue(self.background)
+        self.assertEqual(self.gate,'0')
+        self.assertTrue(any('build' in e and 'background' in e for e in self.events))
+        self.assertFalse(any(release.GATE_JS in e and e[-1] != 'read' for e in self.events))
+        current=json.loads(self.updater.override.read_text())['services']['app']
+        self.assertEqual(current['environment']['AI_USAGE_MODE'],'off')
+        self.updater.restore()
+        self.assertTrue(self.background);self.assertFalse(self.app_new);self.assertEqual(self.gate,'0')
 
     def test_saby_secret_mount_is_read_only_and_previous_binding_is_restored(self):
         with tempfile.TemporaryDirectory() as external:
@@ -183,5 +201,27 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(release.ReleaseError):self.updater.update(self.target)
         self.assertFalse(self.app_new);self.assertFalse(self.background)
         self.assertFalse(any('stop' in e for e in self.events))
+
+class DetachedLauncherTest(unittest.TestCase):
+    def test_pins_commit_and_writes_final_status(self):
+        launcher=Path(release.__file__).with_name('launch-release.sh').resolve()
+        for successful in (True,False):
+            with self.subTest(successful=successful), tempfile.TemporaryDirectory() as d:
+                repo=Path(d); (repo/'scripts').mkdir()
+                (repo/'scripts'/'release.py').write_text(
+                    'import sys,time\ntime.sleep(0.1)\nprint(sys.argv[1:])\nsys.exit('+('0' if successful else '17')+')\n')
+                def git(*args):
+                    return subprocess.check_output(['git',*args],cwd=repo,text=True).strip()
+                git('init','-q');git('config','user.name','Fixture');git('config','user.email','fixture@example.test')
+                git('add','.');git('commit','-qm','fixture')
+                sha=git('rev-parse','HEAD')
+                result=subprocess.run(['bash',launcher,sha],cwd=repo,check=True,capture_output=True,text=True)
+                self.assertIn('Задача запущена',result.stdout)
+                job=next((repo/'.git'/'vitrina-release').glob('run.*'))
+                deadline=release.time.monotonic()+5
+                while (job/'status').read_text().strip()=='running' and release.time.monotonic()<deadline:
+                    release.time.sleep(0.05)
+                self.assertEqual((job/'status').read_text().strip(),'ok' if successful else 'failed (17)')
+                self.assertIn("['update-3', '--target', '"+sha+"']", (job/'update.log').read_text())
 
 if __name__=='__main__':unittest.main()

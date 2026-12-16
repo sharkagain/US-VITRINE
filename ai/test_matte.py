@@ -2,7 +2,7 @@
 import unittest
 import numpy as np
 from PIL import Image
-from ai.matte import letterbox,enclosed_repairs,refine,box_mean
+from ai.matte import letterbox,enclosed_repairs,refine,box_mean,edge_details,supports_normalized_size
 class MatteTests(unittest.TestCase):
  def test_letterbox_preserves_portrait_geometry(self):
   image=Image.new('RGB',(100,200),'white');canvas,box=letterbox(image)
@@ -12,7 +12,118 @@ class MatteTests(unittest.TestCase):
   rgb=np.full((80,80,3),255,dtype=np.uint8);rgb[10:70,15:65]=120;rgb[30:35,30:35]=0;rgb[45:50,30:35]=255
   result,n=enclosed_repairs(p,rgb);self.assertEqual(n,25);self.assertTrue(np.all(result[30:35,30:35]==1));self.assertTrue(np.all(result[45:50,30:35]==0));self.assertEqual(result[0,0],0)
  def test_constant_mask_warns_and_preserves_original(self):
-  im=Image.new('RGB',(100,150),'white');mask,warnings=refine(im,np.ones((320,320),dtype=np.float32),(0,0,320,320));self.assertIn('mask_uncertain',warnings);self.assertEqual(mask.getextrema(),(255,255));mask.close();im.close()
+  im=Image.new('RGB',(100,150),'white');mask,warnings=refine(im,np.ones((320,320),dtype=np.float32),(0,0,320,320));self.assertIn('mask_uncertain',warnings);self.assertIn('mask_review_required',warnings);self.assertEqual(mask.getextrema(),(255,255));mask.close();im.close()
  def test_box_mean_is_precise_at_both_ends(self):
   value=np.full((768,768),.731,dtype=np.float32);result=box_mean(value,3);self.assertLess(float(np.max(np.abs(result-value))),.00001)
-if __name__=='__main__':unittest.main()
+
+
+def canvas(bg=244, foreground=80):
+    rgb = np.full((320, 320, 3), bg, np.uint8)
+    rgb[82:240, 85:235] = foreground
+    scores = np.zeros((320, 320), np.float32)
+    scores[82:240, 85:235] = 1.
+    return rgb, scores
+
+
+def result(rgb, scores, cleanup=1.):
+    with Image.fromarray(rgb) as source:
+        alpha, warnings = refine(source, scores, (0, 0, 320, 320), cleanup)
+        with alpha:
+            return np.array(alpha, np.float32) / 255, warnings
+
+
+class DetailTests(unittest.TestCase):
+    def test_isolated_patch_and_small_edge_detail_but_not_remote_speckle(self):
+        rgb, alpha = canvas()
+        rgb[129:143, 111:129] = (32, 54, 29)
+        alpha[129:143, 111:129] = .04
+        rgb[111:129, 83:85] = (32, 54, 29)
+        alpha[111:129, 83:85] = .22
+        rgb[88:96, 182:189] = 244
+        alpha[88:96, 182:189] = 0
+        rgb[24:31, 24:31] = 18
+        alpha[24:31, 24:31] = .10
+        refined, warnings = result(rgb, alpha)
+        self.assertIn('interior_repaired', warnings)
+        self.assertGreater(refined[132:140, 115:125].mean(), .94)
+        self.assertGreater(refined[113:127, 83:85].mean(), .59)
+        self.assertLess(refined[90:94, 184:187].mean(), .05)
+        self.assertLess(refined[25:30, 25:30].mean(), .15)
+
+    def test_thin_lace_and_strap_survive_but_similar_model_halo_does_not(self):
+        rgb, alpha = canvas()
+        rgb[110:181, 81:85] = 44
+        alpha[110:181, 81:85] = .31
+        rgb[101:112, 78:81] = 72
+        alpha[101:112, 78:81] = .40
+        alpha[106:183, 75:78] = .31
+        refined, _ = result(rgb, alpha)
+        self.assertGreater(refined[115:170, 81:83].mean(), .55)
+        self.assertLess(refined[106:183, 75:78].mean(), .25)
+        self.assertLess(refined[:45, :45].max(), .022)
+
+    def test_does_not_promote_detached_dark_fleck_across_blank_gap(self):
+        rgb, alpha = canvas()
+        rgb[106:110, 80:83] = 30
+        alpha[106:110, 80:83] = .35
+        _, floor, _ = edge_details(alpha, rgb)
+        self.assertEqual(floor[106:110, 80:83].max(), 0.)
+        refined, _ = result(rgb, alpha, .4)
+        self.assertLess(refined[106:110, 80:83].mean(), .40)
+
+    def test_two_tone_and_diagonally_open_holes_do_not_fill(self):
+        rgb, alpha = canvas()
+        rgb[:, :70] = 85
+        rgb[135:158, 132:152] = 85
+        alpha[135:158, 132:152] = 0
+        refined, warnings = result(rgb, alpha)
+        self.assertNotIn('interior_repaired', warnings)
+        self.assertLess(refined[140:150, 138:148].mean(), .05)
+
+        rgb, alpha = canvas()
+        rgb[91:104, 100:112] = 41
+        alpha[91:104, 100:112] = 0
+        for i in range(13):
+            rgb[81 + i, 90 + i] = 41
+            alpha[81 + i, 90 + i] = 0
+        refined, warnings = result(rgb, alpha)
+        self.assertNotIn('interior_repaired', warnings)
+        self.assertLess(refined[94:101, 103:109].mean(), .08)
+
+    def test_tiny_subject_marks_review_without_inventing_a_large_cutout(self):
+        rgb, alpha = canvas()
+        alpha[:] = 0
+        alpha[105:117, 110:130] = 1
+        refined, warnings = result(rgb, alpha)
+        self.assertIn('mask_review_required', warnings)
+        self.assertEqual(refined.min(), 1.)  # Reject invisible result, retain original.
+
+    def test_white_on_light_keeps_model_evidence_and_no_unbounded_growth(self):
+        rgb, alpha = canvas(bg=239, foreground=252)
+        alpha[105:215, 83:86] = .52
+        without, _ = result(rgb, alpha, .0)
+        cleaned, _ = result(rgb, alpha, 1.)
+        self.assertGreater(cleaned[120:200, 84:86].mean(), .32)
+        self.assertLess((without - cleaned)[120:200, 84:86].mean(), .15)
+        self.assertGreater(cleaned[110:180, 95:180].min(), .95)
+        rgb, alpha = canvas()
+        rgb[77:245, 80:240] = 65
+        weak = (rgb[:, :, 0] == 65) & (alpha == 0)
+        alpha[weak] = .33
+        _, floor, count = edge_details(alpha, rgb)
+        self.assertGreater(count, 100)
+        self.assertLessEqual(count, 512)
+        self.assertEqual(int(np.count_nonzero(floor)), count)
+
+class InputSizeTests(unittest.TestCase):
+    def test_normalized_image_size_boundary(self):
+        for size in [(3200, 3200), (2400, 3200), (3200, 1)]:
+            with self.subTest(size=size):
+                self.assertTrue(supports_normalized_size(*size))
+        for size in [(3201, 3200), (4000, 4000), (500, 3201), (0, 100)]:
+            with self.subTest(size=size):
+                self.assertFalse(supports_normalized_size(*size))
+
+
+if __name__ == '__main__':
+    unittest.main()

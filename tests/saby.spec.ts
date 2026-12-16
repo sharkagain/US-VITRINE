@@ -138,3 +138,132 @@ test('СБИС: реальные гостевые ограничения, нас
     );
   await capture('synthetic-history-393');
 });
+
+test('СБИС фото: автоматическое применение, пауза, продолжение и возврат оригинала', async ({
+  page,
+}, testInfo) => {
+  await page.route('https://telegram.org/js/telegram-web-app.js', (route) =>
+    route.abort(),
+  );
+  expect(
+    (
+      await page.request.post('/api/auth/telegram', {
+        data: { initData: testInitData() },
+      })
+    ).ok(),
+  ).toBe(true);
+  type State = 'pending' | 'applied' | 'restored';
+  const base = '/api/admin/saby-photo-runs';
+  const old = ['/uploads/dead.webp', '/uploads/beef-a5.webp'];
+  const final = ['/uploads/abcd-a5.webp', old[1]];
+  let status: State = 'pending';
+  let runState: 'running' | 'finished' = 'running';
+  let created = false;
+  let applied = 0;
+  let centered = 0;
+  const entry = () => ({
+    id: 'test-product',
+    sku: 'US-SYNTHETIC',
+    name: 'Пальто',
+    version: 5,
+    status,
+    previousImages: old,
+  });
+  const result = () => ({
+    id: 'synthetic-batch',
+    entries: [entry()],
+    status: runState,
+    createdAt: '2027-01-01',
+  });
+  await page.route(/\/api\/admin\/saby-photo-runs(?:\/|$)/, async (route) => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    const method = route.request().method();
+    if (pathname === base && method === 'GET') {
+      await route.fulfill({
+        json: { eligible: 1, run: created ? result() : null },
+      });
+    } else if (pathname === base && method === 'POST') {
+      created = true;
+      await route.fulfill({ json: { run: result() } });
+    } else if (pathname.endsWith('/apply')) {
+      expect(searchParams.get('compact')).toBe('1');
+      expect(route.request().postDataJSON()).toEqual({
+        id: 'test-product',
+        version: 5,
+        previousImages: old,
+        images: final,
+      });
+      applied++;
+      status = 'applied';
+      await route.fulfill({ json: { entry: entry() } });
+    } else if (pathname.endsWith('/finish')) {
+      runState = 'finished';
+      await route.fulfill({ json: { run: result() } });
+    } else if (pathname.endsWith('/restore')) {
+      expect(searchParams.get('compact')).toBe('1');
+      status = 'restored';
+      await route.fulfill({ json: { entry: entry() } });
+    } else {
+      await route.fulfill({
+        status: 500,
+        json: { error: 'Unexpected test request' },
+      });
+    }
+  });
+  await page.route('**/api/admin/images/source?*', (route) =>
+    route.fulfill({
+      json: { hasMask: true, source: '/uploads/01.webp', warnings: [] },
+    }),
+  );
+  await page.route('**/api/admin/images/process', (route) =>
+    route.fulfill({ json: { url: '/uploads/01-a3.webp', warnings: [] } }),
+  );
+  let begin = () => {};
+  const requestStarted = new Promise<void>((resolve) => {
+    begin = resolve;
+  });
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/admin/images/center-series', async (route) => {
+    const attempt = ++centered;
+    if (attempt === 1) {
+      begin();
+      await gate;
+    }
+    await route
+      .fulfill({
+        json: { results: [{ image: '/uploads/01-a3.webp', url: final[0] }] },
+      })
+      .catch(() => undefined);
+  });
+
+  await page.goto('/#admin');
+  await page.getByRole('button', { name: 'Интеграции', exact: true }).click();
+  await page.getByText('Фото товаров СБИС', { exact: true }).click();
+  await page
+    .getByRole('button', { name: 'Обработать фото товаров', exact: true })
+    .click();
+  await requestStarted;
+  await page.getByRole('button', { name: 'Пауза', exact: true }).click();
+  release();
+  await expect(
+    page.getByRole('button', { name: 'Продолжить обработку' }),
+  ).toBeVisible();
+  expect(applied).toBe(0);
+  await page.reload();
+  await page.getByRole('button', { name: 'Интеграции', exact: true }).click();
+  await page.getByText('Фото товаров СБИС', { exact: true }).click();
+  await page.getByRole('button', { name: 'Продолжить обработку' }).click();
+  await expect(
+    page.getByText('Обработка завершена.', { exact: true }),
+  ).toBeVisible();
+  expect(applied).toBe(1);
+  await page.screenshot({ path: testInfo.outputPath('saby-photos-393.png') });
+  page.once('dialog', (dialog) => void dialog.accept());
+  await page
+    .getByRole('button', { name: 'Вернуть прежние фото', exact: true })
+    .click();
+  await expect(page.getByText(/Возвращено: 1/)).toBeVisible();
+});

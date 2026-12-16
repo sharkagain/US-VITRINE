@@ -5,6 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { Store } from '../database';
+import request from 'supertest';
+import { createApp } from '../app';
+import { testBotToken, testInitData } from '../../tests/telegram-fixture';
+import type { Product } from '../../shared/types';
 import { SabyClient } from './client';
 import { SabyService } from './service';
 import { defaultConfig, digest, type SourceItem } from './contracts';
@@ -367,6 +371,55 @@ it('successful inference is published while the original is preserved', async ()
     t.source,
   );
 });
+
+it.each([
+  ['original', ['mask_uncertain', 'mask_review_required'], true, true],
+  ['review', ['mask_uncertain', 'mask_review_required'], true, false],
+  ['original', ['mask_uncertain'], false, true],
+] as const)(
+  'keeps new uncertain Saby masks off storefront (%s, %j)',
+  async (mode, warnings, holdMask, published) => {
+    const t = await setup(1);
+    const output = await sharp(t.source).ensureAlpha(0.5).webp().toBuffer();
+    const process = vi.fn(async () => output);
+    const ml = {
+      id: 'synthetic-local',
+      publicationAllowed: true,
+      qualityWarnings: [...warnings],
+      process,
+    };
+    let service = new SabyService(t.store, t.client, ml);
+    service.saveConfig({ ...service.config(), autoAI: true, mlFallback: mode });
+    service.begin('test');
+    for (let i = 0; i < 60; i++) await service.tick();
+    const media = t.store.db.prepare('SELECT * FROM saby_media').get() as {
+      original: string;
+      optimized: string;
+      ai_path: string;
+    };
+    const first = t.store.list()[0];
+    expect(media.ai_path).toMatch(/a3\.webp$/);
+    expect(first.images).toEqual([holdMask ? media.optimized : media.ai_path]);
+    expect(first.published).toBe(published);
+    expect(service.info(first.id)?.issue).toBe(
+      holdMask ? 'ml_mask_review' : null,
+    );
+    const state = t.store.db
+      .prepare('SELECT warnings FROM photo_processing WHERE path=?')
+      .get(media.ai_path);
+    expect(state).toMatchObject({ warnings: JSON.stringify(warnings) });
+    expect(await readFile(path.join(t.dir, media.original.slice(1)))).toEqual(
+      t.source,
+    );
+    service = new SabyService(t.store, t.client, ml);
+    service.begin('full', true);
+    for (let i = 0; i < 60; i++) await service.tick();
+    const second = t.store.get(first.id);
+    expect(second?.images).toEqual(first.images);
+    expect(second?.published).toBe(published);
+    expect(process).toHaveBeenCalledTimes(1);
+  },
+);
 it('price-only polling cannot silently import products when automatic import is off', async () => {
   const t = await setup(2);
   t.service.begin('test');
@@ -945,4 +998,137 @@ it('fences a warehouse reply when switching to catalogue mode before marking an 
   await pending;
   expect(t.store.get(p.id)?.stock[NO_SIZE]).toBe(0);
   expect(t.store.get(p.id)?.stockConfirmed).toBe(true);
+});
+
+it('сохраняет L=1 и публикацию одним HTTP PUT, после открытия SQLite и повторного импорта', async () => {
+  const t = await setup(2);
+  const variants = ['M', 'L'].map((size, index) => ({
+    ...item(index + 1),
+    name: 'Тестовый свитшот',
+    cost: 1000,
+    attributes: [
+      { label: 'Размер', value: size },
+      { label: 'Модель', value: 'Свитшот' },
+    ],
+  }));
+  t.setItems(variants);
+  t.service.saveConfig({
+    ...t.service.config(),
+    inventoryMode: 'catalogue',
+    autoPublish: false,
+    noSizeCategories: [],
+    sizeRule: {
+      path: ['attributes'],
+      match: { field: 'label', equals: 'Размер' },
+      valuePath: ['value'],
+    },
+    groupRule: {
+      path: ['attributes'],
+      match: { field: 'label', equals: 'Модель' },
+      valuePath: ['value'],
+    },
+  });
+  const externalReads = vi.spyOn(t.client, 'get');
+  t.service.begin('full', true);
+  await t.drain();
+  expect(t.store.list()).toHaveLength(1);
+  const imported = t.store.list()[0];
+  expect(imported).toMatchObject({
+    stock: { M: 0, L: 0 },
+    stockConfirmed: false,
+    published: false,
+  });
+  const config = {
+    dataDir: t.dir,
+    botToken: testBotToken,
+    adminIds: [1001],
+    publicUrl: 'http://localhost:3000',
+    manager: 'test_manager',
+    allowDemo: false,
+    production: false,
+  };
+  const writer = createApp(config);
+  const saved = await (async () => {
+    try {
+      const session = request.agent(writer.app);
+      const auth = await session
+        .post('/api/auth/telegram')
+        .send({ initData: testInitData() })
+        .expect(200);
+      return await session
+        .put('/api/admin/products/' + imported.id)
+        .set('X-CSRF-Token', auth.body.csrfToken)
+        .send({
+          name: imported.name,
+          category: imported.category,
+          brand: imported.brand,
+          price: imported.price,
+          images: imported.images,
+          hasSizes: true,
+          stock: { M: 0, L: 1 },
+          stockConfirmed: true,
+          published: true,
+          isDemo: false,
+          version: imported.version,
+        })
+        .expect(200);
+    } finally {
+      writer.store.close();
+    }
+  })();
+  const expected = {
+    id: imported.id,
+    sku: imported.sku,
+    stock: { M: 0, L: 1 },
+    stockConfirmed: true,
+    published: true,
+    availability: 'available',
+  };
+  expect(saved.body).toMatchObject(expected);
+  const reader = createApp(config);
+  try {
+    const session = request.agent(reader.app);
+    await session
+      .post('/api/auth/telegram')
+      .send({ initData: testInitData() })
+      .expect(200);
+    const readListing = async () => {
+      const response = await session.get('/api/admin/products').expect(200);
+      return (response.body.products as Product[]).find(
+        (p) => p.id === imported.id,
+      );
+    };
+    expect(await readListing()).toMatchObject({
+      ...expected,
+      version: saved.body.version,
+    });
+    expect(
+      (
+        await request(reader.app)
+          .get('/api/products/' + imported.id)
+          .expect(200)
+      ).body,
+    ).toMatchObject(expected);
+    t.setItems(variants.map((row) => ({ ...row, cost: 7777 })));
+    externalReads.mockClear();
+    t.service.begin('full', true);
+    await t.drain();
+    expect(
+      externalReads.mock.calls.some(([endpoint]) => endpoint === 'catalogue'),
+    ).toBe(true);
+    expect(
+      externalReads.mock.calls.some(([endpoint]) => endpoint === 'balances'),
+    ).toBe(false);
+    expect(t.store.list()).toHaveLength(1);
+    expect(await readListing()).toMatchObject({ ...expected, price: 7777 });
+    expect(
+      (
+        await request(reader.app)
+          .get('/api/products/' + imported.id)
+          .expect(200)
+      ).body,
+    ).toMatchObject({ ...expected, price: 7777 });
+  } finally {
+    reader.store.close();
+  }
 });

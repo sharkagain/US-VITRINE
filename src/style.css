@@ -2853,3 +2853,327 @@ header {
     transition: none;
   }
 }
+
+/* Buyer shell 3.0. Keep native Telegram and iPhone insets. */
+header {
+  height: 66px;
+}
+.wordmark {
+  align-items: center;
+}
+.header-address {
+  min-height: 44px;
+  min-width: 62px;
+  padding-inline: 8px;
+  font-size: 12px;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+}
+.toolbar {
+  padding: 2px 0 9px;
+}
+.toolbar .search {
+  height: 46px;
+}
+.toolbar .search input {
+  min-width: 0;
+  font-size: 16px;
+}
+.toolbar .filter-button {
+  width: 46px;
+  height: 46px;
+}
+.toolbar .filter-button.has-filters::after {
+  display: none;
+}
+.filter-count {
+  position: absolute;
+  top: 0;
+  right: 0;
+  border-radius: 50%;
+  min-width: 17px;
+  height: 17px;
+  display: grid;
+  place-items: center;
+  font: 700 10px var(--us-font);
+  background: var(--us-text);
+  color: var(--us-ink);
+}
+.category-row {
+  padding-bottom: 15px;
+}
+.collection > .product-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (min-width: 760px) {
+  .collection > .product-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.collection .product-visual {
+  aspect-ratio: 1;
+}
+.collection .product-visual img {
+  object-fit: contain;
+}
+.collection .product-visual .favorite {
+  min-width: 44px;
+  min-height: 44px;
+}
+.collection .product-info {
+  width: 100%;
+}
+.collection .product-info h3 {
+  overflow-wrap: anywhere;
+}
+.bottom-nav {
+  box-shadow: none;
+}
+.storefront-info h1 {
+  font-size: clamp(24px, 6vw, 36px);
+  margin-block: 12px;
+}
+.storefront-info p {
+  color: var(--muted);
+  line-height: 1.5;
+}
+.storefront-info .store-info-box h2 {
+  font-size: 16px;
+  margin: 0 0 4px;
+}
+.store-info-box {
+  margin-top: 16px;
+}
+.store-links {
+  margin-block: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.store-links a,
+.address-maps a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding-inline: 13px;
+  border-radius: var(--us-radius-pill);
+  background: var(--surface);
+  color: inherit;
+  text-decoration: none;
+}
+.address-sheet {
+  width: min(100% - 16px, 440px);
+  inset: auto 0 var(--safe-bottom);
+  margin: 0 auto;
+  padding: 0;
+  background: var(--surface);
+  color: var(--us-text);
+  border-radius: var(--us-radius-panel);
+}
+.address-sheet[open] {
+  animation: address-in 0.23s var(--us-ease) both;
+}
+.address-sheet::backdrop {
+  background: #0008;
+  animation: address-fade 0.23s ease both;
+}
+.address-content {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  padding: 0 18px 18px;
+}
+.address-content > h2,
+.address-content > p {
+  margin: 0;
+}
+.address-content > p {
+  line-height: 1.55;
+  margin-bottom: 8px;
+}
+.address-grip {
+  height: 36px;
+  touch-action: none;
+  display: grid;
+  place-items: start center;
+  padding-top: 9px;
+}
+.address-grip span {
+  width: 34px;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--muted);
+}
+.address-close {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  position: absolute;
+  top: 14px;
+  right: 10px;
+}
+.address-content .reset {
+  min-height: 44px;
+  width: 100%;
+}
+.address-content input {
+  width: 100%;
+  min-height: 44px;
+}
+.address-maps {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.my-sizes {
+  margin: 14px 0 0;
+  border: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.my-sizes label {
+  display: grid;
+  gap: 4px;
+  grid-template-columns: 1fr 2fr;
+  align-items: center;
+  margin: 0;
+}
+.my-sizes label input {
+  min-width: 0;
+  min-height: 44px;
+}
+@keyframes address-in {
+  from {
+    transform: translateY(28px);
+    opacity: 0;
+  }
+}
+@keyframes address-fade {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .address-sheet[open],
+  .address-sheet::backdrop {
+    animation: none;
+  }
+}
+/* Compact text navigation and continuous search surface (3.0 catalogue). */
+.toolbar {
+  position: relative;
+  gap: 0;
+  border-radius: var(--us-radius-photo);
+  padding: 0;
+  margin: 2px 0 11px;
+  background: var(--us-surface-secondary);
+}
+.toolbar .search {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  min-height: 46px;
+  padding-inline: 14px 0;
+}
+.toolbar .filter-button {
+  background: transparent;
+  border: 0;
+  border-radius: var(--us-radius-photo);
+}
+.toolbar .filter-button:focus-visible {
+  outline-offset: -3px;
+}
+.toolbar .filter-count {
+  top: 3px;
+  right: 3px;
+}
+.category-row {
+  padding-bottom: 12px;
+}
+.category-row button {
+  background: var(--us-surface-secondary);
+  font-weight: 650;
+}
+.product-caption {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  column-gap: 5px;
+  width: 100%;
+}
+.product-caption h3 {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+  overflow-wrap: break-word;
+}
+.product-caption .sizes {
+  flex: 0 0 auto;
+  max-width: 100%;
+  white-space: nowrap;
+  min-width: 0;
+  margin: 0;
+  text-align: right;
+}
+.product-caption-stacked {
+  display: block;
+}
+.product-caption-stacked .sizes {
+  text-align: left;
+  white-space: normal;
+}
+@media (max-width: 350px) {
+  .product-caption {
+    display: block;
+  }
+  .product-caption .sizes {
+    text-align: left;
+    white-space: normal;
+  }
+}
+.collection .product-info {
+  padding-top: 8px;
+}
+.collection .product-info .prices {
+  margin-top: 2px;
+  font-size: clamp(16px, 4.7vw, 19px);
+  line-height: 1.24;
+}
+.collection .product-info .prices strong {
+  font-weight: 740;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.bottom-nav {
+  min-height: 54px;
+  padding: 4px;
+  gap: 2px;
+  border-radius: var(--us-radius-pill);
+  background: var(--us-surface-secondary);
+}
+.bottom-nav button {
+  min-height: 46px;
+  border-radius: var(--us-radius-pill);
+  flex-direction: row;
+  gap: 3px;
+  font-size: clamp(11px, 3.05vw, 13px);
+  font-weight: 650;
+}
+.bottom-nav button.active {
+  background: #37373b;
+}
+.bottom-nav b {
+  position: static;
+  min-width: 14px;
+  height: 14px;
+  padding-inline: 2px;
+  border: 0;
+  border-radius: var(--us-radius-pill);
+  font-size: 8px;
+  background: var(--us-text);
+  color: var(--us-ink);
+}

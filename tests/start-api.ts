@@ -17,6 +17,9 @@ const { app, store } = createApp({
     process.env.AI_USAGE_MODE === 'internal-test' ? 'internal-test' : undefined,
   allowDemo: true,
   production: false,
+  // Playwright workers share loopback IP; retain a finite limit without shared-IP false failures.
+  apiRequestLimit: 5000,
+  telegramAuthRequestLimit: 200,
   seed: demoProducts,
 });
 const server = app.listen(port, '127.0.0.1');

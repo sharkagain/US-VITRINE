@@ -63,10 +63,12 @@ test('поиск, фильтрация, размер, избранное, кор
     .getByRole('button', { name: 'Каталог', exact: true })
     .click();
   await page.getByRole('button', { name: 'Фильтры', exact: true }).click();
-  await page.getByLabel('Бренд', { exact: true }).selectOption('НЕ УКАЗАН');
-  await page.getByRole('button', { name: 'Показать товары' }).click();
-  await expect(page.locator('.product-card')).toHaveCount(6);
-  await page.getByRole('button', { name: 'Сбросить всё' }).click();
+  await page.getByLabel('Бренд', { exact: true }).selectOption('FJÄLLRÄVEN');
+  await page.getByRole('button', { name: /^Показать \(\d+\)$/ }).click();
+  await expect(page.locator('.product-card')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Фильтры 1', exact: true }).click();
+  await page.getByRole('button', { name: 'Сбросить фильтры' }).click();
+  await page.getByRole('button', { name: 'Показать (8)' }).click();
   await page.getByRole('button', { name: 'SALE', exact: true }).click();
   await expect(page.locator('.product-card')).toHaveCount(2);
   await expect(page.locator('body')).toHaveJSProperty(

@@ -6,7 +6,7 @@ test('каталог и карточка без горизонтального �
   await page.route('https://telegram.org/js/telegram-web-app.js', (route) =>
     route.abort(),
   );
-  for (const width of [320, 768, 1440]) {
+  for (const width of [320, 360, 375, 390, 393, 402, 414, 430, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/');
     await expect(page.locator('.product-card')).toHaveCount(8);

@@ -9,22 +9,40 @@ import cookieParser from 'cookie-parser';
 import multer from 'multer';
 import { optimizeImage } from './images';
 import {
+  photoSearchPreviewOrigins,
+  selectPhotoSearchProvider,
+  photoImportOrigins,
+  registerImageSearch,
+} from './image-search';
+import {
   randomBytes,
   randomUUID,
   createHash,
   timingSafeEqual,
 } from 'node:crypto';
-import { writeFile, unlink } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { writeFile, unlink, readFile } from 'node:fs/promises';
+import { existsSync, statSync } from 'node:fs';
+import { spinFrameInputBytes, spinSeriesOutputBytes } from '../shared/spin360';
 import path from 'node:path';
 import { z, ZodError } from 'zod';
 import { Store } from './database';
+import { createAnalytics, registerAnalytics } from './analytics';
+import { analyticsSource } from '../shared/analytics';
+import { publicationIssue } from '../shared/publication';
+import { hasFractionalRubles, money } from '../shared/money';
+import { registerPhotoThumbnails } from './photo-thumbnails';
+import { mountStoreRoutes, readStoreSettings } from './store';
 import { registerBackground } from './background';
 import { SabyClient } from './saby/client';
 import { InternalU2net, SabyService } from './saby/service';
 import { registerSaby } from './saby/routes';
 import { SabyError } from './saby/contracts';
-import { managerLink, resourceLink, orderMessage } from './links';
+import {
+  managerLink,
+  resourceLink,
+  orderMessage,
+  resourcePreview,
+} from './links';
 import type { OrderSnapshot } from '../shared/types';
 import { verifyInitData } from './auth';
 import { productInput, managerSchema, quoteInput } from './schema';
@@ -37,11 +55,18 @@ export type Config = {
   publicUrl: string;
   manager: string;
   botUsername?: string;
+  braveImageSearchKey?: string;
+  serperApiKey?: string;
+  photoSearchProvider?: string;
+  photoImportHosts?: string;
+  photoAutoImport?: boolean;
   sabyCredentialFile?: string;
   aiServiceUrl?: string;
   aiUsageMode?: 'internal-test';
   allowDemo: boolean;
   production: boolean;
+  apiRequestLimit?: number; // In-process test fixtures only; ignored in production.
+  telegramAuthRequestLimit?: number; // Isolated browser fixtures only.
   seed?: Product[];
 };
 type AuthRequest = Request & {
@@ -60,6 +85,10 @@ export function createApp(config: Config) {
       () => store.setting('ai_internal_enabled', '1') === '1',
     ),
   );
+  const photoSearch = selectPhotoSearchProvider(config);
+  const importOrigins = photoSearch
+    ? photoImportOrigins(config.photoImportHosts)
+    : [];
   const base = config.publicUrl.replace(/\/$/, '');
   if (config.production && !base.startsWith('https://'))
     throw new Error('Production PUBLIC_URL должен использовать HTTPS');
@@ -85,8 +114,14 @@ export function createApp(config: Config) {
           defaultSrc: ["'self'"],
           scriptSrc: ["'self'", 'https://telegram.org'],
           styleSrc: ["'self'", "'unsafe-inline'"],
-          imgSrc: ["'self'", 'data:', 'blob:'],
-          connectSrc: ["'self'"],
+          imgSrc: [
+            "'self'",
+            'data:',
+            'blob:',
+            ...photoSearchPreviewOrigins(photoSearch?.provider),
+          ],
+          mediaSrc: ["'self'", 'blob:'],
+          connectSrc: ["'self'", ...importOrigins],
           frameAncestors: [
             'https://web.telegram.org',
             'https://*.telegram.org',
@@ -105,7 +140,7 @@ export function createApp(config: Config) {
     '/api',
     rateLimit({
       windowMs: 60000,
-      limit: 300,
+      limit: config.production ? 300 : (config.apiRequestLimit ?? 300),
       standardHeaders: 'draft-7',
       legacyHeaders: false,
     }),
@@ -131,13 +166,32 @@ export function createApp(config: Config) {
     next();
   }
   app.use('/api', identity);
+  const analytics = createAnalytics(store.db);
+  const isStaff = (req: Request) =>
+    Boolean(role((req as AuthRequest).identity?.user.id));
+  function role(id?: number) {
+    if (id === undefined) return undefined;
+    if (config.adminIds.includes(id)) return 'owner' as const;
+    return store.db
+      .prepare('SELECT user_id FROM staff_members WHERE user_id=?')
+      .get(id)
+      ? ('seller' as const)
+      : undefined;
+  }
+  const ownerOnly = (req: AuthRequest, res: Response, next: NextFunction) => {
+    if (role(req.identity?.user.id) !== 'owner')
+      return res
+        .status(403)
+        .json({ error: 'Действие доступно только владельцу.' });
+    next();
+  };
   const staff = (req: AuthRequest, res: Response, next: NextFunction) => {
     if (!req.identity)
       return res.status(401).json({
         error:
           'Откройте приложение из Telegram и войдите в аккаунт сотрудника.',
       });
-    if (!config.adminIds.includes(req.identity.user.id))
+    if (!role(req.identity.user.id))
       return res.status(403).json({ error: 'У вас нет прав сотрудника.' });
     if (!['GET', 'HEAD'].includes(req.method)) {
       const origin = req.get('origin');
@@ -158,7 +212,14 @@ export function createApp(config: Config) {
   });
   app.post(
     '/api/auth/telegram',
-    rateLimit({ windowMs: 60000, limit: 20, legacyHeaders: false }),
+    rateLimit({
+      windowMs: 60000,
+      limit:
+        !config.production && config.allowDemo
+          ? (config.telegramAuthRequestLimit ?? 20)
+          : 20,
+      legacyHeaders: false,
+    }),
     (req: AuthRequest, res) => {
       try {
         const { initData } = z
@@ -198,7 +259,8 @@ export function createApp(config: Config) {
         });
         res.json({
           user,
-          isAdmin: config.adminIds.includes(user.id),
+          isAdmin: Boolean(role(user.id)),
+          role: role(user.id),
           csrfToken: csrf,
           sessionToken: token,
         });
@@ -212,7 +274,8 @@ export function createApp(config: Config) {
   app.get('/api/session', (req: AuthRequest, res) =>
     res.json({
       user: req.identity?.user ?? null,
-      isAdmin: !!req.identity && config.adminIds.includes(req.identity.user.id),
+      isAdmin: Boolean(role(req.identity?.user.id)),
+      role: role(req.identity?.user.id),
       csrfToken: req.identity?.csrf,
     }),
   );
@@ -239,7 +302,7 @@ export function createApp(config: Config) {
         .json({ error: 'Демонстрационный каталог выключен' });
     const products = store
       .list()
-      .filter((p) => p.published && p.isDemo === demo);
+      .filter((p) => !p.archivedAt && p.published && p.isDemo === demo);
     res.json({
       products,
       brands: [...new Set(products.map((p) => p.brand))],
@@ -248,6 +311,7 @@ export function createApp(config: Config) {
         manager: store.setting('manager', config.manager),
         winterSnow: store.setting('winter_snow', '1') === '1',
         allowDemo: config.allowDemo,
+        store: readStoreSettings(store),
       },
     });
   });
@@ -264,7 +328,13 @@ export function createApp(config: Config) {
   });
   app.get('/api/products/:id', (req, res) => {
     const p = store.get(String(req.params.id));
-    if (!p || !p.published || (p.isDemo && !config.allowDemo))
+    if (
+      !p ||
+      !p.published ||
+      p.archivedAt ||
+      p.availability !== 'available' ||
+      (p.isDemo && !config.allowDemo)
+    )
       return res.status(404).json({ error: 'Товар недоступен' });
     res.json(p);
   });
@@ -274,6 +344,7 @@ export function createApp(config: Config) {
     legacyHeaders: false,
   });
   app.get('/api/orders/:id', snapshotLimit, (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
     store.purgeSnapshots();
     const id = String(req.params.id);
     const row = /^[a-f0-9]{64}$/.test(id)
@@ -353,7 +424,7 @@ export function createApp(config: Config) {
         if (item.expectedPrice !== undefined && item.expectedPrice !== p.price)
           issues.push({
             id: p.id,
-            message: `Цена ${p.name} изменилась: ${p.price.toLocaleString('ru-RU')} ₽`,
+            message: `Цена ${p.name} изменилась: ${money(p.price)}`,
             price: p.price,
           });
         const cost = p.price * item.quantity;
@@ -369,8 +440,11 @@ export function createApp(config: Config) {
           unitPrice: p.price,
           lineTotal: cost,
         });
+        const amount = hasFractionalRubles(p.price)
+          ? `${item.quantity} шт. · За штуку: ${money(p.price)} · За позицию: ${money(cost)}`
+          : `${item.quantity} шт. × ${money(p.price)} = ${money(cost)}`;
         lines.push(
-          `${p.name} (${p.brand})\nАртикул: ${p.sku}\nРазмер: ${p.hasSizes ? item.size : 'не требуется'} · ${item.quantity} шт. × ${p.price.toLocaleString('ru-RU')} ₽ = ${cost.toLocaleString('ru-RU')} ₽\n${resourceLink(base, config.botUsername, 'product', p.id, p.isDemo)}`,
+          `${p.name} (${p.brand})\nАртикул: ${p.sku}\nРазмер: ${p.hasSizes ? item.size : 'не требуется'} · ${amount}\n${resourceLink(base, config.botUsername, 'product', p.id, p.isDemo)}`,
         );
       }
       if (new Set(items.map((i) => store.get(i.id)?.isDemo)).size > 1)
@@ -381,7 +455,7 @@ export function createApp(config: Config) {
         });
       const manager = store.setting('manager', config.manager);
       const isDemo = items.some((i) => store.get(i.id)?.isDemo);
-      let message = `Здравствуйте! Хочу оформить заказ ВИТРИНА US?${isDemo ? ' (демонстрационный каталог)' : ''}:\n\n${lines.join('\n\n')}\n\nИтого: ${total.toLocaleString('ru-RU')} ₽\nПодскажите, пожалуйста, наличие, оплату и доставку.`;
+      let message = `Здравствуйте! Хочу оформить заказ ВИТРИНА US?${isDemo ? ' (демонстрационный каталог)' : ''}:\n\n${lines.join('\n\n')}\n\nИтого: ${money(total)}\nПодскажите, пожалуйста, наличие, оплату и доставку.`;
       if (req.path.endsWith('/checkout') && issues.length === 0 && manager) {
         store.purgeSnapshots();
         const id = randomBytes(32).toString('hex');
@@ -398,12 +472,14 @@ export function createApp(config: Config) {
         store.db
           .prepare('INSERT INTO cart_snapshots(id,expires,data) VALUES(?,?,?)')
           .run(id, expires, JSON.stringify(snapshot));
+        if (!isDemo && !isStaff(req))
+          analytics.recordSnapshot(id, analyticsSource(req.body?.source));
         const link = resourceLink(base, config.botUsername, 'order', id);
         message = orderMessage(
           manager,
           `Здравствуйте! Хочу оформить заказ ВИТРИНА US?${isDemo ? ' (демонстрационный каталог)' : ''}:`,
           lines,
-          `Итого: ${total.toLocaleString('ru-RU')} ₽\nЗаявка: ${link}\nНаличие, оплату и доставку согласуем с менеджером. Заявка не резервирует товар.`,
+          `Итого: ${money(total)}\nЗаявка: ${link}\nНаличие, оплату и доставку согласуем с менеджером. Заявка не резервирует товар.`,
         );
       }
       res.json({
@@ -424,18 +500,54 @@ export function createApp(config: Config) {
       .strict()
       .parse(req.body);
     const p = store.get(String(req.params.id));
-    if (!p || !p.published || (p.isDemo && !config.allowDemo))
+    if (
+      !p ||
+      !p.published ||
+      p.archivedAt ||
+      p.availability !== 'available' ||
+      (p.isDemo && !config.allowDemo)
+    )
       return res.status(404).json({ error: 'Товар недоступен' });
-    if (size && p.hasSizes && !Object.hasOwn(p.stock, size))
-      return res.status(400).json({ error: 'Размер не найден' });
+    if (
+      size &&
+      (!p.hasSizes || !Object.hasOwn(p.stock, size) || p.stock[size] < 1)
+    )
+      return res.status(409).json({
+        error: 'Этот размер больше недоступен. Выберите другой размер.',
+      });
     const manager = store.setting('manager', config.manager);
-    const message = `Здравствуйте! Хочу узнать детали о товаре ВИТРИНА US?${p.isDemo ? ' (демо)' : ''}:\n${p.name} (${p.brand})\nАртикул: ${p.sku}\n${p.hasSizes ? (size ? `Размер: ${size}\n` : '') : 'Без размера\n'}Цена: ${p.price.toLocaleString('ru-RU')} ₽\n${resourceLink(base, config.botUsername, 'product', p.id, p.isDemo)}`;
+    const message = `Здравствуйте! Хочу узнать детали о товаре ВИТРИНА US?${p.isDemo ? ' (демо)' : ''}:\n${p.name} (${p.brand})\nАртикул: ${p.sku}\n${p.hasSizes ? (size ? `Размер: ${size}\n` : '') : 'Без размера\n'}Цена: ${money(p.price)}\n${resourceLink(base, config.botUsername, 'product', p.id, p.isDemo)}`;
     res.json({
       message,
       url: manager ? managerLink(manager, message) : null,
     });
   });
   app.use('/api/admin', staff);
+  registerImageSearch(app, photoSearch?.key, {
+    provider: photoSearch?.provider,
+    importOrigins,
+    automaticEnabled: config.photoAutoImport,
+  });
+  mountStoreRoutes(app, store, config, ownerOnly);
+  app.use('/api/admin/saby', ownerOnly);
+  app.use('/api/admin/analytics', ownerOnly);
+  registerAnalytics(app, {
+    analytics,
+    origin: new URL(base).origin,
+    isStaff,
+    findPublicProduct: (id) => {
+      const p = store.get(id);
+      return p && !p.archivedAt && p.availability === 'available'
+        ? p
+        : undefined;
+    },
+    findSnapshot: (id) => {
+      const row = store.db
+        .prepare('SELECT data FROM cart_snapshots WHERE id=? AND expires>?')
+        .get(id, Date.now()) as { data: string } | undefined;
+      return row ? (JSON.parse(row.data) as OrderSnapshot) : undefined;
+    },
+  });
   registerSaby(app, saby, (req, action, id) =>
     store.audit((req as AuthRequest).identity!.user, action, id),
   );
@@ -444,10 +556,75 @@ export function createApp(config: Config) {
     store,
     config.aiUsageMode === 'internal-test' ? config.aiServiceUrl : undefined,
     (req) => (req as AuthRequest).identity!.user,
+    {
+      ownerOnly,
+      update: (previous, images) => {
+        const input = { ...previous, images };
+        validateImages(input);
+        saby.guardEdit(previous, input);
+        const next = store.write(input, previous.id, previous.version);
+        saby.afterEdit(previous, next);
+        return next;
+      },
+    },
   );
+  app.get('/api/admin/staff', ownerOnly, (_req, res) => {
+    res.json({
+      owners: config.adminIds,
+      sellers: store.db
+        .prepare('SELECT user_id AS id FROM staff_members ORDER BY user_id')
+        .all(),
+    });
+  });
+  app.put('/api/admin/staff/:id', ownerOnly, (req: AuthRequest, res) => {
+    const id = z.coerce
+      .number()
+      .int()
+      .positive()
+      .max(Number.MAX_SAFE_INTEGER)
+      .parse(req.params.id);
+    const { enabled } = z
+      .object({ enabled: z.boolean() })
+      .strict()
+      .parse(req.body);
+    if (config.adminIds.includes(id))
+      return res
+        .status(409)
+        .json({ error: 'Доступ владельца нельзя изменить здесь.' });
+    if (enabled)
+      store.db
+        .prepare('INSERT OR IGNORE INTO staff_members(user_id) VALUES(?)')
+        .run(id);
+    else store.db.prepare('DELETE FROM staff_members WHERE user_id=?').run(id);
+    store.audit(
+      req.identity!.user,
+      enabled ? 'staff-grant' : 'staff-revoke',
+      String(id),
+    );
+    res.json({ ok: true });
+  });
+  app.get('/api/admin/export', ownerOnly, (_req, res) => {
+    res.attachment('vitrina-catalogue.json').json({
+      products: store.list(),
+      brands: store.tags('brands'),
+      categories: store.tags('categories'),
+      store: readStoreSettings(store),
+    });
+  });
+  app.get('/api/admin/audit', ownerOnly, (_req, res) => {
+    res.json({
+      items: store.db
+        .prepare(
+          'SELECT audit.*, product_audit.previous FROM audit LEFT JOIN product_audit ON audit_id=audit.id ORDER BY audit.id DESC LIMIT 100',
+        )
+        .all(),
+    });
+  });
   app.get('/api/admin/products', (_req, res) =>
     res.json({
-      products: store.list().filter((p) => saby.info(p.id)?.hidden !== 2),
+      products: store
+        .list()
+        .filter((p) => p.archivedAt || saby.info(p.id)?.hidden !== 2),
       localAutoPublish: saby.config().autoPublish,
       photoWarnings: Object.fromEntries(
         (
@@ -486,9 +663,40 @@ export function createApp(config: Config) {
           status: 400,
         });
     }
+    let bytes = 0;
+    for (const frame of input.spin360?.frames ?? []) {
+      const file = statSync(path.join(config.dataDir, frame.slice(1)), {
+        throwIfNoEntry: false,
+      });
+      if (
+        !file?.isFile() ||
+        !store.db.prepare('SELECT 1 FROM media WHERE path=?').get(frame)
+      )
+        throw Object.assign(new Error('Кадр 360° не найден'), { status: 400 });
+      bytes += file.size;
+    }
+    if (bytes > spinSeriesOutputBytes)
+      throw Object.assign(new Error('Готовая серия 360° больше 12 МБ'), {
+        status: 400,
+      });
+  }
+  function assertNewPublication(
+    input: z.infer<typeof productInput>,
+    previous?: Product,
+  ) {
+    if (!input.published || previous?.published) return;
+    const issue = publicationIssue({
+      ...input,
+      stockConfirmed: input.stockConfirmed ?? previous?.stockConfirmed,
+    });
+    if (issue)
+      throw Object.assign(new Error('Нельзя опубликовать: ' + issue), {
+        status: 400,
+      });
   }
   app.post('/api/admin/products', (req: AuthRequest, res) => {
     const input = productInput.parse(req.body);
+    assertNewPublication(input);
     validateImages(input);
     const p = store.write(input);
     store.audit(req.identity!.user, 'create', p.id);
@@ -501,6 +709,15 @@ export function createApp(config: Config) {
       .parse(req.body);
     const previous = store.get(String(req.params.id));
     const source = previous && saby.info(previous.id);
+    if (previous?.archivedAt)
+      return res
+        .status(409)
+        .json({ error: 'Сначала восстановите карточку из архива.' });
+    if (previous && previous.version !== version)
+      return res.status(409).json({
+        error: 'Карточка изменена другим сотрудником.',
+        current: previous,
+      });
     let input = productInput.parse(raw);
     if (previous && source) {
       const stockChanged =
@@ -518,11 +735,15 @@ export function createApp(config: Config) {
           : previous.stockConfirmed,
       });
     }
+    assertNewPublication(input, previous);
     validateImages(input);
     if (previous) saby.guardEdit(previous, input);
-    const p = store.write(input, String(req.params.id), version);
-    if (previous) saby.afterEdit(previous, p);
-    store.audit(req.identity!.user, 'update', p.id);
+    const p = store.transaction(() => {
+      const updated = store.write(input, String(req.params.id), version);
+      if (previous) saby.afterEdit(previous, updated);
+      store.audit(req.identity!.user, 'update', updated.id, previous);
+      return updated;
+    });
     res.json(p);
   });
   app.patch('/api/admin/products/:id/stock', (req: AuthRequest, res) => {
@@ -537,10 +758,11 @@ export function createApp(config: Config) {
       .strict()
       .parse(req.body);
     const p = store.get(String(req.params.id));
-    if (!p) return res.sendStatus(404);
+    if (!p || p.archivedAt) return res.sendStatus(404);
     const {
       id,
       sku,
+      archivedAt: _archivedAt,
       sizes,
       availability,
       createdAt,
@@ -548,25 +770,18 @@ export function createApp(config: Config) {
       version: oldVersion,
       ...input
     } = p;
-    saby.guardEdit(
-      p,
-      productInput.parse({
-        ...input,
-        stock,
-        ...(saby.info(p.id)?.localStock ? { stockConfirmed: true } : {}),
-      }),
-    );
-    const value = store.write(
-      productInput.parse({
-        ...input,
-        stock,
-        ...(saby.info(p.id)?.localStock ? { stockConfirmed: true } : {}),
-      }),
-      p.id,
-      version,
-    );
-    saby.saveLocalStock(value);
-    store.audit(req.identity!.user, 'stock', p.id);
+    const next = productInput.parse({
+      ...input,
+      stock,
+      ...(saby.info(p.id)?.localStock ? { stockConfirmed: true } : {}),
+    });
+    saby.guardEdit(p, next);
+    const value = store.transaction(() => {
+      const updated = store.write(next, p.id, version);
+      saby.saveLocalStock(updated);
+      store.audit(req.identity!.user, 'stock', p.id, p);
+      return updated;
+    });
     res.json(value);
   });
   app.patch('/api/admin/products/:id/price', (req: AuthRequest, res) => {
@@ -585,10 +800,12 @@ export function createApp(config: Config) {
       .strict()
       .parse(req.body);
     const p = store.get(String(req.params.id));
-    if (!p) return res.status(404).json({ error: 'Товар не найден' });
+    if (!p || p.archivedAt)
+      return res.status(404).json({ error: 'Товар не найден' });
     const {
       id,
       sku,
+      archivedAt: _archivedAt,
       sizes,
       availability,
       createdAt,
@@ -613,26 +830,202 @@ export function createApp(config: Config) {
       p.id,
       change.version,
     );
-    store.audit(req.identity!.user, 'price', p.id);
+    store.audit(req.identity!.user, 'price', p.id, p);
     res.json(value);
   });
+  const versionInput = z
+    .object({ version: z.number().int().positive() })
+    .strict();
+  function archiveProduct(p: Product, actor: User) {
+    if (p.archivedAt) return p;
+    const updated = store.setArchive(p, true);
+    store.db
+      .prepare('UPDATE saby_groups SET hidden=2 WHERE product_id=?')
+      .run(p.id);
+    store.audit(actor, 'archive', p.id, p);
+    return updated;
+  }
   app.delete('/api/admin/products/:id', (req: AuthRequest, res) => {
-    const { version } = z
-      .object({ version: z.number().int().positive() })
-      .parse(req.body);
+    const { version } = versionInput.parse(req.body);
     const p = store.get(String(req.params.id));
     if (!p) return res.sendStatus(404);
+    if (p.archivedAt) return res.json({ ok: true });
     if (p.version !== version)
-      return res.status(409).json({ error: 'Товар изменён. Обновите список.' });
-    if (!saby.hide(p, true))
-      store.db.prepare('DELETE FROM products WHERE id=?').run(p.id);
-    store.audit(req.identity!.user, 'delete', p.id);
+      return res
+        .status(409)
+        .json({ error: 'Товар изменён. Обновите список.', current: p });
+    store.transaction(() => archiveProduct(p, req.identity!.user));
     res.json({ ok: true });
   });
-  app.post('/api/admin/products/bulk', (req: AuthRequest, res) => {
-    const { action, items } = z
+  app.post('/api/admin/products/:id/restore', (req: AuthRequest, res) => {
+    const { version } = versionInput.parse(req.body);
+    const p = store.get(String(req.params.id));
+    if (!p?.archivedAt)
+      return res.status(404).json({ error: 'Карточка не в архиве' });
+    if (p.version !== version)
+      return res.status(409).json({ error: 'Товар изменён.', current: p });
+    res.json(
+      store.transaction(() => {
+        const updated = store.setArchive(p, false);
+        store.db
+          .prepare('UPDATE saby_groups SET hidden=1 WHERE product_id=?')
+          .run(p.id);
+        store.audit(req.identity!.user, 'restore', p.id, p);
+        return updated;
+      }),
+    );
+  });
+  app.post('/api/admin/products/purge', ownerOnly, (req: AuthRequest, res) => {
+    const { items, confirm } = z
       .object({
-        action: z.enum(['publish', 'delete']),
+        items: z
+          .array(
+            z
+              .object({
+                id: z.string().min(1).max(80),
+                version: z.number().int().positive(),
+              })
+              .strict(),
+          )
+          .min(1)
+          .max(2000),
+        confirm: z.number().int().positive(),
+      })
+      .strict()
+      .parse(req.body);
+    if (
+      confirm !== items.length ||
+      new Set(items.map((item) => item.id)).size !== items.length
+    )
+      return res
+        .status(400)
+        .json({ error: 'Повторно подтвердите точное количество товаров.' });
+    store.transaction(() => {
+      for (const { id, version } of items) {
+        const p = store.get(id);
+        if (!p?.archivedAt || p.version !== version)
+          throw Object.assign(new Error('Архив изменился. Обновите список.'), {
+            status: 409,
+          });
+        // Keep the source link/tombstone and media. These are not owned by a storefront card.
+        store.db.prepare('DELETE FROM products WHERE id=?').run(id);
+        store.audit(req.identity!.user, 'purge', id, p);
+      }
+    });
+    res.json({ ok: true, done: items.length });
+  });
+  const saleRequest = z.object({
+    version: z.number().int().positive(),
+    size: z.string().trim().min(1).max(24),
+    quantity: z.number().int().positive().max(99999),
+    key: z.uuid(),
+  });
+  const salePayload = (id: string, value: z.infer<typeof saleRequest>) =>
+    JSON.stringify([id, value.version, value.size, value.quantity]);
+  function saleReceipt(key: string, actor: number, payload: string) {
+    const receipt = store.db
+      .prepare(
+        'SELECT actor,payload,result FROM product_operations WHERE key=?',
+      )
+      .get(key) as
+      { actor: number; payload: string; result: string } | undefined;
+    if (receipt && (receipt.actor !== actor || receipt.payload !== payload))
+      throw Object.assign(new Error('Запрос уже использован.'), {
+        status: 409,
+      });
+    return receipt;
+  }
+  app.post(
+    '/api/admin/products/:id/sale/reconcile',
+    (req: AuthRequest, res) => {
+      const id = String(req.params.id);
+      const value = saleRequest
+        .extend({ action: z.enum(['check', 'cancel']) })
+        .strict()
+        .parse(req.body);
+      const actor = req.identity!.user.id;
+      const payload = salePayload(id, value);
+      const status = store.transaction(() => {
+        const existing = saleReceipt(value.key, actor, payload);
+        if (existing)
+          return existing.result === 'null' ? 'cancelled' : 'recorded';
+        if (value.action === 'check') return 'unknown';
+        // Atomically close an unrecorded attempt. An in-flight submit using the
+        // same key will find this marker and cannot decrement stock later.
+        store.db
+          .prepare(
+            'INSERT INTO product_operations(key,actor,payload,result,created) VALUES(?,?,?,?,?)',
+          )
+          .run(value.key, actor, payload, 'null', Date.now());
+        return 'cancelled';
+      });
+      res.json({ status });
+    },
+  );
+  app.post('/api/admin/products/:id/sale', (req: AuthRequest, res) => {
+    const id = String(req.params.id);
+    const request = saleRequest.strict().parse(req.body);
+    const actor = req.identity!.user;
+    const payload = salePayload(id, request);
+    const result = store.transaction(() => {
+      store.db
+        .prepare('DELETE FROM product_operations WHERE created<?')
+        .run(Date.now() - 90 * 86400000);
+      const old = saleReceipt(request.key, actor.id, payload);
+      if (old) {
+        if (old.result === 'null')
+          throw Object.assign(new Error('Эта попытка продажи уже отменена.'), {
+            status: 409,
+          });
+        return JSON.parse(old.result) as Product;
+      }
+      const p = store.get(id);
+      if (!p || p.archivedAt || p.isDemo)
+        throw Object.assign(new Error('Товар недоступен.'), { status: 404 });
+      if (saby.info(id)?.localStock === false)
+        throw Object.assign(
+          new Error('Продажу по этому товару внесите в СБИС.'),
+          { status: 409 },
+        );
+      if (
+        p.stockConfirmed === false ||
+        !Object.hasOwn(p.stock, request.size) ||
+        p.stock[request.size] < request.quantity
+      )
+        throw Object.assign(
+          new Error('Не хватает подтверждённого остатка этого размера.'),
+          { status: 409 },
+        );
+      const value = store.write(
+        {
+          ...p,
+          stock: {
+            ...p.stock,
+            [request.size]: p.stock[request.size] - request.quantity,
+          },
+          stockConfirmed: true,
+        },
+        id,
+        request.version,
+      );
+      saby.saveLocalStock(value);
+      store.audit(actor, 'sale', id, p);
+      analytics.recordSale(request.key, p, request.size);
+      store.db
+        .prepare(
+          'INSERT INTO product_operations(key,actor,payload,result,created) VALUES(?,?,?,?,?)',
+        )
+        .run(request.key, actor.id, payload, JSON.stringify(value), Date.now());
+      return value;
+    });
+    res.json(result);
+  });
+  app.post('/api/admin/products/bulk', (req: AuthRequest, res) => {
+    const { action, items, value, scope } = z
+      .object({
+        action: z.enum(['publish', 'delete', 'brand', 'category']),
+        value: z.string().trim().min(1).max(80).optional(),
+        scope: z.enum(['selected', 'catalogue']).default('selected'),
         items: z
           .array(
             z
@@ -655,13 +1048,38 @@ export function createApp(config: Config) {
     const skip = (reason: string) => {
       skipped[reason] = (skipped[reason] ?? 0) + 1;
     };
+    if ((action === 'brand' || action === 'category') && !value)
+      return res.status(400).json({ error: 'Укажите новое значение.' });
+    if (action === 'delete' && role(req.identity?.user.id) !== 'owner')
+      return res
+        .status(403)
+        .json({ error: 'Массовое архивирование доступно только владельцу.' });
     let done = 0;
     store.db.exec('BEGIN IMMEDIATE');
     try {
+      if (scope === 'catalogue') {
+        const current = store
+          .list()
+          .filter((p) => !p.archivedAt && saby.info(p.id)?.hidden !== 2);
+        if (
+          current.length !== items.length ||
+          current.some(
+            (p) => !items.some((x) => x.id === p.id && x.version === p.version),
+          )
+        )
+          throw Object.assign(new Error('Состав каталога изменился.'), {
+            status: 409,
+          });
+      }
       for (const { id, version } of items) {
         const p = store.get(id);
         const source = p && saby.info(id);
-        if (!p || source?.hidden === 2 || p.version !== version) {
+        if (
+          !p ||
+          p.archivedAt ||
+          source?.hidden === 2 ||
+          p.version !== version
+        ) {
           if (action === 'delete')
             throw Object.assign(
               new Error(
@@ -673,9 +1091,22 @@ export function createApp(config: Config) {
           continue;
         }
         if (action === 'delete') {
-          if (!saby.hide(p, true))
-            store.db.prepare('DELETE FROM products WHERE id=?').run(p.id);
-          store.audit(req.identity!.user, 'delete', p.id);
+          archiveProduct(p, req.identity!.user);
+          done++;
+          continue;
+        }
+        if (action === 'brand' || action === 'category') {
+          if (
+            action === 'category' &&
+            value === 'Без категории' &&
+            p.published
+          ) {
+            skip('категория обязательна');
+            continue;
+          }
+          const next = store.write({ ...p, [action]: value! }, p.id, version);
+          saby.afterEdit(p, next);
+          store.audit(req.identity!.user, 'bulk-' + action, p.id, p);
           done++;
           continue;
         }
@@ -683,29 +1114,15 @@ export function createApp(config: Config) {
           skip('уже опубликован');
           continue;
         }
-        if (
-          !p.images.length ||
-          p.category === 'Без категории' ||
-          p.stockConfirmed === false ||
-          !Object.values(p.stock).some((n) => n > 0) ||
-          source?.archived
-        ) {
-          skip(
-            !p.images.length
-              ? 'без фото'
-              : p.category === 'Без категории'
-                ? 'без категории'
-                : p.stockConfirmed === false
-                  ? 'наличие не подтверждено'
-                  : source?.archived
-                    ? 'исключён из СБИС'
-                    : 'нет в наличии',
-          );
+        const issue = publicationIssue(p);
+        if (issue || source?.archived) {
+          skip(issue ?? 'исключён из СБИС');
           continue;
         }
         const {
           id: _id,
           sku,
+          archivedAt: _archivedAt,
           sizes,
           availability,
           createdAt,
@@ -750,10 +1167,27 @@ export function createApp(config: Config) {
     storage: multer.memoryStorage(),
     limits: { fileSize: 16 * 1024 * 1024, files: 1, fields: 0 },
   });
+  const uploadFrame = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: spinFrameInputBytes, files: 1, fields: 0 },
+  });
+  const imageRate = rateLimit({
+    windowMs: 60000,
+    limit: 20,
+    legacyHeaders: false,
+  });
+  const spinRate = rateLimit({
+    windowMs: 60000,
+    limit: 42,
+    legacyHeaders: false,
+  });
+  const isSpinFrame = (req: Request) =>
+    /^\/api\/admin\/images\/spin-frame\/?$/i.test(req.path);
   let imageJobs = 0;
   app.post(
-    '/api/admin/images',
-    rateLimit({ windowMs: 60000, limit: 20, legacyHeaders: false }),
+    ['/api/admin/images', '/api/admin/images/spin-frame'],
+    (req, res, next) =>
+      (isSpinFrame(req) ? spinRate : imageRate)(req, res, next),
     (req: AuthRequest, res, next) => {
       if (imageJobs >= 1)
         return res.status(429).json({
@@ -776,7 +1210,8 @@ export function createApp(config: Config) {
       res.once('close', releaseIdle);
       next();
     },
-    upload.single('image'),
+    (req, res, next) =>
+      (isSpinFrame(req) ? uploadFrame : upload).single('image')(req, res, next),
     async (req: AuthRequest, res) => {
       req.imageRunning = true;
       if (!req.file) {
@@ -784,8 +1219,11 @@ export function createApp(config: Config) {
         return res.status(400).json({ error: 'Выберите фотографию' });
       }
       try {
-        const output = await optimizeImage(req.file.buffer);
-        const name = `${randomUUID()}.webp`,
+        const frame = isSpinFrame(req);
+        const output = await optimizeImage(req.file.buffer, frame);
+        if (frame && output.length > spinSeriesOutputBytes)
+          throw new Error('Кадр 360° слишком тяжёлый');
+        const name = `${randomUUID()}${frame ? '-f360' : ''}.webp`,
           url = `/uploads/${name}`,
           target = path.join(config.dataDir, 'uploads', name);
         await writeFile(target, output, { flag: 'wx', mode: 0o600 });
@@ -801,15 +1239,16 @@ export function createApp(config: Config) {
         res.status(201).json({ url });
       } catch {
         res.status(400).json({
-          error:
-            'Не удалось обработать фото. Выберите JPEG, PNG, WebP, AVIF или HEIC/HEIF до 16 МБ и 50 мегапикселей.',
+          error: isSpinFrame(req)
+            ? 'Не удалось обработать кадр 360°. Выберите JPEG, PNG, WebP, AVIF или HEIC/HEIF до 8 МБ и 50 мегапикселей.'
+            : 'Не удалось обработать фото. Выберите JPEG, PNG, WebP, AVIF или HEIC/HEIF до 16 МБ и 50 мегапикселей.',
         });
       } finally {
         req.imageRelease?.();
       }
     },
   );
-  app.put('/api/admin/appearance', (req: AuthRequest, res) => {
+  app.put('/api/admin/appearance', ownerOnly, (req: AuthRequest, res) => {
     const { winterSnow } = z
       .object({ winterSnow: z.boolean() })
       .strict()
@@ -818,7 +1257,7 @@ export function createApp(config: Config) {
     store.audit(req.identity!.user, 'settings', 'appearance');
     res.json({ winterSnow });
   });
-  app.put('/api/admin/settings', (req: AuthRequest, res) => {
+  app.put('/api/admin/settings', ownerOnly, (req: AuthRequest, res) => {
     const { manager } = z
       .object({ manager: managerSchema })
       .strict()
@@ -889,6 +1328,7 @@ export function createApp(config: Config) {
     store.audit(req.identity!.user, 'tag-delete', `${kind}:${name}`);
     res.json({ ok: true });
   });
+  registerPhotoThumbnails(app, path.join(config.dataDir, 'uploads'));
   app.use(
     '/uploads',
     (req, res, next) =>
@@ -904,12 +1344,33 @@ export function createApp(config: Config) {
     res.status(404).json({ error: 'Ресурс не найден' }),
   );
   app.use(express.static(path.resolve('dist'), { index: false }));
-  app.get('/', (req, res) => {
+  app.get('/', async (req, res) => {
     if (
       req.query.order ||
       String(req.query.tgWebAppStartParam ?? '').startsWith('o_')
     )
-      res.set('X-Robots-Tag', 'noindex, nofollow');
+      res
+        .set('X-Robots-Tag', 'noindex, nofollow')
+        .set('Cache-Control', 'private, no-store');
+    else if (typeof req.query.product === 'string') {
+      const p = store.get(req.query.product);
+      if (
+        p?.published &&
+        !p.archivedAt &&
+        !p.isDemo &&
+        p.availability === 'available'
+      ) {
+        const html = await readFile(path.resolve('dist/index.html'), 'utf8');
+        return res.type('html').send(
+          resourcePreview(html, {
+            url: resourceLink(base, undefined, 'product', p.id),
+            title: p.name,
+            description: [p.brand, p.sku].filter(Boolean).join(' · '),
+            image: p.images[0],
+          }),
+        );
+      }
+    }
     res.sendFile(path.resolve('dist/index.html'));
   });
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {

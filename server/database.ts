@@ -21,6 +21,9 @@ export class Store {
   CREATE TABLE IF NOT EXISTS image_variants(path TEXT PRIMARY KEY,source TEXT NOT NULL,background TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user TEXT NOT NULL,csrf TEXT NOT NULL,expires INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,actor INTEGER NOT NULL,action TEXT NOT NULL,target TEXT NOT NULL,createdAt TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS staff_members(user_id INTEGER PRIMARY KEY);
+  CREATE TABLE IF NOT EXISTS product_operations(key TEXT PRIMARY KEY, actor INTEGER NOT NULL, payload TEXT NOT NULL, result TEXT NOT NULL, created INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS product_audit(audit_id INTEGER PRIMARY KEY, previous TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS sequences(name TEXT PRIMARY KEY,value INTEGER NOT NULL);`);
     const version = (
       this.db.prepare('PRAGMA user_version').get() as { user_version: number }
@@ -135,6 +138,18 @@ export class Store {
     const now = new Date().toISOString();
     const value: Product = {
       ...input,
+      spin360:
+        input.spin360 === null ? undefined : (input.spin360 ?? old?.spin360),
+      photoAngles:
+        input.images.length >= 2 && input.images[0] !== input.images[1]
+          ? (input.photoAngles ??
+            (input.images[0] === old?.images[0] &&
+            input.images[1] === old?.images[1]
+              ? old.photoAngles
+              : undefined))
+          : undefined,
+      archivedAt: old?.archivedAt,
+      published: !old?.archivedAt && input.published,
       id,
       sku: old?.sku ?? seedSku ?? this.allocateSku(),
       sizes: input.hasSizes ? Object.keys(input.stock) : [],
@@ -149,11 +164,23 @@ export class Store {
       version: (old?.version ?? 0) + 1,
     };
     try {
-      this.db
-        .prepare(
-          'INSERT INTO products(id,sku,data) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET sku=excluded.sku,data=excluded.data',
-        )
-        .run(id, value.sku, JSON.stringify(value));
+      if (expectedVersion !== undefined) {
+        const { changes } = this.db
+          .prepare(
+            "UPDATE products SET data=? WHERE id=? AND json_extract(data,'$.version')=?",
+          )
+          .run(JSON.stringify(value), id, expectedVersion);
+        if (!changes)
+          throw Object.assign(
+            new Error('Товар изменён другим сотрудником. Обновите список.'),
+            { status: 409 },
+          );
+      } else
+        this.db
+          .prepare(
+            'INSERT INTO products(id,sku,data) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET sku=excluded.sku,data=excluded.data',
+          )
+          .run(id, value.sku, JSON.stringify(value));
     } catch (e) {
       if (String(e).includes('UNIQUE'))
         throw Object.assign(new Error('Артикул уже используется'), {
@@ -177,12 +204,46 @@ export class Store {
         return sku;
     }
   }
-  audit(user: User, action: string, target: string) {
-    this.db
+  setArchive(old: Product, archive: boolean) {
+    const next = {
+      ...old,
+      published: false,
+      archivedAt: archive ? new Date().toISOString() : undefined,
+      version: old.version + 1,
+      updatedAt: new Date().toISOString(),
+    };
+    const { changes } = this.db
+      .prepare(
+        "UPDATE products SET data=? WHERE id=? AND json_extract(data,'$.version')=?",
+      )
+      .run(JSON.stringify(next), old.id, old.version);
+    if (!changes)
+      throw Object.assign(new Error('Товар изменён другим сотрудником.'), {
+        status: 409,
+      });
+    return next;
+  }
+  transaction<T>(action: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = action();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+  audit(user: User, action: string, target: string, previous?: Product) {
+    const result = this.db
       .prepare(
         'INSERT INTO audit(actor,action,target,createdAt) VALUES(?,?,?,?)',
       )
       .run(user.id, action, target, new Date().toISOString());
+    if (previous)
+      this.db
+        .prepare('INSERT INTO product_audit(audit_id,previous) VALUES(?,?)')
+        .run(result.lastInsertRowid, JSON.stringify(previous));
   }
   close() {
     if (this.db.isOpen) this.db.close();

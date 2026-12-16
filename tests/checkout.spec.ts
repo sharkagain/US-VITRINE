@@ -92,8 +92,11 @@ test('три входа под заказ, кодирование запроса
     }),
   );
   await page.goto('/');
-  await expect(page.locator('.sourcing-tile')).toBeVisible();
-  await page.locator('.sourcing-tile').click();
+  const endOfCatalog = page.locator('.sourcing-end');
+  await expect(endOfCatalog).toHaveCount(1);
+  await endOfCatalog
+    .getByRole('button', { name: 'Связаться с менеджером' })
+    .click();
   await expect
     .poll(() => page.evaluate(() => (window as any).links.length))
     .toBe(1);
@@ -123,12 +126,20 @@ test('три входа под заказ, кодирование запроса
     animations: 'disabled',
   });
   await page.getByLabel('Поиск товаров').fill('');
+  const navigation = page.getByRole('navigation');
+  await navigation
+    .getByRole('button', { name: 'Магазин', exact: true })
+    .click();
   await page
+    .locator('.sourcing-end')
     .getByRole('button', { name: 'Связаться с менеджером', exact: true })
     .click();
   await expect
     .poll(() => page.evaluate(() => (window as any).links.length))
     .toBe(3);
+  await navigation
+    .getByRole('button', { name: 'Каталог', exact: true })
+    .click();
   await page
     .getByRole('button', { name: 'Открыть Кроссовки Court Low', exact: true })
     .click();
@@ -238,4 +249,77 @@ test('три входа под заказ, кодирование запроса
   );
   await expect(device.getByRole('dialog')).toBeVisible();
   await other.close();
+});
+
+test('устаревший выбранный размер не уходит менеджеру и карточка обновляется', async ({
+  page,
+}) => {
+  const auth = await page.request.post('/api/auth/telegram', {
+    data: { initData: testInitData() },
+  });
+  const session = await auth.json();
+  const headers = { 'X-CSRF-Token': session.csrfToken };
+  const created = await page.request.post('/api/admin/products', {
+    headers,
+    data: {
+      name: 'Проверка устаревшего размера',
+      brand: 'Тест',
+      category: 'Одежда',
+      price: 1000,
+      hasSizes: true,
+      stock: { M: 1, L: 1 },
+      images: ['/images/coat.jpg'],
+      published: true,
+      isDemo: true,
+      stockConfirmed: true,
+    },
+  });
+  expect(created.status()).toBe(201);
+  const item = await created.json();
+  try {
+    await page.route('https://telegram.org/js/telegram-web-app.js', (route) =>
+      route.fulfill({
+        contentType: 'application/javascript',
+        body: 'window.openedLinks=[];window.Telegram={WebApp:{ready(){},expand(){},openTelegramLink(url){window.openedLinks.push(url)}}};',
+      }),
+    );
+    await page.goto('/?product=' + encodeURIComponent(item.id) + '&mode=demo');
+    const detail = page.getByRole('dialog', { name: item.name });
+    await detail.getByRole('button', { name: 'M', exact: true }).click();
+    const changed = await page.request.patch(
+      '/api/admin/products/' + item.id + '/stock',
+      {
+        headers,
+        data: { stock: { M: 0, L: 1 }, version: item.version },
+      },
+    );
+    expect(changed.ok()).toBe(true);
+    const posted = page.waitForResponse(
+      '**/api/products/' + item.id + '/inquiry',
+    );
+    await detail
+      .getByRole('button', { name: 'Узнать детали у менеджера' })
+      .click();
+    expect((await posted).status()).toBe(409);
+    await expect(
+      page.getByText('Этот размер больше недоступен. Выберите другой размер.'),
+    ).toBeVisible();
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { openedLinks: string[] }).openedLinks,
+      ),
+    ).toEqual([]);
+    await expect(
+      detail.getByRole('button', { name: 'M', exact: true }),
+    ).toBeDisabled();
+  } finally {
+    const current = await page.request.get('/api/products/' + item.id);
+    if (current.ok()) {
+      const latest = await current.json();
+      await page.request.delete('/api/admin/products/' + item.id, {
+        headers,
+        data: { version: latest.version },
+      });
+    }
+  }
 });

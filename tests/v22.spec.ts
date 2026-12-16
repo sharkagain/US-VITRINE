@@ -105,22 +105,31 @@ test('US STONE, мобильная админка и кисти редактор
     .getByLabel('Фотографии товара', { exact: true })
     .setInputFiles('docs/screenshots/v2.2/quality/coat-original.webp');
   await expect(page.locator('.photo-list img')).toHaveCount(1);
+  const source = await page.locator('.photo-list img').getAttribute('src');
   await page.route('**/api/admin/images/source?*', async (r) => {
-    const v = await (await r.fetch()).json();
-    await r.fulfill({ json: { ...v, enabled: true } });
+    if (
+      new URL(r.request().url()).searchParams.get('image')?.startsWith('/docs/')
+    ) {
+      await r.fulfill({
+        json: { source, hasMask: true, warnings: ['mask_review_required'] },
+      });
+    } else await r.continue();
   });
   await page.route('**/api/admin/images/process', (r) =>
     r.fulfill({
       status: 201,
       json: {
         url: '/docs/screenshots/v2.2/quality/coat-after-a3.webp',
-        warnings: ['interior_repaired'],
+        warnings: ['mask_review_required'],
       },
     }),
   );
-  await page.getByRole('button', { name: 'Обработать фото 1' }).click();
-  const panel = page.getByRole('dialog', { name: 'Обработка фотографии' });
-  await panel.getByRole('button', { name: 'US STONE', exact: true }).click();
+  await page.getByRole('button', { name: 'Обработать', exact: true }).click();
+  const batch = page.getByRole('dialog', { name: 'Обработать фотографии' });
+  await batch.getByRole('button', { name: 'Исправить маску фото 1' }).click();
+  const panel = page.getByRole('dialog', {
+    name: 'Кисть для маски фотографии',
+  });
   const canvas = panel.getByRole('img', { name: 'Редактируемая маска товара' });
   await expect(canvas).toBeVisible();
   await expect
@@ -158,9 +167,13 @@ test('US STONE, мобильная админка и кисти редактор
     path: `${dir}/editor-393.png`,
     animations: 'disabled',
   });
-  await panel.getByRole('button', { name: 'Оригинал', exact: true }).click();
-  await panel.getByRole('button', { name: 'Применить фотографию' }).click();
+  await panel
+    .getByRole('button', { name: 'Вернуть оригинал', exact: true })
+    .click();
   await expect(panel).not.toBeVisible();
+  await batch
+    .getByRole('button', { name: 'Закрыть обработку фотографий' })
+    .click();
   // Actual model outputs from repo demo photographs, not customer quality validation.
   await page.setContent(
     `<html lang="ru"><head><style>body{margin:0;padding:24px 12px;background:#090909;color:white;font:14px system-ui}h1{font-size:21px}p{color:#aaa}section{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:20px 0}figure{margin:0}img{width:100%;aspect-ratio:3/4;object-fit:contain;border-radius:16px;background:#E2E0DA url('/us-stone.svg') center/cover}figcaption{text-align:center;margin-top:8px;font-size:12px}</style></head><body><h1>U²-Net Small / V2.2</h1><p>Демо-фотографии из репозитория.<br>Исходник → V2.1 → V2.2</p>${['coat', 'shoe-white1', 'shirt'].map((n) => `<section>${['original', 'before-a3', 'after-a3'].map((v, i) => `<figure><img src="/docs/screenshots/v2.2/quality/${n}-${v}.webp"><figcaption>${['Оригинал', 'V2.1', 'V2.2'][i]}</figcaption></figure>`).join('')}</section>`).join('')}<p>Пропорции сохранены. Реальные патчи и светлая вязка требуют проверки на фотографиях магазина.</p></body></html>`,
@@ -178,6 +191,8 @@ test('US WINTER: глобальный переключатель, открыта
   page,
   browser,
 }) => {
+  // The actual 15 s polling interval runs alongside two browser sessions.
+  test.setTimeout(60_000);
   await page.route('https://telegram.org/js/telegram-web-app.js', (r) =>
     r.fulfill({
       contentType: 'application/javascript',
@@ -263,4 +278,116 @@ test('US WINTER: глобальный переключатель, открыта
   } finally {
     await context.close();
   }
+});
+
+test('US STONE: 2–4 снимка в редакторе, слабая маска не заменяет оригинал', async ({
+  page,
+}, testInfo) => {
+  await page.route('https://telegram.org/js/telegram-web-app.js', (route) =>
+    route.fulfill({
+      contentType: 'application/javascript',
+      body: `window.Telegram={WebApp:{initData:${JSON.stringify(testInitData())},ready(){},expand(){},onEvent(){},offEvent(){}}};`,
+    }),
+  );
+  const login = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/api/auth/telegram') &&
+      response.request().method() === 'POST',
+  );
+  await page.goto('/#admin');
+  const response = await login;
+  expect(response.status(), 'Telegram test login HTTP status').toBe(200);
+  await page
+    .getByRole('button', { name: 'Добавить товар', exact: true })
+    .click();
+  await page
+    .getByLabel('Фотографии товара', { exact: true })
+    .setInputFiles([
+      'docs/screenshots/v2.2/quality/coat-original.webp',
+      'docs/screenshots/v2.2/quality/jacket-original.webp',
+      'docs/screenshots/v2.2/quality/shirt-original.webp',
+    ]);
+  const photos = page.locator('.photo-list img');
+  await expect(photos).toHaveCount(3);
+  const original = await photos.evaluateAll((items) =>
+    items.map((item) => item.getAttribute('src')),
+  );
+  const processed = '/docs/screenshots/v2.2/quality/coat-after-a3.webp';
+  const sequence: string[] = [];
+  let active = 0;
+  let maxActive = 0;
+  await page.route('**/api/admin/images/process', async (route) => {
+    const { image, background } = route.request().postDataJSON();
+    expect(background).toBe('stone');
+    sequence.push(image);
+    const attempt = sequence.length;
+    maxActive = Math.max(maxActive, ++active);
+    await new Promise((resolve) => setTimeout(resolve, 70));
+    --active;
+    await route.fulfill({
+      status: 201,
+      json: {
+        url:
+          attempt === 3
+            ? '/docs/screenshots/v2.2/quality/shirt-after-a3.webp'
+            : processed,
+        warnings: attempt === 2 ? ['mask_review_required'] : [],
+      },
+    });
+  });
+  const centered = ['/uploads/abcdef-a5.webp', '/uploads/abcdee-a5.webp'];
+  await page.route('**/api/admin/images/center-series', async (route) => {
+    const { images, matchPair } = route.request().postDataJSON();
+    expect(images).toEqual([
+      processed,
+      '/docs/screenshots/v2.2/quality/shirt-after-a3.webp',
+    ]);
+    expect(matchPair).toBe(false); // second/full back was flagged; do not align the detail.
+    await route.fulfill({
+      json: {
+        results: images.map((image: string, index: number) => ({
+          image,
+          url: centered[index],
+        })),
+      },
+    });
+  });
+  await page.route('**/uploads/*-a5.webp', (route) =>
+    route.fulfill({ path: 'docs/screenshots/v2.2/quality/coat-after-a3.webp' }),
+  );
+  await page.getByRole('button', { name: 'Обработать', exact: true }).click();
+  const panel = page.getByRole('dialog', { name: 'Обработать фотографии' });
+  await expect(
+    panel.getByRole('button', { name: 'Обработать', exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    panel.getByRole('button', { name: /белый|прозрачный/i }),
+  ).toHaveCount(0);
+  await expect(panel.getByText('Проверено 3 из 3')).toBeVisible();
+  await expect(
+    panel.getByText(/Оригиналы не меняются|Для единого масштаба/),
+  ).toHaveCount(0);
+  await expect(panel.getByText('До', { exact: true }).first()).toBeVisible();
+  await expect(panel.getByText('После', { exact: true }).first()).toBeVisible();
+  expect(sequence).toEqual(original);
+  expect(maxActive).toBe(1);
+  await expect(panel.getByText(/Маска сомнительна/)).toBeVisible();
+  await expect(
+    panel.getByRole('checkbox', { name: 'Применить фото 2' }),
+  ).toHaveCount(0);
+  expect(
+    await photos.evaluateAll((items) =>
+      items.map((item) => item.getAttribute('src')),
+    ),
+  ).toEqual(original);
+  await page.screenshot({
+    path: testInfo.outputPath('editor-photo-batch.png'),
+  });
+  await panel.getByRole('button', { name: 'Применить к карточке' }).click();
+  await expect(panel).toHaveCount(0);
+  expect(
+    await photos.evaluateAll((items) =>
+      items.map((item) => item.getAttribute('src')),
+    ),
+  ).toEqual([centered[0], original[1], centered[1]]);
 });

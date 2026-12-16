@@ -3,7 +3,7 @@ import request from 'supertest';
 import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { createApp, type Config } from './app';
 import { demoProducts } from '../src/catalog';
@@ -1473,17 +1473,420 @@ it('bulk publishes eligible cards, skips incomplete ones and removes selected ca
     })
     .expect(200);
   expect(removed.body.done).toBe(2);
-  expect(t.store.get(noPhoto.id)).toBeUndefined();
+  expect(t.store.get(noPhoto.id)?.archivedAt).toBeTruthy();
   expect(t.store.get(ready.id)?.published).toBe(false);
   expect(t.saby.info(ready.id)?.hidden).toBe(2);
   const admin = await t.agent.get('/api/admin/products').expect(200);
   expect(
-    admin.body.products.some((p: { id: string }) => p.id === ready.id),
-  ).toBe(false);
+    admin.body.products.some(
+      (p: { id: string; archivedAt?: string }) =>
+        p.id === ready.id && p.archivedAt,
+    ),
+  ).toBe(true);
   expect(
     admin.body.products.some((p: { id: string }) => p.id === unknown.id),
   ).toBe(true);
   expect(
     await readFile(path.join(t.config.dataDir, photo.slice(1))),
   ).toBeTruthy();
+});
+
+it('архивирует без потери SKU и восстанавливает только черновиком', async () => {
+  const { agent, app, csrf, store } = await setup();
+  const url = (await upload(agent, csrf)).body.url as string;
+  const p = store.write(input(url));
+  await agent
+    .delete('/api/admin/products/' + p.id)
+    .set('X-CSRF-Token', csrf)
+    .send({ version: p.version })
+    .expect(200);
+  await request(app)
+    .get('/api/products/' + p.id)
+    .expect(404);
+  const archived = store.get(p.id)!;
+  expect(archived.archivedAt).toBeTruthy();
+  expect(archived.sku).toBe(p.sku);
+  await agent
+    .post('/api/admin/products/' + p.id + '/restore')
+    .set('X-CSRF-Token', csrf)
+    .send({ version: archived.version })
+    .expect(200);
+  expect(store.get(p.id)).toMatchObject({ sku: p.sku, published: false });
+  expect(store.get(p.id)?.archivedAt).toBeUndefined();
+  await request(app)
+    .get('/api/products/' + p.id)
+    .expect(404);
+});
+it('продавец фиксирует продажу одного размера, переповтор не списывает, настройки закрыты', async () => {
+  const { agent, app, csrf, store } = await setup();
+  const url = (await upload(agent, csrf)).body.url as string;
+  const p = store.write({
+    ...input(url),
+    stock: { M: 2, L: 1 },
+    stockConfirmed: true,
+  });
+  await agent
+    .put('/api/admin/staff/2002')
+    .set('X-CSRF-Token', csrf)
+    .send({ enabled: true })
+    .expect(200);
+  const seller = request.agent(app);
+  const auth = await seller
+    .post('/api/auth/telegram')
+    .send({ initData: signInitData(2002) })
+    .expect(200);
+  expect(auth.body.role).toBe('seller');
+  const sellerCsrf = auth.body.csrfToken;
+  await seller.get('/api/admin/saby').expect(403);
+  await seller.get('/api/admin/export').expect(403);
+  const endpoint = '/api/admin/products/' + p.id + '/sale';
+  const sale = {
+    version: p.version,
+    size: 'L',
+    quantity: 1,
+    key: randomUUID(),
+  };
+  await seller
+    .post(endpoint)
+    .set('X-CSRF-Token', sellerCsrf)
+    .send(sale)
+    .expect(200);
+  await seller
+    .post(endpoint)
+    .set('X-CSRF-Token', sellerCsrf)
+    .send(sale)
+    .expect(200);
+  await seller
+    .post(endpoint)
+    .set('X-CSRF-Token', sellerCsrf)
+    .send({ ...sale, size: 'M' })
+    .expect(409);
+  expect(store.get(p.id)?.stock).toEqual({ M: 2, L: 0 });
+  expect(store.get(p.id)?.version).toBe(p.version + 1);
+});
+
+it('полное удаление требует прав владельца, архива и точного подтверждения, сохраняя исходные фото и связь СБИС', async () => {
+  const { agent, app, csrf, store, saby, config } = await setup();
+  const url = (await upload(agent, csrf)).body.url as string;
+  const p = store.write(input(url));
+  store.db
+    .prepare('INSERT INTO saby_groups(key,product_id) VALUES(?,?)')
+    .run('external:purge', p.id);
+  const endpoint = '/api/admin/products/purge';
+  const send = (version: number, confirm: number) =>
+    agent
+      .post(endpoint)
+      .set('X-CSRF-Token', csrf)
+      .send({ items: [{ id: p.id, version }], confirm });
+  await send(p.version, 1).expect(409);
+  await agent
+    .delete('/api/admin/products/' + p.id)
+    .set('X-CSRF-Token', csrf)
+    .send({ version: p.version })
+    .expect(200);
+  const archived = store.get(p.id)!;
+  await send(archived.version, 2).expect(400);
+  await send(p.version, 1).expect(409);
+  await request(app)
+    .post(endpoint)
+    .send({ items: [{ id: p.id, version: archived.version }], confirm: 1 })
+    .expect(401);
+  await send(archived.version, 1).expect(200);
+  await send(archived.version, 1).expect(409);
+  expect(store.get(p.id)).toBeUndefined();
+  expect(saby.info(p.id)?.hidden).toBe(2);
+  expect(await readFile(path.join(config.dataDir, url.slice(1)))).toBeTruthy();
+});
+
+it('не публикует нулевой остаток ни из редактора, ни массово, но принимает L=1 одним запросом', async () => {
+  const { agent, app, csrf, store, saby } = await setup();
+  saby.saveConfig({ ...saby.config(), inventoryMode: 'catalogue' });
+  const photo = (await upload(agent, csrf)).body.url as string;
+  const draft = store.write({
+    ...input(photo),
+    published: false,
+    stockConfirmed: true,
+    stock: { L: 0 },
+  });
+  store.db
+    .prepare('INSERT INTO saby_groups(key,product_id) VALUES(?,?)')
+    .run('external:publish-transition', draft.id);
+  const post = (body: object) =>
+    agent.post('/api/admin/products').set('X-CSRF-Token', csrf).send(body);
+  const edit = (stock: Record<string, number>) =>
+    agent
+      .put('/api/admin/products/' + draft.id)
+      .set('X-CSRF-Token', csrf)
+      .send({ ...input(photo), version: draft.version, stock });
+  await post({ ...input(photo), stock: { L: 0 } }).expect(400);
+  const failure = await edit({ L: 0 }).expect(400);
+  expect(failure.body.error).toContain('нет в наличии');
+  expect(store.get(draft.id)).toMatchObject({
+    published: false,
+    version: draft.version,
+  });
+  const result = await agent
+    .post('/api/admin/products/bulk')
+    .set('X-CSRF-Token', csrf)
+    .send({
+      action: 'publish',
+      items: [{ id: draft.id, version: draft.version }],
+    })
+    .expect(200);
+  expect(result.body).toEqual({ done: 0, skipped: { 'нет в наличии': 1 } });
+  await edit({ L: 1 }).expect(200);
+  expect(
+    (await request(app).get('/api/products/' + draft.id)).body,
+  ).toMatchObject({ published: true, stock: { L: 1 }, stockConfirmed: true });
+  expect(JSON.parse(store.setting('saby_local_' + draft.id))).toMatchObject({
+    stock: { L: 1 },
+  });
+});
+
+it('быстрый остаток откатывается целиком, если не сохранился локальный снимок СБИС', async () => {
+  const { agent, csrf, store, saby } = await setup();
+  saby.saveConfig({ ...saby.config(), inventoryMode: 'catalogue' });
+  const p = store.write({
+    ...input('/images/coat.jpg'),
+    published: false,
+    stock: { L: 0 },
+    stockConfirmed: false,
+  });
+  store.db
+    .prepare('INSERT INTO saby_groups(key,product_id) VALUES(?,?)')
+    .run('external:quick-stock-rollback', p.id);
+  store.db.exec(`CREATE TRIGGER reject_test_stock BEFORE INSERT ON settings
+    WHEN NEW.key = 'saby_local_${p.id}' BEGIN SELECT RAISE(ABORT, 'synthetic disk failure'); END`);
+  const patch = () =>
+    agent
+      .patch('/api/admin/products/' + p.id + '/stock')
+      .set('X-CSRF-Token', csrf)
+      .send({ version: p.version, stock: { L: 1 } });
+  await patch().expect(500);
+  expect(store.get(p.id)).toEqual(p);
+  expect(store.setting('saby_local_' + p.id)).toBe('');
+  expect(
+    store.db
+      .prepare("SELECT id FROM audit WHERE target=? AND action='stock'")
+      .get(p.id),
+  ).toBeUndefined();
+  store.db.exec('DROP TRIGGER reject_test_stock');
+  await patch().expect(200);
+  expect(store.get(p.id)).toMatchObject({
+    version: p.version + 1,
+    stock: { L: 1 },
+    stockConfirmed: true,
+  });
+  expect(JSON.parse(store.setting('saby_local_' + p.id))).toMatchObject({
+    stock: { L: 1 },
+  });
+  expect(
+    store.db
+      .prepare("SELECT id FROM audit WHERE target=? AND action='stock'")
+      .get(p.id),
+  ).toBeDefined();
+});
+
+it('сверяет продажу после входа заново и блокирует отложенную отправку отменённой попытки', async () => {
+  const { agent, app, csrf, store } = await setup();
+  const url = (await upload(agent, csrf)).body.url as string;
+  const p = store.write({
+    ...input(url),
+    stock: { M: 3 },
+    stockConfirmed: true,
+  });
+  const endpoint = '/api/admin/products/' + p.id + '/sale';
+  const reconcile = endpoint + '/reconcile';
+  const value = {
+    key: randomUUID(),
+    version: p.version,
+    size: 'M',
+    quantity: 1,
+  };
+  await agent.post(endpoint).set('X-CSRF-Token', csrf).send(value).expect(200);
+  const reopened = request.agent(app);
+  const auth = await reopened
+    .post('/api/auth/telegram')
+    .send({ initData: signInitData() })
+    .expect(200);
+  const token = auth.body.csrfToken;
+  await request(app)
+    .post(reconcile)
+    .send({ ...value, action: 'check' })
+    .expect(401);
+  for (const action of ['check', 'cancel']) {
+    await reopened
+      .post(reconcile)
+      .set('X-CSRF-Token', token)
+      .send({ ...value, action })
+      .expect(200, { status: 'recorded' });
+  }
+  await reopened
+    .post(endpoint)
+    .set('X-CSRF-Token', token)
+    .send(value)
+    .expect(200);
+  expect(store.get(p.id)?.stock.M).toBe(2);
+
+  const other = { ...value, key: randomUUID(), version: p.version + 1 };
+  await reopened
+    .post(reconcile)
+    .set('X-CSRF-Token', token)
+    .send({ ...other, action: 'check' })
+    .expect(200, { status: 'unknown' });
+  await reopened
+    .post(reconcile)
+    .set('X-CSRF-Token', token)
+    .send({ ...other, action: 'cancel' })
+    .expect(200, { status: 'cancelled' });
+  await reopened
+    .post(endpoint)
+    .set('X-CSRF-Token', token)
+    .send(other)
+    .expect(409);
+  expect(store.get(p.id)?.stock.M).toBe(2);
+});
+
+it('показывает целые рубли в сообщениях менеджеру, не меняя цену и остаток', async () => {
+  const { agent, app, csrf, store } = await setup();
+  const image = (await upload(agent, csrf)).body.url as string;
+  const price = 24990.5;
+  const product = store.write({
+    ...input(image),
+    price,
+    stock: { M: 2 },
+    stockConfirmed: true,
+    published: true,
+  });
+  const inquiry = await request(app)
+    .post('/api/products/' + product.id + '/inquiry')
+    .send({ size: 'M' })
+    .expect(200);
+  expect(inquiry.body.message).toMatch(/24\s991\s₽/u);
+  expect(inquiry.body.message).not.toMatch(/,\d+\s*₽/u);
+  const checkout = await request(app)
+    .post('/api/cart/checkout')
+    .send({
+      items: [{ id: product.id, size: 'M', quantity: 2, expectedPrice: price }],
+    })
+    .expect(200);
+  expect(checkout.body.ok).toBe(true);
+  expect(checkout.body.total).toBe(49981);
+  expect(checkout.body.message).toMatch(/Итого: 49\s981\s₽/u);
+  expect(checkout.body.message).not.toMatch(/,\d+\s*₽/u);
+  expect(store.get(product.id)).toMatchObject({ price, stock: { M: 2 } });
+});
+
+it('не создаёт черновик менеджеру с размером, который успел закончиться', async () => {
+  const { agent, app, csrf, store } = await setup();
+  const url = (await upload(agent, csrf)).body.url as string;
+  const p = store.write({
+    ...input(url),
+    stock: { M: 1, L: 0 },
+    stockConfirmed: true,
+    published: true,
+  });
+  const endpoint = '/api/products/' + p.id + '/inquiry';
+  const stale = await request(app)
+    .post(endpoint)
+    .send({ size: 'L' })
+    .expect(409);
+  expect(stale.body.url).toBeUndefined();
+  expect(stale.body.message).toBeUndefined();
+  const valid = await request(app)
+    .post(endpoint)
+    .send({ size: 'M' })
+    .expect(200);
+  expect(valid.body.message).toContain('Размер: M');
+  await request(app).post(endpoint).send({}).expect(200);
+});
+
+it('центрирует перед и спинку с общей высотой и не принимает обрезанный исходник', async () => {
+  const { agent, csrf, config, store } = await setup();
+  const original = (await upload(agent, csrf)).body.url as string;
+  async function mask(x: number, y: number, width: number, height: number) {
+    const image = '/uploads/' + randomUUID() + '-a3.webp';
+    const layer = Buffer.from(
+      `<svg width="320" height="300"><rect x="${x}" y="${y}" width="${width}" height="${height}" fill="#98213d"/></svg>`,
+    );
+    const output = await sharp(layer).webp({ lossless: true }).toBuffer();
+    await writeFile(path.join(config.dataDir, image.slice(1)), output);
+    store.db
+      .prepare('INSERT INTO media(path,createdAt) VALUES (?,?)')
+      .run(image, new Date().toISOString());
+    store.db
+      .prepare(
+        "INSERT INTO image_variants(path,source,background) VALUES (?,?,'stone')",
+      )
+      .run(image, original);
+    return image;
+  }
+  const images = [
+    await mask(10, 45, 158, 160),
+    await mask(114, 20, 99, 104),
+    await mask(0, 20, 104, 200),
+  ];
+  const output = await agent
+    .post('/api/admin/images/center-series')
+    .set('X-CSRF-Token', csrf)
+    .send({ images })
+    .expect(201);
+  expect(
+    output.body.results.map((item: { image: string }) => item.image),
+  ).toEqual(images);
+  expect(output.body.results[2]).toEqual({
+    image: images[2],
+    warning: expect.any(String),
+  });
+  const values = output.body.results
+    .slice(0, 2)
+    .map((item: { url: string }) => item.url);
+  const centers = await Promise.all(
+    values.map(async (url: string, i: number) => {
+      expect(url).toMatch(/-a5\.webp$/);
+      const file = path.join(config.dataDir, url.slice(1));
+      expect(await sharp(file).metadata()).toEqual(
+        expect.objectContaining({ width: 1200, height: 1200, hasAlpha: true }),
+      );
+      const row = (
+        await agent
+          .get('/api/admin/images/source')
+          .query({ image: url })
+          .expect(200)
+      ).body;
+      expect(row).toEqual(
+        expect.objectContaining({
+          source: original,
+          maskSource: images[i],
+          hasMask: false,
+        }),
+      );
+      const { data } = await sharp(file)
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      const rows = [];
+      for (let y = 0; y < 1200; y++)
+        if (data[(y * 1200 + 600) * 4 + 3] > 180) rows.push(y);
+      expect(rows.length).toBeGreaterThan(800);
+      expect(
+        Math.abs((rows[0] + rows[rows.length - 1]) / 2 - 599.5),
+      ).toBeLessThan(3);
+      return rows.length;
+    }),
+  );
+  expect(Math.abs(centers[0] - centers[1])).toBeLessThan(30);
+  await agent
+    .post('/api/admin/images/center-series')
+    .set('X-CSRF-Token', csrf)
+    .send({ images: [images[0], images[0]] })
+    .expect(400);
+});
+
+it('разрешает браузеру читать выбранное локальное видео без открытия исходящих соединений', async () => {
+  const { app } = await setup();
+  const response = await request(app).get('/api/health').expect(200);
+  const csp = response.headers['content-security-policy'] as string;
+  expect(csp.split(';')).toContain("media-src 'self' blob:");
+  expect(csp.split(';')).toContain("connect-src 'self'");
 });
