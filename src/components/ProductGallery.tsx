@@ -20,12 +20,25 @@ export function ProductGallery({ product }: { product: Product }) {
     !spinFailed && product.images[0]
       ? validViewerFrames(product.spin360)
       : undefined;
-  const leadingSpinSlot = Boolean(availableSpin && product.images.length > 1);
+  const photoAngles =
+    !spinFailed &&
+    !availableSpin &&
+    product.photoAngles === true &&
+    product.images[0] &&
+    product.images[1] &&
+    product.images[0] !== product.images[1]
+      ? product.images.slice(0, 2)
+      : undefined;
+  const leadingSpinSlot = Boolean(
+    (availableSpin || photoAngles) && product.images.length > 1,
+  );
   const slotCount = product.images.length + Number(leadingSpinSlot);
   const slotIndex = Math.min(index, Math.max(0, slotCount - 1));
   const imageIndex = Math.max(0, slotIndex - Number(leadingSpinSlot));
   const imageSrc = product.images[imageIndex];
-  const spinFrames = slotIndex === 0 ? availableSpin : undefined;
+  const spinFrames =
+    slotIndex === 0 ? (availableSpin ?? photoAngles) : undefined;
+  const showAngles = slotIndex === 0 && Boolean(photoAngles);
   const frameSrc =
     frameIndex === null || spinFailed ? undefined : spinFrames?.[frameIndex];
   const displaySrc = frameSrc ?? imageSrc;
@@ -184,7 +197,9 @@ export function ProductGallery({ product }: { product: Product }) {
                   key={i}
                   aria-label={
                     leadingSpinSlot && i === 0
-                      ? 'Кадр 360°'
+                      ? photoAngles
+                        ? 'Ракурсы'
+                        : 'Кадр 360°'
                       : `Фото ${i + 1 - Number(leadingSpinSlot)}`
                   }
                   aria-pressed={i === slotIndex}
@@ -201,13 +216,25 @@ export function ProductGallery({ product }: { product: Product }) {
           </div>
         )}
       </div>
-      {spinFrames && !spinFailed && (
-        <SpinSlider
-          count={spinFrames.length}
-          index={frameIndex ?? 0}
-          select={setFrameIndex}
-        />
-      )}
+      {spinFrames &&
+        !spinFailed &&
+        (showAngles ? (
+          <div className="gallery-angle-control">
+            <span aria-hidden="true">Ракурсы</span>
+            <SpinSlider
+              count={spinFrames.length}
+              index={frameIndex ?? 0}
+              select={setFrameIndex}
+              staticAngles
+            />
+          </div>
+        ) : (
+          <SpinSlider
+            count={spinFrames.length}
+            index={frameIndex ?? 0}
+            select={setFrameIndex}
+          />
+        ))}
       {spinFailed && (
         <span className="sr-only" role="status">
           Обзор недоступен. Показали обычное фото.

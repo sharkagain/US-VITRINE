@@ -5,6 +5,7 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    public retryAfterMs?: number,
   ) {
     super(message);
   }
@@ -23,16 +24,29 @@ export async function api<T>(
     headers,
     credentials: 'same-origin',
   }).catch(() => {
+    if (options.signal?.aborted)
+      throw options.signal.reason ?? new DOMException('Aborted', 'AbortError');
     throw new Error('Нет соединения с сервером. Проверьте сеть и повторите.');
   });
   const data = await response
     .json()
     .catch(() => ({ error: 'Некорректный ответ сервера' }));
-  if (!response.ok)
+  if (!response.ok) {
+    const retry = response.headers.get('Retry-After');
+    const retryAfterMs =
+      retry === null
+        ? undefined
+        : /^\d+$/.test(retry)
+          ? Number(retry) * 1000
+          : Date.parse(retry) - Date.now();
     throw new ApiError(
       response.status,
       data.error ?? 'Сервис временно недоступен',
+      retryAfterMs !== undefined && Number.isFinite(retryAfterMs)
+        ? Math.max(0, retryAfterMs)
+        : undefined,
     );
+  }
   return data as T;
 }
 export function applySession(value: Session) {

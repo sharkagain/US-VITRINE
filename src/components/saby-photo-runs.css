@@ -1,0 +1,22 @@
+.saby-photo-runs summary {
+  cursor: pointer;
+  min-height: 44px;
+  padding-block: 10px;
+}
+.saby-photo-runs > section {
+  display: grid;
+  gap: 8px;
+  padding-block: 6px 12px;
+}
+.saby-photo-runs progress {
+  width: 100%;
+  accent-color: #ddd;
+}
+.saby-photo-run-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.saby-photo-run-actions button {
+  min-height: 44px;
+}

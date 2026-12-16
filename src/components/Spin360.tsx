@@ -26,8 +26,10 @@ export function SpinSlider({
   count,
   index,
   select,
+  staticAngles = false,
 }: {
   count: number;
+  staticAngles?: boolean;
   index: number;
   select: (next: number) => void;
 }) {
@@ -39,8 +41,14 @@ export function SpinSlider({
       max={count - 1}
       step={1}
       value={index}
-      aria-label="Обзор 360°"
-      aria-valuetext={`Кадр ${index + 1} из ${count}`}
+      aria-label={staticAngles ? 'Ракурсы' : 'Обзор 360°'}
+      aria-valuetext={
+        staticAngles
+          ? index === 0
+            ? 'Перед'
+            : 'Спинка'
+          : `Кадр ${index + 1} из ${count}`
+      }
       onChange={(event) => select(event.currentTarget.valueAsNumber)}
     />
   );

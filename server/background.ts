@@ -15,6 +15,7 @@ import {
   targetHeights,
 } from './photo-layout';
 import { registerPhotoBatch, type PhotoBatchOptions } from './photo-batch';
+import { registerSabyPhotoRuns } from './saby-photo-runs';
 const imagePath = z.string().regex(/^\/uploads\/[a-f0-9-]+\.webp$/);
 const backgroundSchema = z.enum(['stone', 'white', 'transparent']);
 const maskReviewWarnings = new Set([
@@ -39,6 +40,7 @@ export function registerBackground(
   actor: (req: Request) => User,
   batch?: PhotoBatchOptions,
 ) {
+  if (batch) registerSabyPhotoRuns(app, store, batch.ownerOnly, actor);
   let busy = false;
   const enabled = () =>
     Boolean(url) && store.setting('ai_internal_enabled', '1') === '1';
@@ -125,6 +127,7 @@ export function registerBackground(
   const limiter = rateLimit({
     windowMs: 60000,
     limit: 10,
+    standardHeaders: 'draft-7',
     legacyHeaders: false,
     message: { error: 'Слишком много обработок. Повторите через минуту.' },
   });
@@ -244,7 +247,7 @@ export function registerBackground(
         .status(503)
         .json({ error: 'Локальная обработка выключена. Оригинал сохранён.' });
     if (busy)
-      return res.status(429).json({
+      return res.set('Retry-After', '2').status(429).json({
         error:
           'Обрабатывается другая фотография. Повторите после её завершения.',
       });
@@ -289,6 +292,7 @@ export function registerBackground(
       .parse(req.body);
     if (busy)
       return res
+        .set('Retry-After', '2')
         .status(429)
         .json({ error: 'Обрабатывается другая фотография.' });
     busy = true;
@@ -388,6 +392,7 @@ export function registerBackground(
       });
     if (busy)
       return res
+        .set('Retry-After', '2')
         .status(429)
         .json({ error: 'Обрабатывается другая фотография.' });
     busy = true;

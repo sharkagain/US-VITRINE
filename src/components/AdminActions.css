@@ -48,6 +48,11 @@
   padding: 12px;
   border-color: #626262;
 }
+.admin .admin-find-process-photo {
+  width: 100%;
+  min-height: 44px;
+  margin-block: 4px 10px;
+}
 .admin .admin-gallery-picker {
   position: relative;
 }

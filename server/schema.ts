@@ -30,6 +30,7 @@ export const productInput = z
           .regex(/^\/(uploads\/[a-f0-9-]+\.webp|images\/[a-zA-Z0-9._-]+)$/),
       )
       .max(8),
+    photoAngles: z.boolean().optional(),
     spin360: z
       .object({
         kind: z.literal('frames'),
@@ -65,6 +66,11 @@ export const productInput = z
     isDemo: z.boolean(),
   })
   .strict()
+  .refine(
+    ({ photoAngles, images }) =>
+      !photoAngles || (images.length >= 2 && images[0] !== images[1]),
+    'Для ракурсов нужны два отдельных полноразмерных фото: перед и спинка',
+  )
   .refine(
     (v) => !v.published || !publicationIssue(v, false),
     'Перед публикацией нужны фото, категория и подтверждённое наличие',

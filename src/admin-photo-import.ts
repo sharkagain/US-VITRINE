@@ -28,19 +28,28 @@ function imageMatches(bytes: Uint8Array, mime: string) {
 }
 
 /** URL is the optional allowlisted importUrl from the admin search response. */
-export async function downloadApprovedPhoto(importUrl: string) {
+export async function downloadApprovedPhoto(
+  importUrl: string,
+  signal?: AbortSignal,
+) {
   const url = new URL(importUrl);
   const error =
     'Не удалось импортировать фото. Откройте источник и загрузите файл из галереи.';
   if (url.protocol !== 'https:' || url.username || url.password)
     throw new Error(error);
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  if (signal?.aborted)
+    throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+  signal?.addEventListener('abort', onAbort, { once: true });
+  const timer = setTimeout(onAbort, 12000);
   try {
     const response = await fetch(url.href, {
       mode: 'cors',
       credentials: 'omit',
       redirect: 'error',
       referrerPolicy: 'no-referrer',
-      signal: AbortSignal.timeout(12_000),
+      signal: controller.signal,
     });
     const length = response.headers.get('content-length');
     const mime =
@@ -79,6 +88,11 @@ export async function downloadApprovedPhoto(importUrl: string) {
     if (!imageMatches(header, mime)) throw new Error(error);
     return new File(parts, `supplier.${extension}`, { type: mime });
   } catch {
+    if (signal?.aborted)
+      throw signal.reason ?? new DOMException('Aborted', 'AbortError');
     throw new Error(error);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
   }
 }

@@ -140,6 +140,14 @@ export class Store {
       ...input,
       spin360:
         input.spin360 === null ? undefined : (input.spin360 ?? old?.spin360),
+      photoAngles:
+        input.images.length >= 2 && input.images[0] !== input.images[1]
+          ? (input.photoAngles ??
+            (input.images[0] === old?.images[0] &&
+            input.images[1] === old?.images[1]
+              ? old.photoAngles
+              : undefined))
+          : undefined,
       archivedAt: old?.archivedAt,
       published: !old?.archivedAt && input.published,
       id,

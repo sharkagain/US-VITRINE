@@ -128,3 +128,21 @@ input.gallery-spin-slider:focus-visible {
 .detail > .gallery-spin-slider + .detail-info {
   padding-top: 4px;
 }
+
+/* A partial real pair is disclosed as angles, not a 360° series. */
+.gallery-angle-control {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+}
+.gallery-angle-control > span {
+  color: var(--us-muted);
+  font-size: 12px;
+}
+.gallery-angle-control > input.gallery-spin-slider {
+  margin: 0;
+}
+.detail > .gallery-angle-control + .detail-info {
+  padding-top: 4px;
+}

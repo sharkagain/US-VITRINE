@@ -17,11 +17,15 @@ import { StoreAdmin } from './StoreAdmin';
 import { PhotoBatch } from './PhotoBatch';
 import AnalyticsPanel, { AcceptedLeadForm } from './AnalyticsPanel';
 import { SabyPanel } from './SabyPanel';
+import { SabyPhotoRuns } from './SabyPhotoRuns';
 import { WinterSettings } from './WinterSettings';
 import { PhotoProcessor } from './PhotoProcessor';
 import { EditorPhotoBatchButton } from './EditorPhotoBatch';
-import { AdminPhotoSearch } from './AdminPhotoSearch';
-import { downloadApprovedPhoto } from '../admin-photo-import';
+import {
+  PhotoPreparationRateLimited,
+  prepareAutoProductPhotos,
+  type AutoPhotoResult,
+} from '../auto-product-photos';
 import { Spin360Editor } from './Spin360Editor';
 import type { Spin360 } from '../../shared/spin360';
 
@@ -65,6 +69,8 @@ function productCount(n: number) {
 }
 type Draft = {
   name: string;
+  color: string;
+  photoAngles: boolean;
   brand: string;
   category: string;
   hasSizes: boolean;
@@ -79,6 +85,8 @@ type Draft = {
 };
 const initial: Draft = {
   name: '',
+  color: '',
+  photoAngles: false,
   brand: 'Не указан',
   category: 'Одежда',
   hasSizes: true,
@@ -128,10 +136,11 @@ export function AdminPanel({
     image: string;
     index: number;
   } | null>(null);
-  const [importedBatch, setImportedBatch] = useState<{
-    images: string[];
-    alignPair: boolean;
-  }>();
+  const autoPhotoAbort = useRef<AbortController | null>(null);
+  const autoPhotoUrls = useRef(new Set<string>());
+  const [autoPhotoRunning, setAutoPhotoRunning] = useState(false);
+  const [autoPhotoNotice, setAutoPhotoNotice] = useState('');
+  useEffect(() => () => autoPhotoAbort.current?.abort(), []);
   const [processingPhoto, setProcessingPhoto] = useState<{
     image: string;
     index: number;
@@ -303,7 +312,8 @@ export function AdminPanel({
     );
   const open = (p?: Product) => {
     editorGeneration.current++;
-    setImportedBatch(undefined);
+    setAutoPhotoNotice('');
+    autoPhotoUrls.current.clear();
     const locallyManaged = p && data.sources?.[p.id]?.localStock;
     setServerVersion(null);
     setEditing(p ?? null);
@@ -315,6 +325,9 @@ export function AdminPanel({
       p
         ? {
             name: p.name,
+            color: p.color ?? '',
+            photoAngles:
+              (p as Product & { photoAngles?: boolean }).photoAngles === true,
             brand: p.brand,
             category: p.category,
             hasSizes: p.hasSizes,
@@ -439,10 +452,16 @@ export function AdminPanel({
       setError('Размеры не должны повторяться');
       return;
     }
-    const { price, oldPrice, sizes, quantity, ...rest } = draft;
+    const { price, oldPrice, sizes, quantity, color, photoAngles, ...rest } =
+      draft;
     const input = {
       ...rest,
       price: Number(price),
+      ...(color.trim() ? { color: color.trim() } : {}),
+      ...(photoAngles ||
+      (editing as (Product & { photoAngles?: boolean }) | null)?.photoAngles
+        ? { photoAngles }
+        : {}),
       ...(oldPrice ? { oldPrice: Number(oldPrice) } : {}),
       stock: draftStock,
       published: desired ?? publishDraft,
@@ -477,24 +496,17 @@ export function AdminPanel({
       } catch {}
     }
   };
-  const upload = async (
-    files: FileList | null,
-    importUrls: readonly string[] = [],
-  ) => {
-    if ((!files && !importUrls.length) || uploading) return [];
+  const upload = async (files: FileList | null) => {
+    if (!files || uploading) return [];
     const generation = editorGeneration.current;
     setUploading(true);
     setError('');
-    const selected = [...Array.from(files ?? []), ...importUrls];
+    const selected = Array.from(files);
     const added: string[] = [];
     try {
       if (draft.images.length + selected.length > 8)
         throw new Error('Не более 8 фотографий');
-      for (const candidate of selected) {
-        const file =
-          typeof candidate === 'string'
-            ? await downloadApprovedPhoto(candidate)
-            : candidate;
+      for (const file of selected) {
         const form = new FormData();
         form.append('image', file);
         const result = await api<{ url: string }>('/api/admin/images', {
@@ -512,6 +524,99 @@ export function AdminPanel({
       setUploading(false);
     }
     return generation === editorGeneration.current ? added : [];
+  };
+  const findAndProcessPhotos = async () => {
+    if (editing !== null || uploading || loading || autoPhotoAbort.current)
+      return;
+    if (!draft.name.trim() || !draft.color.trim()) {
+      setAutoPhotoNotice('Укажите название и цвет.');
+      return;
+    }
+    const controller = new AbortController();
+    const generation = editorGeneration.current;
+    autoPhotoAbort.current = controller;
+    setUploading(true);
+    setAutoPhotoRunning(true);
+    setAutoPhotoNotice('Ищем и обрабатываем фото…');
+    setError('');
+    const apply = (result: AutoPhotoResult, rateLimited = false) => {
+      if (controller.signal.aborted || generation !== editorGeneration.current)
+        return;
+      if (result.added > 0) {
+        for (const url of result.images.slice(draft.images.length))
+          autoPhotoUrls.current.add(url);
+        setDraft((current) => ({
+          ...current,
+          brand:
+            suggestion &&
+            (!current.brand.trim() || current.brand === 'Не указан')
+              ? suggestion
+              : current.brand,
+          images: result.images,
+          photoAngles: current.photoAngles || result.photoAngles === true,
+        }));
+        setAutoPhotoNotice(
+          `В черновике: ${result.added}. Обработано: ${result.processed}.` +
+            (result.originals
+              ? ` Оригиналов сохранено: ${result.originals}.`
+              : '') +
+            (rateLimited
+              ? ' Достигнут лимит обработки.'
+              : result.status === 'incomplete'
+                ? ' Не все ракурсы найдены или обработаны.'
+                : ''),
+        );
+      } else setAutoPhotoNotice(result.warnings[0] ?? 'Фото не добавлены.');
+    };
+    try {
+      apply(
+        await prepareAutoProductPhotos(
+          { name: draft.name, color: draft.color },
+          { signal: controller.signal, existing: draft.images },
+        ),
+      );
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        if (error instanceof PhotoPreparationRateLimited)
+          apply(error.partial, true);
+        else
+          setAutoPhotoNotice(
+            error instanceof Error
+              ? error.message
+              : 'Не удалось подготовить фото.',
+          );
+      }
+    } finally {
+      if (autoPhotoAbort.current === controller) autoPhotoAbort.current = null;
+      if (!controller.signal.aborted) {
+        setAutoPhotoRunning(false);
+        setUploading(false);
+      }
+    }
+  };
+  const changePhotoIdentity = (field: 'name' | 'color', value: string) => {
+    const changed =
+      autoPhotoUrls.current.size > 0 &&
+      value.trim().toLocaleLowerCase('ru') !==
+        draft[field].trim().toLocaleLowerCase('ru');
+    const disqualified = changed ? new Set(autoPhotoUrls.current) : null;
+    if (disqualified) {
+      autoPhotoUrls.current.clear();
+      setAutoPhotoNotice(
+        'Название или цвет изменились. Найденные фото убраны из черновика.',
+      );
+    }
+    setDraft((current) => ({
+      ...current,
+      [field]: value,
+      images: disqualified
+        ? current.images.filter((url) => !disqualified.has(url))
+        : current.images,
+      photoAngles: !changed && current.photoAngles,
+    }));
+  };
+  const retainAutoPhotoSource = (previous: string, next: string) => {
+    if (autoPhotoUrls.current.delete(previous)) autoPhotoUrls.current.add(next);
   };
   const priceControl = (p: Product) =>
     data.sources?.[p.id] ? (
@@ -674,14 +779,15 @@ export function AdminPanel({
         <PhotoProcessor
           image={processingPhoto.image}
           onClose={() => setProcessingPhoto(null)}
-          onApply={(url) =>
+          onApply={(url) => {
+            retainAutoPhotoSource(processingPhoto.image, url);
             setDraft((d) => ({
               ...d,
               images: d.images.map((image, index) =>
                 index === processingPhoto.index ? url : image,
               ),
-            }))
-          }
+            }));
+          }}
         />
       )}
       <div className="admin-chrome">
@@ -857,13 +963,47 @@ export function AdminPanel({
               </button>
             </section>
           )}
-          {suggestion && (
+          {suggestion && editing !== null && (
             <button
               type="button"
               onClick={() => setDraft({ ...draft, brand: suggestion })}
             >
               Подставить бренд {suggestion}
             </button>
+          )}
+          <label>
+            Название
+            <input
+              required
+              disabled={autoPhotoRunning}
+              maxLength={180}
+              value={draft.name}
+              onChange={(e) => changePhotoIdentity('name', e.target.value)}
+            />
+          </label>
+          <label>
+            Цвет
+            <input
+              maxLength={36}
+              disabled={autoPhotoRunning}
+              value={draft.color}
+              onChange={(event) =>
+                changePhotoIdentity('color', event.target.value)
+              }
+            />
+          </label>
+          {editing === null && (
+            <>
+              <button
+                type="button"
+                className="primary admin-find-process-photo"
+                disabled={uploading || loading || draft.images.length >= 8}
+                onClick={() => void findAndProcessPhotos()}
+              >
+                Найти и обработать
+              </button>
+              {autoPhotoNotice && <p role="status">{autoPhotoNotice}</p>}
+            </>
           )}
           <div className="admin-gallery-picker">
             <button
@@ -891,28 +1031,16 @@ export function AdminPanel({
               }}
             />
           </div>
-          <AdminPhotoSearch
-            key={'photo-search:' + (editing?.id ?? 'new')}
-            brand={draft.brand}
-            name={draft.name}
-            color={editing?.color ?? ''}
-            disabled={uploading || loading}
-            slots={Math.max(0, 8 - draft.images.length)}
-            onImport={async (urls, alignPair) => {
-              const generation = editorGeneration.current;
-              const images = await upload(null, urls);
-              if (images.length && generation === editorGeneration.current)
-                setImportedBatch({ images, alignPair });
-              return images.length;
-            }}
-          />
-          {uploading && <p role="status">Обрабатываем фотографии…</p>}
+          {uploading && !autoPhotoRunning && (
+            <p role="status">Обрабатываем фотографии…</p>
+          )}
           <EditorPhotoBatchButton
             key={editing?.id ?? 'new'}
             images={draft.images}
-            importedBatch={importedBatch}
             disabled={uploading}
             onApply={(updates) => {
+              for (const { source, url } of updates)
+                retainAutoPhotoSource(source, url);
               const replacements = new Map(
                 updates.map(({ source, url }) => [source, url]),
               );
@@ -942,6 +1070,7 @@ export function AdminPanel({
                   <button
                     className="admin-photo-remove"
                     type="button"
+                    disabled={uploading}
                     aria-label={`Удалить фото ${index + 1}`}
                     onClick={() => {
                       if (
@@ -950,9 +1079,11 @@ export function AdminPanel({
                         )
                       )
                         return;
+                      autoPhotoUrls.current.delete(image);
                       setDraft((d) => ({
                         ...d,
                         images: d.images.filter((url) => url !== image),
+                        photoAngles: index >= 2 && d.photoAngles,
                       }));
                     }}
                   >
@@ -965,6 +1096,7 @@ export function AdminPanel({
                   <button
                     type="button"
                     className="admin-photo-process"
+                    disabled={uploading}
                     onClick={() => setProcessingPhoto({ image, index })}
                     aria-label={`Исправить маску фото ${index + 1}`}
                   >
@@ -982,15 +1114,6 @@ export function AdminPanel({
             }
             onUploadingChange={setUploading}
           />
-          <label>
-            Название
-            <input
-              required
-              maxLength={180}
-              value={draft.name}
-              onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-            />
-          </label>
           <div className="row">
             <label>
               Бренд
@@ -1762,7 +1885,12 @@ export function AdminPanel({
           {tab === 'Заявки' && <AcceptedLeadForm />}
           {owner && tab === 'Аналитика' && <AnalyticsPanel />}
           {owner && tab === 'Доступ' && <StaffAdmin />}
-          {owner && tab === 'Интеграции' && <SabyPanel />}
+          {owner && tab === 'Интеграции' && (
+            <>
+              <SabyPhotoRuns onChanged={() => void load()} />
+              <SabyPanel />
+            </>
+          )}
           {owner && tab === 'Настройки' && (
             <>
               <StoreAdmin session={session} />

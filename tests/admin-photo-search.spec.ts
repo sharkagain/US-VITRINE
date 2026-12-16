@@ -1,7 +1,8 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { testInitData } from './telegram-fixture';
+import { readFile } from 'node:fs/promises';
 
-async function openEditor(page: import('@playwright/test').Page) {
+async function openEditor(page: Page) {
   await page.route('https://telegram.org/js/telegram-web-app.js', (route) =>
     route.abort(),
   );
@@ -18,188 +19,147 @@ async function openEditor(page: import('@playwright/test').Page) {
     .click();
 }
 
-test('поиск по данным редактора, источники и ручной запасной путь', async ({
+test('название и цвет: нет точного совпадения, ручная загрузка доступна', async ({
   page,
 }) => {
   await openEditor(page);
   await page.getByLabel('Название', { exact: true }).fill('Ghost Piece');
-  await page
-    .locator('form')
-    .getByLabel('Бренд', { exact: true })
-    .fill('Stone Island');
-  const search = page.locator('.admin-photo-search');
-  await expect(search.getByLabel('Модель')).toHaveCount(0);
-  await search.getByText('Найти фото', { exact: true }).click();
-  await expect(search.getByLabel('Бренд')).toHaveValue('Stone Island');
-  await expect(search.getByLabel('Модель')).toHaveValue('Ghost Piece');
-  await search.getByLabel('Артикул производителя').fill('801540610');
-  await search.getByLabel('Цвет').fill('Black');
-  let requests = 0;
+  await page.getByLabel('Цвет', { exact: true }).fill('Чёрный');
   await page.route('**/api/admin/image-search', (route) => {
-    requests++;
     expect(route.request().postDataJSON()).toEqual({
-      brand: 'Stone Island',
       name: 'Ghost Piece',
-      sku: '801540610',
-      color: 'Black',
+      color: 'Чёрный',
+      automatic: true,
     });
-    return route.fulfill({ status: 503, json: { error: 'No provider' } });
+    return route.fulfill({
+      json: {
+        automatic: {
+          state: 'no-confident-match',
+          candidates: [],
+          partial: true,
+        },
+      },
+    });
   });
-  await search.getByLabel('Цвет').press('Enter');
-  await expect(search.getByRole('status')).toContainText(
-    'Встроенный поиск недоступен',
-  );
-  expect(requests).toBe(1);
-  const links = search.getByRole('link');
-  await expect(links).toHaveCount(3);
-  const url = new URL(
-    (await search
-      .getByRole('link', { name: 'Google Картинки: Патч снаружи' })
-      .getAttribute('href'))!,
-  );
-  expect(url.hostname).toBe('www.google.com');
-  expect(url.searchParams.get('q')).toBe(
-    'Stone Island Ghost Piece 801540610 Black outer sleeve badge close up',
-  );
+  await page
+    .getByRole('button', { name: 'Найти и обработать', exact: true })
+    .click();
+  await expect(page.getByText('Точного совпадения не найдено.')).toBeVisible();
+  await expect(page.locator('.admin-photo-tile')).toHaveCount(0);
   await expect(
     page.getByRole('button', { name: 'Из галереи', exact: true }),
   ).toBeEnabled();
+  await expect(page.getByLabel('Артикул производителя')).toHaveCount(0);
 });
 
-test('выбранные фото добавляются только после подтверждения прав, без публикации', async ({
+test('готовит точные кадры за один клик, сохраняет оригинал сомнительной маски, не публикует', async ({
   page,
 }) => {
   await openEditor(page);
-  await page.getByLabel('Название', { exact: true }).fill('Goggle Jacket');
   await page
-    .locator('form')
-    .getByLabel('Бренд', { exact: true })
-    .fill('C.P. Company');
-  const thumb = 'https://imgs.search.brave.com/mock';
-  const file = 'https://media.example.test/coat.png';
-  const frontFile = 'https://media.example.test/front.png';
-  const source = 'https://supplier.example.test/model';
-  const image = Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR5cAAAAASUVORK5CYII=',
-    'base64',
-  );
+    .getByLabel('Название', { exact: true })
+    .fill('Stone Island Ghost Piece');
+  await page.getByLabel('Цвет', { exact: true }).fill('Black');
+  const front = 'https://example.test/front.png';
+  const back = 'https://example.test/back.png';
   const downloads: string[] = [];
-  let uploads = 0;
-  let productWrites = 0;
-  const submittedMasks: string[] = [];
-  await page.route(thumb, (route) =>
-    route.fulfill({ contentType: 'image/png', body: image }),
-  );
-  await page.route('https://media.example.test/**', (route) => {
+  let written = 0;
+  let uploaded = 0;
+  const coat = await readFile('public/images/coat.jpg');
+  const jacket = await readFile('public/images/jacket.jpg');
+  const ordered = ['/uploads/111-a5.webp', '/uploads/222.webp'];
+  await page.route('https://example.test/**', (route) => {
     downloads.push(route.request().url());
-    expect(route.request().headers().cookie).toBeUndefined();
-    expect(route.request().headers().referer).toBeUndefined();
     return route.fulfill({
-      contentType: 'image/png',
-      body: image,
+      contentType: 'image/jpeg',
+      body: route.request().url() === front ? coat : jacket,
       headers: { 'Access-Control-Allow-Origin': '*' },
     });
   });
-  await page.route('**/api/admin/images', (route) => {
-    expect(route.request().postDataBuffer()?.includes(image)).toBe(true);
-    uploads++;
-    return route.fulfill({
-      status: 201,
-      json: { url: `/uploads/${uploads}.webp` },
-    });
-  });
-  await page.route('**/api/admin/images/source?*', (route) =>
-    route.fulfill({ json: { hasMask: false } }),
+  await page.route('**/uploads/*', (route) =>
+    route.fulfill({
+      contentType: 'image/jpeg',
+      body: route.request().url().includes('111') ? coat : jacket,
+    }),
   );
-  await page.route('**/api/admin/images/process', (route) => {
-    const { image } = route.request().postDataJSON();
-    submittedMasks.push(image);
-    return route.fulfill({
-      status: 201,
-      json: { url: image.replace('.webp', '-a3.webp') },
-    });
-  });
-  await page.route('**/api/admin/images/center-series', (route) => {
-    const { images, matchPair } = route.request().postDataJSON();
-    expect(matchPair).toBe(false); // front + lens are not front + back.
-    return route.fulfill({
-      status: 201,
-      json: {
-        results: images.map((image: string) => ({
-          image,
-          url: image.replace('-a3', '-a5'),
-        })),
-      },
-    });
-  });
-  await page.route('**/api/admin/products**', (route) => {
-    if (route.request().method() !== 'GET') productWrites++;
-    return route.continue();
-  });
   await page.route('**/api/admin/image-search', (route) =>
     route.fulfill({
       json: {
-        groups: [
-          {
-            role: 'front',
-            label: 'Спереди',
-            results: [
-              {
-                title: 'Спереди',
-                previewUrl: thumb,
-                sourceUrl: source,
-                importUrl: frontFile,
-              },
-            ],
-          },
-          {
-            role: 'detail',
-            label: 'Линза',
-            results: [
-              {
-                title: 'Крупно',
-                previewUrl: thumb,
-                sourceUrl: source,
-                importUrl: file,
-              },
-              {
-                title: 'Не показывать',
-                previewUrl: 'https://external.example/spy.png',
-                sourceUrl: source,
-              },
-            ],
-          },
-        ],
-        partial: true,
+        automatic: {
+          state: 'ready',
+          candidates: [
+            { role: 'back', importUrl: back },
+            { role: 'front', importUrl: front },
+          ],
+          partial: true,
+        },
       },
     }),
   );
-  const search = page.locator('.admin-photo-search');
-  await search.getByText('Найти фото', { exact: true }).click();
-  await search.getByRole('button', { name: 'Найти изображения' }).click();
-  const slot = search.getByRole('region', { name: 'Линза' });
-  await expect(
-    slot.getByRole('link', { name: 'Открыть источник: Крупно' }),
-  ).toHaveAttribute('href', source);
-  await expect(search.getByText('Не показывать')).toHaveCount(0);
-  await slot.getByRole('button', { name: 'Выбрать', exact: true }).click();
-  await search
-    .getByRole('region', { name: 'Спереди' })
-    .getByRole('button', { name: 'Выбрать', exact: true })
-    .click();
-  const attach = search.getByRole('button', { name: 'Добавить и обработать' });
-  await expect(attach).toBeDisabled();
-  expect(downloads).toEqual([]);
-  await search.getByRole('checkbox', { name: /есть право/ }).check();
-  await attach.click();
-  await expect(page.locator('.photo-list .admin-photo-tile')).toHaveCount(2);
-  const processing = page.getByRole('dialog', {
-    name: 'Обработать фотографии',
+  await page.route('**/api/admin/images', (route) => {
+    uploaded++;
+    return route.fulfill({
+      status: 201,
+      json: { url: uploaded === 1 ? '/uploads/111.webp' : '/uploads/222.webp' },
+    });
   });
-  await expect(processing).toBeVisible();
-  await expect(processing.getByText('Проверено 2 из 2')).toBeVisible();
-  expect(submittedMasks).toEqual(['/uploads/1.webp', '/uploads/2.webp']);
-  expect(downloads).toEqual([frontFile, file]);
-  expect(uploads).toBe(2);
-  expect(productWrites).toBe(0);
+  await page.route('**/api/admin/images/process', (route) => {
+    const { image, background } = route.request().postDataJSON();
+    expect(background).toBe('stone');
+    return route.fulfill({
+      status: 201,
+      json: {
+        url: image.replace('.webp', '-a3.webp'),
+        warnings: image.includes('222') ? ['mask_uncertain'] : [],
+      },
+    });
+  });
+  await page.route('**/api/admin/images/center-series', (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      images: ['/uploads/111-a3.webp'],
+      matchPair: false,
+    });
+    return route.fulfill({
+      json: { results: [{ image: '/uploads/111-a3.webp', url: ordered[0] }] },
+    });
+  });
+  await page.route('**/api/admin/products**', (route) => {
+    if (route.request().method() === 'GET') return route.continue();
+    written++;
+    expect(route.request().postDataJSON()).toMatchObject({
+      images: ordered,
+      photoAngles: true,
+      published: false,
+    });
+    return route.fulfill({ status: 201, json: { id: 'fixture' } });
+  });
+  if (process.env.PHOTO_UI_SCREENSHOT)
+    await page.screenshot({
+      path: process.env.PHOTO_UI_SCREENSHOT + '-input.png',
+      animations: 'disabled',
+    });
+  await page
+    .getByRole('button', { name: 'Найти и обработать', exact: true })
+    .click();
+  await expect(
+    page.getByText(/В черновике: 2.*Оригиналов сохранено: 1/),
+  ).toBeVisible();
+  await expect(page.locator('.admin-photo-tile img')).toHaveCount(2);
+  for (const [i, url] of ordered.entries())
+    await expect(page.locator('.admin-photo-tile img').nth(i)).toHaveAttribute(
+      'src',
+      url,
+    );
+  if (process.env.PHOTO_UI_SCREENSHOT)
+    await page.screenshot({
+      path: process.env.PHOTO_UI_SCREENSHOT + '-ready.png',
+      animations: 'disabled',
+    });
+  expect(downloads).toEqual([front, back]);
+  expect(written).toBe(0);
+  await page.getByLabel('Цена, ₽', { exact: true }).fill('12000');
+  await page
+    .getByRole('button', { name: 'Сохранить товар', exact: true })
+    .click();
+  await expect.poll(() => written).toBe(1);
 });

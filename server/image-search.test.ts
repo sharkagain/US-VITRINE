@@ -24,12 +24,18 @@ const payload = {
   color: 'Black',
 };
 const endpoint = '/api/admin/image-search';
-function api(fetcher?: typeof fetch, key?: string, hosts?: string) {
+function api(
+  fetcher?: typeof fetch,
+  key?: string,
+  hosts?: string,
+  automaticEnabled?: boolean,
+) {
   const app = express();
   app.use(express.json());
   registerImageSearch(app, key, {
     fetcher,
     importOrigins: photoImportOrigins(hosts),
+    automaticEnabled,
   });
   return request(app);
 }
@@ -257,4 +263,192 @@ it('protects search in the app with staff and CSRF, and configures only exact CS
     disabled.store.close();
     await rm(dataDir, { recursive: true, force: true });
   }
+});
+
+const autoName = 'Stone Island Ghost Raso Gommato';
+const autoRequest = { name: autoName, color: 'Чёрный', automatic: true };
+function hit(n: number, title: string, url?: string) {
+  return {
+    ...photo(n, url ?? 'https://assets.example.com/coat-' + n + '.jpg'),
+    title,
+  };
+}
+function roleResults(
+  respond: (role: 'front' | 'back' | 'detail') => unknown[],
+) {
+  return vi.fn<typeof fetch>().mockImplementation(async (url) => {
+    const q = new URL(String(url)).searchParams.get('q') ?? '';
+    return Response.json({
+      results: respond(
+        q.endsWith('front view')
+          ? 'front'
+          : q.endsWith('back rear view')
+            ? 'back'
+            : 'detail',
+      ),
+    });
+  });
+}
+
+it('skips all provider calls for disabled automatic mode, missing color or vague model', async () => {
+  const upstream = roleResults(() => []);
+  const enabled = api(upstream, 'mock', 'assets.example.com', true);
+  const off = await api(upstream, 'mock', 'assets.example.com')
+    .post(endpoint)
+    .send(autoRequest)
+    .expect(200);
+  expect(off.body.automatic).toMatchObject({
+    state: 'disabled',
+    candidates: [],
+  });
+  const noHosts = await api(upstream, 'mock', undefined, true)
+    .post(endpoint)
+    .send(autoRequest)
+    .expect(200);
+  expect(noHosts.body.automatic.state).toBe('disabled');
+  const noColor = await enabled
+    .post(endpoint)
+    .send({ name: autoName, automatic: true })
+    .expect(200);
+  expect(noColor.body.automatic.state).toBe('needs-color');
+  const vague = await enabled
+    .post(endpoint)
+    .send({ name: 'Stone Island Jacket', color: 'Black', automatic: true })
+    .expect(200);
+  expect(vague.body.automatic).toMatchObject({
+    state: 'no-confident-match',
+    reason: 'model-too-vague',
+    candidates: [],
+  });
+  expect(upstream).not.toHaveBeenCalled();
+});
+
+it('uses only exact licensed title, color and role hits in front-back-detail order', async () => {
+  const upstream = roleResults((role) => {
+    if (role === 'front')
+      return [
+        hit(0, autoName + ' White Front View'),
+        hit(1, autoName + ' Black and White Front View'),
+        hit(2, 'Stone Island Raso Black Front View'),
+        hit(
+          3,
+          autoName + ' Black Front View',
+          'https://unlicensed.example.com/front.jpg',
+        ),
+        hit(4, autoName + ' Black Front View'),
+      ];
+    if (role === 'back')
+      return [
+        hit(
+          5,
+          autoName + ' Black Rear View',
+          'https://assets.example.com/coat-4.jpg?size=1600',
+        ),
+        hit(6, autoName + ' Black Rear View'),
+      ];
+    return [
+      hit(7, autoName + ' Black Front View'),
+      hit(9, autoName + ' Black Zipper Detail'),
+      hit(10, autoName + ' Black Inner Sleeve Badge'),
+      hit(8, autoName + ' Black Outer Sleeve Badge Patch'),
+    ];
+  });
+  const result = await api(upstream, 'mock', 'assets.example.com', true)
+    .post(endpoint)
+    .send(autoRequest)
+    .expect(200);
+  expect(result.body.groups[0].results).toHaveLength(4);
+  expect(result.body.automatic).toMatchObject({
+    state: 'ready',
+    partial: false,
+    candidates: [
+      {
+        role: 'front',
+        importUrl: 'https://assets.example.com/coat-4.jpg',
+        sourceUrl: 'https://seller.example.com/item',
+      },
+      { role: 'back', importUrl: 'https://assets.example.com/coat-6.jpg' },
+      { role: 'detail', importUrl: 'https://assets.example.com/coat-8.jpg' },
+    ],
+  });
+  expect(upstream).toHaveBeenCalledTimes(3);
+  expect(
+    upstream.mock.calls.every(
+      ([url]) => new URL(String(url)).hostname === 'api.search.brave.com',
+    ),
+  ).toBe(true);
+});
+
+it('returns only confirmed roles or no automatic candidates if front cannot be confirmed', async () => {
+  const upstream = roleResults((role) =>
+    role === 'front'
+      ? [hit(1, autoName + ' Black Front View')]
+      : role === 'back'
+        ? [hit(2, autoName + ' Black')]
+        : [],
+  );
+  const result = await api(upstream, 'mock', 'assets.example.com', true)
+    .post(endpoint)
+    .send(autoRequest)
+    .expect(200);
+  expect(result.body.automatic).toMatchObject({
+    state: 'ready',
+    partial: true,
+    reason: 'some-roles-unconfirmed',
+    candidates: [{ role: 'front' }],
+  });
+  const noFront = roleResults((role) =>
+    role === 'back' ? [hit(2, autoName + ' Black Back View')] : [],
+  );
+  const failure = await api(noFront, 'mock', 'assets.example.com', true)
+    .post(endpoint)
+    .send(autoRequest)
+    .expect(200);
+  expect(failure.body.automatic).toMatchObject({
+    state: 'no-confident-match',
+    reason: 'front-not-confirmed',
+    candidates: [],
+  });
+});
+
+it('does not equate exact colors with a different shade or tokens containing part of the model name', async () => {
+  const upstream = roleResults((role) =>
+    role === 'front'
+      ? [
+          hit(1, autoName + ' Dark Gray Front View'),
+          hit(2, autoName + '2 Gray Front View'),
+          hit(3, autoName + ' Blackened Front View'),
+        ]
+      : [],
+  );
+  const result = await api(upstream, 'mock', 'assets.example.com', true)
+    .post(endpoint)
+    .send({ ...autoRequest, color: 'серый' })
+    .expect(200);
+  expect(result.body.automatic.candidates).toEqual([]);
+});
+
+it('does not confuse view keywords in the model name with the actual role, including C.P. Company Goggle', async () => {
+  const name = 'C.P. Company Chrome R Goggle Jacket';
+  const upstream = roleResults((role) => {
+    if (role === 'front') return [hit(1, name + ' Black Front View')];
+    if (role === 'detail')
+      return [
+        hit(2, name + ' Black Zipper Detail'),
+        hit(3, name + ' Black Goggle Lens Close Up'),
+      ];
+    return [];
+  });
+  const result = await api(upstream, 'mock', 'assets.example.com', true)
+    .post(endpoint)
+    .send({ name, color: 'Black', automatic: true })
+    .expect(200);
+  expect(result.body.automatic).toMatchObject({
+    state: 'ready',
+    partial: true,
+    candidates: [
+      { role: 'front', importUrl: 'https://assets.example.com/coat-1.jpg' },
+      { role: 'detail', importUrl: 'https://assets.example.com/coat-3.jpg' },
+    ],
+  });
 });

@@ -55,6 +55,7 @@ export type Config = {
   botUsername?: string;
   braveImageSearchKey?: string;
   photoImportHosts?: string;
+  photoAutoImport?: boolean;
   sabyCredentialFile?: string;
   aiServiceUrl?: string;
   aiUsageMode?: 'internal-test';
@@ -506,7 +507,10 @@ export function createApp(config: Config) {
     });
   });
   app.use('/api/admin', staff);
-  registerImageSearch(app, config.braveImageSearchKey, { importOrigins });
+  registerImageSearch(app, config.braveImageSearchKey, {
+    importOrigins,
+    automaticEnabled: config.photoAutoImport,
+  });
   mountStoreRoutes(app, store, config, ownerOnly);
   app.use('/api/admin/saby', ownerOnly);
   app.use('/api/admin/analytics', ownerOnly);

@@ -2,6 +2,12 @@ import type { Express } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { isIP } from 'node:net';
 import { z } from 'zod';
+import {
+  matchAutomaticPhotos,
+  specificPhotoModel,
+  withoutInternalArticle,
+  type AutomaticSearch,
+} from './photo-auto-match';
 
 const endpoint = 'https://api.search.brave.com/res/v1/images/search';
 export const braveImageOrigin = 'https://imgs.search.brave.com';
@@ -24,6 +30,7 @@ export const imageSearchInput = z
     sku: field(48).optional(),
     color: field(36).optional(),
     brand: field(48).optional(),
+    automatic: z.boolean().optional(),
   })
   .strict();
 
@@ -39,11 +46,7 @@ type SearchGroup = { role: Role; label: string; results: Result[] };
 
 function plans(input: SearchInput) {
   const normalize = (value: string) =>
-    value
-      .normalize('NFKC')
-      .replace(/\bUS(?:\s*[-‐‑–—]\s*|\s+)\d+\b/giu, ' ')
-      .replace(/\s+/gu, ' ')
-      .trim();
+    withoutInternalArticle(value).replace(/\s+/gu, ' ').trim();
   const identity = [input.brand, input.name, input.color, input.sku]
     .filter((value): value is string => Boolean(value))
     .map(normalize)
@@ -153,6 +156,7 @@ async function lookup(
   query: string,
   fetcher: typeof fetch,
   importOrigins: ReadonlySet<string>,
+  limit: number,
 ): Promise<Result[]> {
   const url = new URL(endpoint);
   url.search = new URLSearchParams({
@@ -200,7 +204,7 @@ async function lookup(
       sourceUrl,
       ...(importUrl ? { importUrl } : {}),
     });
-    if (output.length === 4) break;
+    if (output.length === limit) break;
   }
   return output;
 }
@@ -209,7 +213,11 @@ async function lookup(
 export function registerImageSearch(
   app: Express,
   rawKey?: string,
-  options: { fetcher?: typeof fetch; importOrigins?: readonly string[] } = {},
+  options: {
+    fetcher?: typeof fetch;
+    importOrigins?: readonly string[];
+    automaticEnabled?: boolean;
+  } = {},
 ) {
   const key = rawKey?.trim();
   const fetcher = options.fetcher ?? fetch;
@@ -231,13 +239,34 @@ export function registerImageSearch(
           error:
             'Укажите название модели и, если известны, бренд, артикул и цвет.',
         });
+      const auto = (
+        state: AutomaticSearch['state'],
+        reason: AutomaticSearch['reason'],
+      ) =>
+        res.json({
+          groups: [],
+          partial: false,
+          automatic: { state, candidates: [], partial: false, reason },
+        });
+      const input = parsed.data;
+      if (input.automatic) {
+        if (!key || !options.automaticEnabled || !importOrigins.size)
+          return auto('disabled', 'not-configured');
+        if (!input.color || !/\p{L}|\p{N}/u.test(input.color))
+          return auto('needs-color', 'color-required');
+        if (!specificPhotoModel(input.name))
+          return auto('no-confident-match', 'model-too-vague');
+      }
       if (!key)
         return res.status(503).json({ error: 'Поиск фотографий не настроен.' });
-      const requested = plans(parsed.data);
+      const requested = plans(input);
       if (!requested.length)
         return res.status(400).json({ error: 'Укажите название модели.' });
       if (active >= maxGroupsInFlight)
-        return res.status(429).json({ error: 'Поиск занят. Повторите позже.' });
+        return res
+          .set('Retry-After', '5')
+          .status(429)
+          .json({ error: 'Поиск занят. Повторите позже.' });
       active++;
       try {
         const groups = await Promise.all(
@@ -245,7 +274,13 @@ export function registerImageSearch(
             try {
               return {
                 ...group,
-                results: await lookup(key, query, fetcher, importOrigins),
+                results: await lookup(
+                  key,
+                  query,
+                  fetcher,
+                  importOrigins,
+                  input.automatic ? 9 : 4,
+                ),
                 failed: false,
               };
             } catch {
@@ -258,8 +293,20 @@ export function registerImageSearch(
             .status(503)
             .json({ error: 'Сервис поиска фото недоступен.' });
         res.json({
-          groups: groups.map(({ failed: _failed, ...group }) => group),
+          groups: groups.map(({ failed: _failed, results, ...group }) => ({
+            ...group,
+            results: results.slice(0, 4),
+          })),
           partial: groups.some((group) => group.failed),
+          ...(input.automatic && input.color
+            ? {
+                automatic: matchAutomaticPhotos(
+                  input.name,
+                  input.color,
+                  groups,
+                ),
+              }
+            : {}),
         });
       } finally {
         active--;
