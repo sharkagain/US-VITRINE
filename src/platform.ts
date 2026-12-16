@@ -10,6 +10,7 @@ export type Telegram = {
   ready: () => void;
   expand: () => void;
   openTelegramLink: (url: string) => void;
+  openLink?: (url: string) => void;
   HapticFeedback?: { impactOccurred: (style: 'light') => void };
   initData?: string;
   requestFullscreen?: () => void;

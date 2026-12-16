@@ -56,40 +56,130 @@ test('выдача 0, 1, 387 и 501: состояние, поиск и заде�
   ).toHaveCount(0);
 });
 
-test('адрес: обе карты, отказ буфера, Escape и восстановление фокуса', async ({
+test('адрес в шапке: без блокировки каталога, четыре карты, Escape и клик вне', async ({
+  page,
+}, testInfo) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const trigger = page.getByRole('button', { name: 'АДРЕС', exact: true });
+  const popover = page.getByRole('region', { name: 'Адрес магазина' });
+  for (const width of [320, 393, 1280]) {
+    await page.setViewportSize({ width, height: 852 });
+    await page.goto('/');
+    await trigger.click();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    await expect(popover).toBeVisible();
+    await expect(popover.locator('p')).toHaveText('Проспект Революции, 38');
+    await expect(popover.locator('p')).toHaveCSS('animation-name', 'none');
+    await expect(popover).not.toContainText('ЦУМ');
+    await expect(page.locator('dialog[open]')).toHaveCount(0);
+    expect(await page.evaluate(() => document.body.style.overflow)).not.toBe(
+      'hidden',
+    );
+    const btn = (await trigger.boundingBox())!;
+    const box = (await popover.boundingBox())!;
+    expect(Math.abs(btn.y + btn.height - box.y)).toBeLessThan(3);
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    if (process.env.VITRINA_CAPTURE_RELEASE === '1' && width <= 393)
+      await page.screenshot({
+        path: testInfo.outputPath(`address-header-${width}.png`),
+        animations: 'disabled',
+      });
+    await popover.getByRole('button', { name: 'Построить маршрут' }).click();
+    await expect(popover.getByRole('link')).toHaveCount(4);
+    const expected = {
+      'Яндекс Карты': [
+        /^https:\/\/yandex\.ru\/maps\//,
+        /rtext=~51\.667870%2C39\.206503/,
+      ],
+      '2ГИС': [
+        /^https:\/\/2gis\.ru\/directions\/points\//,
+        /39\.206503,51\.667870/,
+      ],
+      'Apple Maps': [
+        /^https:\/\/maps\.apple\.com\/directions/,
+        /destination=51\.667870%2C39\.206503/,
+      ],
+      'Google Maps': [
+        /^https:\/\/www\.google\.com\/maps\/dir\//,
+        /api=1&destination=51\.667870%2C39\.206503/,
+      ],
+    };
+    for (const [label, checks] of Object.entries(expected))
+      for (const regex of checks)
+        await expect(
+          popover.getByRole('link', { name: label, exact: true }),
+        ).toHaveAttribute('href', regex);
+    if (process.env.VITRINA_CAPTURE_RELEASE === '1' && width === 393)
+      await page.screenshot({
+        path: testInfo.outputPath('address-providers-393.png'),
+        animations: 'disabled',
+      });
+    await page.keyboard.press('Escape');
+    await expect(popover).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await trigger.click();
+    await page
+      .getByRole('button', { name: 'ВИТРИНА US?', exact: true })
+      .click();
+    await expect(popover).toBeHidden();
+  }
+});
+
+test('адрес: Telegram BackButton и маршруты для изменённого магазина', async ({
   page,
 }) => {
-  await page.addInitScript(() =>
-    Object.defineProperty(navigator, 'clipboard', {
+  await page.addInitScript(() => {
+    let handler: (() => void) | null = null;
+    document.addEventListener('test-telegram-back', () => handler?.());
+    Object.defineProperty(window, 'Telegram', {
       value: {
-        writeText: async () => {
-          throw new Error('Test denied');
+        WebApp: {
+          initData: 'synthetic=true',
+          ready() {},
+          expand() {},
+          BackButton: {
+            show() {},
+            hide() {},
+            onClick(next: () => void) {
+              handler = next;
+            },
+            offClick() {
+              handler = null;
+            },
+          },
         },
       },
-    }),
-  );
+    });
+  });
+  const street = 'Улица Очень Длинное Новое Название, 99';
+  await page.route('**/api/catalog?*', async (route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    data.settings.store = {
+      city: 'Краснодар',
+      address: street,
+      yandexUrl: 'https://yandex.ru/maps/org/us_/39189995108/',
+    };
+    await route.fulfill({ response, json: data });
+  });
   await page.goto('/');
+  await expect(
+    page.locator('.product-card:not(.skeleton)').first(),
+  ).toBeVisible();
   const trigger = page.getByRole('button', { name: 'АДРЕС', exact: true });
+  const popover = page.getByRole('region', { name: 'Адрес магазина' });
   await trigger.click();
-  const sheet = page.getByRole('dialog', { name: 'US?' });
-  await expect(sheet).toBeVisible();
-  await expect(sheet).toContainText('Воронеж');
-  await expect(sheet).toContainText('Проспект Революции, 38');
-  await expect(sheet).not.toContainText('ЦУМ');
-  await sheet.getByRole('button', { name: 'Построить маршрут' }).click();
-  await expect(
-    sheet.getByRole('link', { name: 'Яндекс Карты' }),
-  ).toHaveAttribute('href', /39189995108/);
-  await expect(sheet.getByRole('link', { name: '2ГИС' })).toHaveAttribute(
-    'href',
-    /^https:\/\/2gis\.ru\/voronezh\//,
+  await expect(popover.locator('p')).toHaveText(street);
+  await popover.getByRole('button', { name: 'Построить маршрут' }).click();
+  for (const link of await popover.getByRole('link').all())
+    expect(
+      decodeURIComponent((await link.getAttribute('href')) ?? ''),
+    ).toContain(`Краснодар, ${street}`);
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event('test-telegram-back')),
   );
-  await sheet.getByRole('button', { name: 'Скопировать адрес' }).click();
-  await expect(
-    sheet.getByRole('textbox', { name: 'Адрес для копирования' }),
-  ).toHaveValue('Воронеж, Проспект Революции, 38');
-  await page.keyboard.press('Escape');
-  await expect(sheet).toBeHidden();
+  await expect(popover).toBeHidden();
   await expect(trigger).toBeFocused();
 });
 

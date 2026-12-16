@@ -2950,8 +2950,7 @@ header {
   flex-wrap: wrap;
   gap: 8px;
 }
-.store-links a,
-.address-maps a {
+.store-links a {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2963,70 +2962,80 @@ header {
   color: inherit;
   text-decoration: none;
 }
-.address-sheet {
-  width: min(100% - 16px, 440px);
-  inset: auto 0 var(--safe-bottom);
-  margin: 0 auto;
-  padding: 0;
-  background: var(--surface);
-  color: var(--us-text);
-  border-radius: var(--us-radius-panel);
-}
-.address-sheet[open] {
-  animation: address-in 0.23s var(--us-ease) both;
-}
-.address-sheet::backdrop {
-  background: #0008;
-  animation: address-fade 0.23s ease both;
-}
-.address-content {
+/* Small anchored disclosure: no backdrop, modal, or scroll lock. */
+header {
   position: relative;
-  display: grid;
-  gap: 8px;
-  padding: 0 18px 18px;
+  top: auto;
+  z-index: 4;
 }
-.address-content > h2,
-.address-content > p {
-  margin: 0;
+.header-address-group {
+  position: relative;
 }
-.address-content > p {
-  line-height: 1.55;
-  margin-bottom: 8px;
-}
-.address-grip {
-  height: 36px;
-  touch-action: none;
-  display: grid;
-  place-items: start center;
-  padding-top: 9px;
-}
-.address-grip span {
-  width: 34px;
-  height: 4px;
-  border-radius: 4px;
-  background: var(--muted);
-}
-.address-close {
-  width: 44px;
-  height: 44px;
-  display: grid;
-  place-items: center;
+.address-popover {
   position: absolute;
-  top: 14px;
-  right: 10px;
+  top: 100%;
+  right: 0;
+  width: min(224px, calc(100vw - 32px));
+  padding: 9px 12px 3px;
+  color: var(--us-text);
+  background: var(--us-surface-secondary);
+  border: 1px solid var(--us-line-strong);
+  border-radius: 14px;
+  box-shadow: 0 6px 18px #0005;
+  z-index: 3;
 }
-.address-content .reset {
+.address-type {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  animation: address-type-in 300ms steps(21, end) both;
+}
+.address-route {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  font-size: 12px;
   min-height: 44px;
-  width: 100%;
+  color: var(--us-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
-.address-content input {
-  width: 100%;
+.address-providers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 0 0 6px;
+  margin: 0;
+  list-style: none;
+}
+.address-providers[hidden] {
+  display: none;
+}
+.address-providers a {
+  display: grid;
   min-height: 44px;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--us-text);
+  background: var(--us-surface);
+  font-size: 11px;
+  font-weight: 630;
+  text-decoration: none;
 }
-.address-maps {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
+@keyframes address-type-in {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .address-type {
+    animation: none;
+  }
 }
 .my-sizes {
   margin: 14px 0 0;
@@ -3045,23 +3054,6 @@ header {
 .my-sizes label input {
   min-width: 0;
   min-height: 44px;
-}
-@keyframes address-in {
-  from {
-    transform: translateY(28px);
-    opacity: 0;
-  }
-}
-@keyframes address-fade {
-  from {
-    opacity: 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .address-sheet[open],
-  .address-sheet::backdrop {
-    animation: none;
-  }
 }
 /* Compact text navigation and continuous search surface (3.0 catalogue). */
 .toolbar {
