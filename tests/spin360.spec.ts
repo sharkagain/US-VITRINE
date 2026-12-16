@@ -150,3 +150,41 @@ test('при ошибке кадра 360 возвращается первое �
   );
   await expect(slider).toHaveCount(0);
 });
+
+test('подпись поставщика видна на серии модели и при увеличении, обложка экземпляра остаётся первой', async ({
+  page,
+}) => {
+  await page.route('https://telegram.org/js/telegram-web-app.js', (r) =>
+    r.abort(),
+  );
+  await page.route('**/api/catalog?*', async (route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    const item = data.products.find((p: { id: string }) => p.id === 'nk-01');
+    item.isDemo = false;
+    item.spin360 = { kind: 'frames', frames, modelOnly: true };
+    item.images.push('/images/shoe-white2.png');
+    item.modelImages = [item.images[1]];
+    await route.fulfill({ response, json: data });
+  });
+  await page.route('**/uploads/test-angle-*.webp', (r) =>
+    r.fulfill({ path: 'public/images/shoe-1.jpg' }),
+  );
+  await page.goto('/');
+  await page
+    .getByRole('button', { name: 'Открыть Кроссовки Court Low', exact: true })
+    .click();
+  const badge = page.locator('.gallery > .gallery-disclaimer');
+  await expect(badge).toHaveCount(0);
+  await page.getByRole('slider', { name: 'Обзор 360°' }).press('ArrowRight');
+  await expect(badge).toHaveText('Фото модели');
+  await page.getByRole('button', { name: 'Увеличить фотографию' }).click();
+  await expect(page.locator('.gallery-zoom .gallery-disclaimer')).toHaveText(
+    'Фото модели',
+  );
+  await page.getByRole('button', { name: 'Закрыть увеличенное фото' }).click();
+  await page.getByRole('button', { name: 'Следующее фото' }).click();
+  await expect(badge).toHaveCount(0);
+  await page.getByRole('button', { name: 'Следующее фото' }).click();
+  await expect(badge).toHaveText('Фото модели');
+});

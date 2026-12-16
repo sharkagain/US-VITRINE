@@ -1,7 +1,7 @@
 // Treat «бу» as a standalone marker, never part of a word such as «Бутсы».
 // Include parentheses or brackets only when they wrap a marker by itself.
 const markers =
-  /[ \t]*(?:(?:\(\s*(?:б\/у|бу)\s*\)|\[\s*(?:б\/у|бу)\s*\]|(?<![\p{L}\p{M}\p{N}_])(?:б\/у|бу)(?![\p{L}\p{M}\p{N}_]))[ \t]*)+/giu;
+  /[ \t]*(?:(?:\(\s*б[\/\\]?у\s*\)|\[\s*б[\/\\]?у\s*\]|(?<![\p{L}\p{M}\p{N}_])б[\/\\]?у(?![\p{L}\p{M}\p{N}_]))[ \t]*)+/giu;
 
 export function cleanProductName(name: string): string {
   const cleaned = name.replace(markers, (match, offset: number) => {

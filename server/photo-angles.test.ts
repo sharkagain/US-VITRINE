@@ -71,3 +71,25 @@ it('preserves confirmed identical angles through stock edits and clears the mark
     rmSync(temp, { recursive: true, force: true });
   }
 });
+
+it('keeps the supplier attribution in older clients and disallows mixed pairs', () => {
+  const temp = mkdtempSync(join(tmpdir(), 'model-images-'));
+  const store = new Store(temp);
+  try {
+    const mixed = { ...input, modelImages: [pair[1]] };
+    expect(productInput.safeParse(mixed).success).toBe(false);
+    const p = store.write(productInput.parse({ ...mixed, photoAngles: false }));
+    const saved = store.write(productInput.parse(input), p.id, p.version);
+    expect(saved.modelImages).toEqual([pair[1]]);
+    expect(saved.photoAngles).toBeUndefined();
+    const removed = store.write(
+      { ...saved, images: [pair[0]] },
+      p.id,
+      saved.version,
+    );
+    expect(removed.modelImages).toBeUndefined();
+  } finally {
+    store.close();
+    rmSync(temp, { recursive: true, force: true });
+  }
+});

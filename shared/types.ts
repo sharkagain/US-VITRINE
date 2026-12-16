@@ -16,8 +16,10 @@ export type Product = {
   stockConfirmed?: boolean;
   hasSizes: boolean;
   images: string[];
+  /** Gallery files showing a supplier's example of this model. */
+  modelImages?: string[];
   spin360?: Spin360;
-  /** Automation verified that images[0] and images[1] are distinct full front/back views. */
+  /** An editor or a matched pair verified front and back for the first two images. */
   photoAngles?: boolean;
   published: boolean;
   isDemo: boolean;

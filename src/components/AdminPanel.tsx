@@ -32,7 +32,12 @@ import {
 import { Spin360Editor } from './Spin360Editor';
 import type { Spin360 } from '../../shared/spin360';
 
+import { skuFromName, validManufacturerSku } from '../../shared/media-identity';
+import { supplierMedia, supplierFrames, uploadSpin } from '../supplier-media';
+
 type AdminData = {
+  supplierCatalog?: boolean;
+  manufacturerSkus?: Record<string, string>;
   products: Product[];
   photoWarnings?: Record<string, string[]>;
   sources?: Record<
@@ -142,6 +147,8 @@ export function AdminPanel({
   const autoSpinApplied = useRef(false);
   const previousAutoSpin = useRef<Spin360 | null>(null);
   const autoPhotoAbort = useRef<AbortController | null>(null);
+  const [manufacturerSku, setManufacturerSku] = useState<string>();
+  const modelPhotos = useRef(new Set<string>());
   const autoPhotoUrls = useRef(new Set<string>());
   const [autoPhotoRunning, setAutoPhotoRunning] = useState(false);
   const [autoPhotoNotice, setAutoPhotoNotice] = useState('');
@@ -325,6 +332,8 @@ export function AdminPanel({
     setMayFindReferences(false);
     setPhotoReferences([]);
     autoPhotoUrls.current.clear();
+    modelPhotos.current = new Set(p?.modelImages);
+    setManufacturerSku(p ? data.manufacturerSkus?.[p.id] : undefined);
     autoSpinApplied.current = false;
     previousAutoSpin.current = null;
     const locallyManaged = p && data.sources?.[p.id]?.localStock;
@@ -455,9 +464,33 @@ export function AdminPanel({
             ),
           )
       : undefined;
+  const exactSku = manufacturerSku ?? skuFromName(draft.name);
+  const knownBrand =
+    draft.brand.trim().toLowerCase() === 'не указан' ? '' : draft.brand.trim();
+  const supplierBrand = knownBrand || suggestion || '';
+  const modelImages = draft.images.filter((image) =>
+    modelPhotos.current.has(image),
+  );
+  const hasPair =
+    draft.images.length >= 2 &&
+    draft.images[0] !== draft.images[1] &&
+    modelPhotos.current.has(draft.images[0]) ===
+      modelPhotos.current.has(draft.images[1]);
+  const stockChangedOnServer =
+    !!serverVersion &&
+    !!editing &&
+    (serverVersion.hasSizes !== editing.hasSizes ||
+      serverVersion.stockConfirmed !== editing.stockConfirmed ||
+      JSON.stringify(serverVersion.stock) !== JSON.stringify(editing.stock));
   const save = async (e: FormEvent, desired?: boolean) => {
     e.preventDefault();
     if (uploading || loading) return;
+    if (manufacturerSku?.trim() && !validManufacturerSku(manufacturerSku)) {
+      setError(
+        'Проверьте артикул производителя в разделе фото или уберите его.',
+      );
+      return;
+    }
     if (desired === true && !editing?.published && newPublicationIssue) {
       setError('');
       setPublicationFeedback(true);
@@ -487,7 +520,15 @@ export function AdminPanel({
       ...rest,
       category: rest.category.trim() || 'Без категории',
       price: Number(price),
-      ...(color.trim() ? { color: color.trim() } : {}),
+      ...(color.trim()
+        ? { color: color.trim() }
+        : editing?.color
+          ? { color: null }
+          : {}),
+      ...(manufacturerSku !== undefined
+        ? { manufacturerSku: manufacturerSku.trim() || null }
+        : {}),
+      ...(modelImages.length ? { modelImages } : {}),
       ...(photoAngles ||
       (editing as (Product & { photoAngles?: boolean }) | null)?.photoAngles
         ? { photoAngles }
@@ -563,7 +604,27 @@ export function AdminPanel({
       setAutoPhotoNotice('Укажите название и цвет.');
       return;
     }
-    if (localSource && !draft.images.length) {
+    if (
+      modelImages.length &&
+      !(data.supplierCatalog && exactSku && !draft.spin360)
+    ) {
+      setAutoPhotoNotice(
+        'В галерее уже есть фото модели. Уберите их перед повторным поиском.',
+      );
+      return;
+    }
+    if (exactSku && !validManufacturerSku(exactSku)) {
+      setAutoPhotoNotice('Проверьте артикул на бирке производителя.');
+      return;
+    }
+    if (data.supplierCatalog && exactSku && !supplierBrand) {
+      setAutoPhotoNotice('Укажите бренд для сверки артикула и цвета.');
+      return;
+    }
+    if (
+      localSource &&
+      (!draft.images.length || modelPhotos.current.has(draft.images[0]))
+    ) {
       setAutoPhotoNotice(
         'Сначала добавьте фото именно этой вещи. Снимки поставщика можно приложить только дополнительно.',
       );
@@ -594,8 +655,10 @@ export function AdminPanel({
       if (controller.signal.aborted || generation !== editorGeneration.current)
         return;
       if (result.added > 0) {
-        for (const url of result.images.slice(draft.images.length))
+        for (const url of result.images.slice(draft.images.length)) {
           autoPhotoUrls.current.add(url);
+          modelPhotos.current.add(url);
+        }
         setDraft((current) => ({
           ...current,
           brand:
@@ -623,12 +686,64 @@ export function AdminPanel({
       }
     };
     try {
-      apply(
-        await prepareAutoProductPhotos(
-          { name: draft.name, color: draft.color },
-          { signal: controller.signal, existing: draft.images },
-        ),
-      );
+      const signal = controller.signal;
+      const supplier =
+        data.supplierCatalog && exactSku && supplierBrand
+          ? await supplierMedia(exactSku, draft.color, supplierBrand, signal)
+          : undefined;
+      // Do not silently relax an exact variant lookup to a title-only match.
+      if (supplier && supplier.state !== 'ready') {
+        setAutoPhotoNotice(
+          'В каталоге поставщика нет точного совпадения. Текущие фото сохранены.',
+        );
+        setMayFindReferences(true);
+        return;
+      }
+      const canAddPhotos = !modelImages.length && draft.images.length < 8;
+      if (canAddPhotos && (!supplier || supplier.photos?.length)) {
+        const result = await prepareAutoProductPhotos(
+          {
+            name: draft.name,
+            color: draft.color,
+            ...(exactSku ? { sku: exactSku } : {}),
+            ...(knownBrand ? { brand: knownBrand } : {}),
+          },
+          { signal, existing: draft.images, approved: supplier?.photos },
+        );
+        apply(result);
+        if (!result.images.length && supplier?.frames?.length) {
+          setAutoPhotoNotice(
+            'Найдена серия 360°. Добавьте главное фото и повторите поиск.',
+          );
+          return;
+        }
+      } else if (!draft.images.length) {
+        setAutoPhotoNotice(
+          'Найдена серия 360°. Добавьте главное фото и повторите поиск.',
+        );
+        return;
+      } else if (!supplier?.frames?.length || draft.spin360) {
+        setAutoPhotoNotice('Новых материалов нет. Галерея сохранена.');
+        return;
+      }
+      if (supplier?.frames?.length && !draft.spin360 && !signal.aborted) {
+        const files = await supplierFrames(
+          supplier.frames,
+          signal,
+          setAutoPhotoNotice,
+        );
+        const series = await uploadSpin(files, signal, setAutoPhotoNotice);
+        if (signal.aborted || generation !== editorGeneration.current) return;
+        autoSpinApplied.current = true;
+        previousAutoSpin.current = null;
+        setDraft((current) => ({
+          ...current,
+          spin360: { ...series, modelOnly: true },
+        }));
+        setAutoPhotoNotice(
+          'Серия 360° модели добавлена в черновик. Проверьте фото перед сохранением.',
+        );
+      }
     } catch (error) {
       if (!controller.signal.aborted) {
         if (error instanceof PhotoPreparationRateLimited)
@@ -662,7 +777,12 @@ export function AdminPanel({
     setAutoPhotoNotice('Ищем ссылки…');
     try {
       const links = await findPhotoReferenceLinks(
-        { name: draft.name, color: draft.color },
+        {
+          name: draft.name,
+          color: draft.color,
+          sku: exactSku,
+          brand: knownBrand,
+        },
         controller.signal,
       );
       if (controller.signal.aborted || generation !== editorGeneration.current)
@@ -684,39 +804,73 @@ export function AdminPanel({
         setAutoPhotoRunning(false);
     }
   };
-  const changePhotoIdentity = (field: 'name' | 'color', value: string) => {
+  const changePhotoIdentity = (
+    field: 'name' | 'color' | 'brand' | 'manufacturerSku',
+    value: string,
+  ) => {
+    const before = field === 'manufacturerSku' ? exactSku : draft[field];
+    const differs =
+      value.trim().toLocaleLowerCase('ru') !==
+      before.trim().toLocaleLowerCase('ru');
+    const savedPhotos = modelImages.filter(
+      (url) => !autoPhotoUrls.current.has(url),
+    );
+    const savedSpin = !autoSpinApplied.current && draft.spin360?.modelOnly;
+    const changingVariant =
+      differs &&
+      (field !== 'name' ||
+        (manufacturerSku === undefined && skuFromName(value) !== exactSku));
+    if (changingVariant && (savedPhotos.length || savedSpin)) {
+      if (
+        !window.confirm(
+          'При смене модели или цвета нужно убрать прежние материалы поставщика. Убрать их из черновика?',
+        )
+      )
+        return;
+      for (const url of savedPhotos) autoPhotoUrls.current.add(url);
+      if (savedSpin) {
+        autoSpinApplied.current = true;
+        previousAutoSpin.current = null;
+      }
+    }
+    if (field === 'manufacturerSku') setManufacturerSku(value);
     setPhotoReferences([]);
     setMayFindReferences(false);
     const changed =
-      (autoPhotoUrls.current.size > 0 || autoSpinApplied.current) &&
-      value.trim().toLocaleLowerCase('ru') !==
-        draft[field].trim().toLocaleLowerCase('ru');
+      (autoPhotoUrls.current.size > 0 || autoSpinApplied.current) && differs;
     const disqualified = changed ? new Set(autoPhotoUrls.current) : null;
     const disqualifiedSpin = changed && autoSpinApplied.current;
-    const preservedSpin = previousAutoSpin.current;
+    const preservedSpin =
+      changingVariant && previousAutoSpin.current?.modelOnly
+        ? null
+        : previousAutoSpin.current;
     if (disqualifiedSpin) {
       autoSpinApplied.current = false;
       previousAutoSpin.current = null;
     }
     if (disqualified) {
+      for (const url of disqualified) modelPhotos.current.delete(url);
       autoPhotoUrls.current.clear();
       setAutoPhotoNotice(
         disqualifiedSpin
-          ? 'Название или цвет изменились. Найденные изображения и серия не будут сохранены.'
-          : 'Название или цвет изменились. Найденные фото убраны из черновика.',
+          ? 'Данные модели изменились. Найденная серия и новые фото сняты.'
+          : 'Данные модели изменились. Найденные фото убраны из черновика.',
       );
     }
     setDraft((current) => ({
       ...current,
-      [field]: value,
+      ...(field === 'manufacturerSku' ? {} : { [field]: value }),
       images: disqualified
         ? current.images.filter((url) => !disqualified.has(url))
         : current.images,
-      photoAngles: !disqualified?.size && current.photoAngles,
+      photoAngles:
+        current.photoAngles &&
+        !current.images.slice(0, 2).some((url) => disqualified?.has(url)),
       spin360: disqualifiedSpin ? preservedSpin : current.spin360,
     }));
   };
   const retainAutoPhotoSource = (previous: string, next: string) => {
+    if (modelPhotos.current.delete(previous)) modelPhotos.current.add(next);
     if (autoPhotoUrls.current.delete(previous)) autoPhotoUrls.current.add(next);
   };
   const priceControl = (p: Product) =>
@@ -1043,7 +1197,10 @@ export function AdminPanel({
                     [
                       'name',
                       'brand',
+                      'color',
                       'category',
+                      'spin360',
+                      'photoAngles',
                       'price',
                       'oldPrice',
                       'images',
@@ -1066,25 +1223,61 @@ export function AdminPanel({
                   .map(([k, v]) => k + ': ' + v)
                   .join(', ')}
               </p>
-              <button type="button" onClick={() => open(serverVersion)}>
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => open(serverVersion)}
+              >
                 Загрузить версию сервера
               </button>
               <button
                 type="button"
+                disabled={uploading}
                 onClick={() => {
+                  // Rebasing an obsolete quantity onto the new version can
+                  // silently put an item sold by a colleague back into stock.
+                  if (stockChangedOnServer) {
+                    const { stock, hasSizes } = serverVersion;
+                    setDraft((current) => ({
+                      ...current,
+                      hasSizes,
+                      sizes: hasSizes
+                        ? Object.entries(stock).map(([size, n]) => ({
+                            size,
+                            quantity: String(n),
+                          }))
+                        : [{ size: 'M', quantity: '0' }],
+                      quantity: String(stock[NO_SIZE] ?? 0),
+                    }));
+                    setStockTouched(false);
+                    setNotice(
+                      'Остатки обновлены с сервера. Сверьте размеры перед сохранением.',
+                    );
+                  }
+                  if (localSource)
+                    setDraft((current) => ({
+                      ...current,
+                      price: String(serverVersion.price),
+                      oldPrice: serverVersion.oldPrice
+                        ? String(serverVersion.oldPrice)
+                        : '',
+                    }));
                   setEditing(serverVersion);
                   setServerVersion(null);
                   setError('');
                 }}
               >
-                Оставить мой ввод и сверить
+                {stockChangedOnServer
+                  ? 'Оставить ввод и взять актуальные остатки'
+                  : 'Оставить мой ввод и сверить'}
               </button>
             </section>
           )}
           {suggestion && editing !== null && (
             <button
               type="button"
-              onClick={() => setDraft({ ...draft, brand: suggestion })}
+              disabled={uploading || autoPhotoRunning}
+              onClick={() => changePhotoIdentity('brand', suggestion)}
             >
               Подставить бренд {suggestion}
             </button>
@@ -1093,7 +1286,7 @@ export function AdminPanel({
             Название
             <input
               required
-              disabled={autoPhotoRunning}
+              disabled={autoPhotoRunning || uploading}
               maxLength={180}
               value={draft.name}
               onChange={(e) => changePhotoIdentity('name', e.target.value)}
@@ -1103,7 +1296,7 @@ export function AdminPanel({
             Цвет
             <input
               maxLength={36}
-              disabled={autoPhotoRunning}
+              disabled={autoPhotoRunning || uploading}
               value={draft.color}
               onChange={(event) =>
                 changePhotoIdentity('color', event.target.value)
@@ -1112,6 +1305,19 @@ export function AdminPanel({
           </label>
           {(editing === null || localSource) && (
             <>
+              {data.supplierCatalog && (
+                <label>
+                  Артикул производителя
+                  <input
+                    maxLength={64}
+                    disabled={uploading || autoPhotoRunning}
+                    value={exactSku}
+                    onChange={(event) =>
+                      changePhotoIdentity('manufacturerSku', event.target.value)
+                    }
+                  />
+                </label>
+              )}
               <button
                 type="button"
                 className="primary admin-find-process-photo"
@@ -1119,7 +1325,8 @@ export function AdminPanel({
                   uploading ||
                   loading ||
                   autoPhotoRunning ||
-                  draft.images.length >= 8
+                  (draft.images.length >= 8 &&
+                    !(data.supplierCatalog && exactSku && !draft.spin360))
                 }
                 aria-describedby="photo-search-feedback"
                 onClick={() => {
@@ -1127,7 +1334,8 @@ export function AdminPanel({
                     !uploading &&
                     !loading &&
                     !autoPhotoRunning &&
-                    draft.images.length < 8
+                    (draft.images.length < 8 ||
+                      (data.supplierCatalog && exactSku && !draft.spin360))
                   )
                     void findAndProcessPhotos();
                 }}
@@ -1142,10 +1350,24 @@ export function AdminPanel({
               >
                 {autoPhotoNotice}
               </p>
+              {autoPhotoRunning && uploading && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    autoPhotoAbort.current?.abort();
+                    autoPhotoAbort.current = null;
+                    setUploading(false);
+                    setAutoPhotoRunning(false);
+                    setAutoPhotoNotice('Поиск остановлен. Проверьте черновик.');
+                  }}
+                >
+                  Остановить поиск
+                </button>
+              )}
               {mayFindReferences && (
                 <button
                   type="button"
-                  aria-disabled={autoPhotoRunning}
+                  aria-disabled={autoPhotoRunning || uploading}
                   onClick={() => void lookupReferenceLinks()}
                 >
                   Найти ссылки
@@ -1247,6 +1469,18 @@ export function AdminPanel({
                         )
                       )
                         return;
+                      if (
+                        localSource &&
+                        index === 0 &&
+                        modelPhotos.current.has(draft.images[1])
+                      ) {
+                        setAutoPhotoNotice(
+                          'Сначала уберите дополнительные фото модели, чтобы они не стали главными.',
+                        );
+                        setError('Первым оставьте фото продаваемой вещи.');
+                        return;
+                      }
+                      modelPhotos.current.delete(image);
                       autoPhotoUrls.current.delete(image);
                       setDraft((d) => ({
                         ...d,
@@ -1260,6 +1494,7 @@ export function AdminPanel({
                     </span>
                   </button>
                 </div>
+                {modelPhotos.current.has(image) && <small>Фото модели</small>}
                 {/-a[1-5]\.webp$/.test(image) && (
                   <button
                     type="button"
@@ -1274,10 +1509,31 @@ export function AdminPanel({
               </div>
             ))}
           </div>
+          {hasPair && !draft.spin360 && (
+            <label className="check admin-photo-angles">
+              <input
+                type="checkbox"
+                checked={draft.photoAngles}
+                disabled={loading || uploading}
+                onChange={(event) =>
+                  setDraft({ ...draft, photoAngles: event.target.checked })
+                }
+              />
+              Ракурсы · первые два фото — перед и спинка
+            </label>
+          )}
           <Spin360Editor
+            key={editing?.id ?? 'new'}
             value={draft.spin360}
             disabled={loading || uploading}
-            productName={draft.name}
+            productBrand={data.supplierCatalog ? supplierBrand : knownBrand}
+            skuShown={
+              !!data.supplierCatalog && (editing === null || !!localSource)
+            }
+            exactSku={exactSku}
+            onSkuChange={(value) =>
+              changePhotoIdentity('manufacturerSku', value)
+            }
             productColor={draft.color}
             onChange={(spin360, source) => {
               if (source === 'internet' && !autoSpinApplied.current)
@@ -1296,7 +1552,8 @@ export function AdminPanel({
                 list="brands"
                 maxLength={80}
                 value={draft.brand}
-                onChange={(e) => setDraft({ ...draft, brand: e.target.value })}
+                disabled={uploading || autoPhotoRunning}
+                onChange={(e) => changePhotoIdentity('brand', e.target.value)}
               />
               <datalist id="brands">
                 {data.brands.map((b) => (

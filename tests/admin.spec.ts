@@ -830,3 +830,57 @@ test('прямая ссылка считает просмотр только п�
     });
   }
 });
+
+test('одновременная продажа не возвращает остаток при сохранении правок другого сотрудника', async ({
+  page,
+}) => {
+  await page.request.post('/api/auth/telegram', {
+    data: { initData: testInitData() },
+  });
+  let item = {
+    id: 'race',
+    sku: 'US-000001',
+    name: 'Куртка',
+    category: 'Одежда',
+    price: 12000,
+    brand: 'Марка',
+    stock: { L: 1 },
+    sizes: ['L'],
+    hasSizes: true,
+    isDemo: false,
+    version: 1,
+    published: false,
+    images: [],
+    stockConfirmed: true,
+  };
+  let saved: Record<string, unknown> | undefined;
+  await page.route('**/api/admin/products**', (r) => {
+    if (r.request().method() === 'GET')
+      return r.fulfill({
+        json: { products: [item], brands: [], categories: [], manager: 'test' },
+      });
+    if (item.version === 1) {
+      item = { ...item, version: 2, stock: { L: 0 } };
+      return r.fulfill({
+        status: 409,
+        json: { error: 'Товар изменён', current: item },
+      });
+    }
+    saved = r.request().postDataJSON();
+    return r.fulfill({ json: item });
+  });
+  await page.goto('/#admin');
+  await page
+    .getByRole('button', { name: 'Редактировать', exact: true })
+    .click();
+  await page.getByLabel('Название', { exact: true }).fill('Куртка летняя');
+  const save = page.getByRole('button', { name: 'Сохранить', exact: true });
+  await save.click();
+  await page
+    .getByRole('button', { name: 'Оставить ввод и взять актуальные остатки' })
+    .click();
+  await save.click();
+  await expect
+    .poll(() => saved)
+    .toMatchObject({ version: 2, name: 'Куртка летняя', stock: { L: 0 } });
+});

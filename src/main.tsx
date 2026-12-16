@@ -722,13 +722,16 @@ function App() {
                       </button>
                       {(p.isDemo ||
                         p.availability === 'sold_out' ||
+                        p.modelImages?.includes(p.images[0]) ||
                         hasDiscount(p)) && (
                         <span className="product-tag">
                           {p.isDemo
                             ? 'ДЕМО'
                             : p.availability === 'sold_out'
                               ? 'НЕТ В НАЛИЧИИ'
-                              : 'SALE'}
+                              : p.modelImages?.includes(p.images[0])
+                                ? 'ФОТО МОДЕЛИ'
+                                : 'SALE'}
                         </span>
                       )}
                       <button
