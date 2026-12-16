@@ -85,6 +85,8 @@ export function AdminPanel({
   const [queue, setQueue] = useState<string[]>([]);
   const [queueIndex, setQueueIndex] = useState(0);
   const [reviewActive, setReviewActive] = useState(false);
+  const [preview, setPreview] = useState<Product | null>(null);
+  const [visibleCount, setVisibleCount] = useState(60);
   const [serverVersion, setServerVersion] = useState<Product | null>(null);
   const [processingPhoto, setProcessingPhoto] = useState<{
     image: string;
@@ -413,10 +415,12 @@ export function AdminPanel({
                 ? p.isDemo
                 : p.availability === 'sold_out' && p.stockConfirmed !== false)),
   );
+  const visible = list.slice(0, visibleCount);
   const picked = list.filter((p) => selected.includes(p.id));
   const active = data.products.filter((p) => !p.archivedAt);
   const unpublished = active.filter((p) => !p.published);
   const resetSelection = () => {
+    setVisibleCount(60);
     setSelected([]);
     setBulkTarget(null);
   };
@@ -474,6 +478,37 @@ export function AdminPanel({
   };
   return (
     <section className="admin">
+      {preview && (
+        <section
+          className="admin-card"
+          role="region"
+          aria-label="Предпросмотр товара"
+        >
+          <h3>Как в витрине</h3>
+          <ProductImage
+            src={preview.images[0]}
+            alt={preview.name}
+            style={{
+              width: '100%',
+              maxWidth: 360,
+              aspectRatio: '1 / 1',
+              objectFit: 'contain',
+            }}
+          />
+          {preview.brand !== 'Не указан' && <p>{preview.brand}</p>}
+          <h4>{preview.name}</h4>
+          <p>
+            {money(preview.price)} · {preview.sku}
+          </p>
+          <p>
+            {Object.entries(preview.stock)
+              .filter(([, n]) => n > 0)
+              .map(([size]) => size)
+              .join(' · ') || 'Нет в наличии'}
+          </p>
+          <button onClick={() => setPreview(null)}>Закрыть предпросмотр</button>
+        </section>
+      )}
       {processingPhoto && (
         <PhotoProcessor
           image={processingPhoto.image}
@@ -538,6 +573,19 @@ export function AdminPanel({
                 </button>
               ))}
             </nav>
+            {selecting && (
+              <div className="admin-selection-heading">
+                <strong>Выбрано: {picked.length}</strong>
+                <button
+                  onClick={() => {
+                    setSelecting(false);
+                    resetSelection();
+                  }}
+                >
+                  Отмена
+                </button>
+              </div>
+            )}
           </>
         )}
       </div>
@@ -1046,7 +1094,7 @@ export function AdminPanel({
                     <>
                       {publication === 'archive' ? (
                         owner &&
-                        list.length > 0 && (
+                        visible.length > 0 && (
                           <button
                             type="button"
                             className="admin-danger"
@@ -1054,16 +1102,16 @@ export function AdminPanel({
                             onClick={() => {
                               const confirm = window.prompt(
                                 'Удаление из витрины необратимо. Введите количество показанных карточек: ' +
-                                  list.length,
+                                  visible.length,
                               );
-                              if (confirm !== String(list.length)) return;
+                              if (confirm !== String(visible.length)) return;
                               void run(
                                 () =>
                                   api('/api/admin/products/purge', {
                                     method: 'POST',
                                     body: JSON.stringify({
                                       confirm: Number(confirm),
-                                      items: list.map(({ id, version }) => ({
+                                      items: visible.map(({ id, version }) => ({
                                         id,
                                         version,
                                       })),
@@ -1115,33 +1163,42 @@ export function AdminPanel({
                     </>
                   ) : (
                     <>
-                      <div className="admin-selection-heading">
-                        <strong>Выбрано: {picked.length}</strong>
-                        <button
-                          onClick={() => {
-                            setSelecting(false);
-                            resetSelection();
-                          }}
-                        >
-                          Отмена
-                        </button>
-                      </div>
                       <div className="admin-bulk-grid">
                         <button
                           disabled={loading || !list.length}
                           onClick={() => {
                             setBulkTarget(null);
                             setSelected(
-                              picked.length === list.length
-                                ? []
-                                : list.map((p) => p.id),
+                              visible.every((p) => selected.includes(p.id))
+                                ? selected.filter(
+                                    (id) => !visible.some((p) => p.id === id),
+                                  )
+                                : [
+                                    ...new Set([
+                                      ...selected,
+                                      ...visible.map((p) => p.id),
+                                    ]),
+                                  ],
                             );
                           }}
                         >
-                          {picked.length === list.length && list.length
-                            ? 'Снять выделение'
+                          {visible.length > 0 &&
+                          visible.every((p) => selected.includes(p.id))
+                            ? 'Снять выделение с показанных'
                             : 'Выбрать все показанные'}
                         </button>
+                        {visible.length < list.length && (
+                          <button
+                            type="button"
+                            disabled={loading}
+                            onClick={() => {
+                              setBulkTarget(null);
+                              setSelected(list.map((p) => p.id));
+                            }}
+                          >
+                            Выбрать все найденные ({list.length})
+                          </button>
+                        )}
                         <button
                           disabled={loading || !picked.length}
                           onClick={() => prepareBulk('publish', picked)}
@@ -1249,7 +1306,7 @@ export function AdminPanel({
                   )}
                 </div>
               )}
-              {list.map((p) =>
+              {visible.map((p) =>
                 tab === 'Наличие' ? (
                   <StockCard
                     key={`${p.id}-${p.version}`}
@@ -1378,6 +1435,9 @@ export function AdminPanel({
                             ⋯
                           </summary>
                           <div className="admin-more-menu">
+                            <button onClick={() => setPreview(p)}>
+                              Предпросмотр товара
+                            </button>
                             {p.published && !p.isDemo && (
                               <button
                                 onClick={async () => {
@@ -1451,6 +1511,14 @@ export function AdminPanel({
                     {!selecting && !p.archivedAt && priceControl(p)}
                   </article>
                 ),
+              )}
+              {visible.length < list.length && (
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((n) => n + 60)}
+                >
+                  Показать ещё · {visible.length} из {list.length}
+                </button>
               )}
               {!list.length && <p className="notice">Товары не найдены</p>}
             </>
