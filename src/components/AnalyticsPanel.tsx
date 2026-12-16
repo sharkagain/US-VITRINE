@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api';
 import type {
   AnalyticsDays,
@@ -7,7 +7,8 @@ import type {
   AnalyticsSource,
 } from '../../shared/analytics';
 
-const labels: Record<AnalyticsKind, string> = {
+type VisibleKind = Exclude<AnalyticsKind, 'lead_accepted'>;
+const labels: Record<VisibleKind, string> = {
   catalog_view: 'Уникальные посетители каталога',
   product_view: 'Уникальные просмотры товаров',
   favorite_add: 'Добавления в избранное',
@@ -16,7 +17,6 @@ const labels: Record<AnalyticsKind, string> = {
   under_order_click: 'Переходы «Под заказ»',
   search_empty: 'Поиски без результатов',
   cart_snapshot: 'Созданные снимки корзины',
-  lead_accepted: 'Принятые заявки',
   sale: 'Отметки о продажах',
 };
 const sources: Record<AnalyticsSource, string> = {
@@ -26,59 +26,6 @@ const sources: Record<AnalyticsSource, string> = {
   qr: 'QR',
   direct: 'Прямые ссылки',
 };
-
-export function AcceptedLeadForm() {
-  const [reference, setReference] = useState('');
-  const [result, setResult] = useState('');
-  const [busy, setBusy] = useState(false);
-  async function accept(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy) return;
-    setBusy(true);
-    setResult('');
-    try {
-      const answer = await api<{ created: boolean }>(
-        '/api/admin/accepted-leads',
-        {
-          method: 'POST',
-          body: JSON.stringify({ reference: reference.trim() }),
-        },
-      );
-      setResult(
-        answer.created
-          ? 'Заявка отмечена как принятая.'
-          : 'Эта заявка уже отмечена.',
-      );
-      setReference('');
-    } catch (error) {
-      setResult(
-        error instanceof Error ? error.message : 'Не удалось отметить заявку',
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <form onSubmit={accept} aria-label="Принятая заявка">
-      <h3>Принятая заявка</h3>
-      <p>Отмечайте только полученные сообщения. Остатки не меняются.</p>
-      <label>
-        Ссылка или ID заявки{' '}
-        <input
-          value={reference}
-          onChange={(e) => setReference(e.target.value)}
-          maxLength={500}
-          required
-          autoComplete="off"
-        />
-      </label>
-      <button type="submit" disabled={busy || !reference.trim()}>
-        {busy ? 'Сохраняем…' : 'Отметить заявку'}
-      </button>
-      <p role="status">{result}</p>
-    </form>
-  );
-}
 
 export default function AnalyticsPanel() {
   const [days, setDays] = useState<AnalyticsDays>(30);
@@ -100,6 +47,11 @@ export default function AnalyticsPanel() {
       });
     return () => controller.abort();
   }, [days, retry]);
+  const visibleSources =
+    report?.sources.filter(
+      (row): row is typeof row & { kind: VisibleKind } =>
+        row.kind !== 'lead_accepted',
+    ) ?? [];
   return (
     <section aria-label="Аналитика магазина">
       <h2>Аналитика магазина</h2>
@@ -109,9 +61,7 @@ export default function AnalyticsPanel() {
         просмотру. Гостевые просмотры не входят в эти числа.
       </p>
 
-      <p>
-        Переходы в Telegram не считаются заявками. Продажи отмечает сотрудник.
-      </p>
+      <p>Продажи отмечает сотрудник.</p>
       <label>
         Период{' '}
         <select
@@ -135,7 +85,7 @@ export default function AnalyticsPanel() {
       ) : (
         <>
           <dl>
-            {(Object.entries(labels) as [AnalyticsKind, string][]).map(
+            {(Object.entries(labels) as [VisibleKind, string][]).map(
               ([key, label]) => (
                 <div key={key}>
                   <dt>{label}</dt>
@@ -144,11 +94,11 @@ export default function AnalyticsPanel() {
               ),
             )}
           </dl>
-          {report.sources.length === 0 &&
+          {visibleSources.length === 0 &&
             report.products.length === 0 &&
             report.sizes.length === 0 &&
             report.brands.length === 0 && <p>Пока нет данных.</p>}
-          {report.sources.length > 0 && (
+          {visibleSources.length > 0 && (
             <>
               {report.legacyViews?.catalog_view ||
               report.legacyViews?.product_view ? (
@@ -161,7 +111,7 @@ export default function AnalyticsPanel() {
               ) : null}
               <h3>Источники</h3>
               <ul>
-                {report.sources.map(({ source, kind, count }) => (
+                {visibleSources.map(({ source, kind, count }) => (
                   <li key={`${source}:${kind}`}>
                     {sources[source]}: {labels[kind].toLowerCase()} · {count}
                   </li>

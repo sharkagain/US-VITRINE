@@ -3048,9 +3048,9 @@ header {
   min-height: 44px;
 }
 .address-maps {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  flex-wrap: wrap;
 }
 .my-sizes {
   margin: 14px 0 0;

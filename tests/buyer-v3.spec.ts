@@ -59,7 +59,7 @@ test('выдача 0, 1, 387 и 501: состояние, поиск и заде�
   ).toHaveCount(0);
 });
 
-test('нижняя шторка адреса: четыре карты, копирование и способы закрытия', async ({
+test('нижняя шторка адреса: Яндекс и 2ГИС, копирование и способы закрытия', async ({
   page,
 }, testInfo) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -96,30 +96,20 @@ test('нижняя шторка адреса: четыре карты, копи�
         animations: 'disabled',
       });
     await popover.getByRole('button', { name: 'Построить маршрут' }).click();
-    await expect(popover.getByRole('link')).toHaveCount(4);
-    const expected = {
-      'Яндекс Карты': [
-        /^https:\/\/yandex\.ru\/maps\//,
-        /rtext=~51\.667870%2C39\.206503/,
-      ],
-      '2ГИС': [
-        /^https:\/\/2gis\.ru\/directions\/points\//,
-        /39\.206503,51\.667870/,
-      ],
-      'Apple Maps': [
-        /^https:\/\/maps\.apple\.com\/directions/,
-        /destination=51\.667870%2C39\.206503/,
-      ],
-      'Google Maps': [
-        /^https:\/\/www\.google\.com\/maps\/dir\//,
-        /api=1&destination=51\.667870%2C39\.206503/,
-      ],
-    };
-    for (const [label, checks] of Object.entries(expected))
-      for (const regex of checks)
-        await expect(
-          popover.getByRole('link', { name: label, exact: true }),
-        ).toHaveAttribute('href', regex);
+    const links = popover.getByRole('link');
+    await expect(links).toHaveText(['Яндекс Карты', '2ГИС']);
+    await expect(links.nth(0)).toHaveAttribute(
+      'href',
+      /^https:\/\/yandex\.ru\/maps\/.*rtext=~51\.667870%2C39\.206503/,
+    );
+    await expect(links.nth(1)).toHaveAttribute(
+      'href',
+      'https://2gis.ru/voronezh/firm/70000001112580520?m=39.206438%2C51.66769%2F16',
+    );
+    const left = (await links.nth(0).boundingBox())!;
+    const right = (await links.nth(1).boundingBox())!;
+    expect(left.y).toBe(right.y);
+    expect(left.x + left.width).toBeLessThan(right.x);
     if (process.env.VITRINA_CAPTURE_RELEASE === '1' && width === 393)
       await page.screenshot({
         path: testInfo.outputPath('address-providers-393.png'),
@@ -207,10 +197,10 @@ test('адрес: Telegram BackButton и маршруты для изменён�
     expect(
       decodeURIComponent((await link.getAttribute('href')) ?? ''),
     ).toContain(`Краснодар, ${street}`);
-  await popover.getByRole('link', { name: 'Apple Maps', exact: true }).click();
+  await popover.getByRole('link', { name: '2ГИС', exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute(
     'data-opened-map',
-    /^https:\/\/maps\.apple\.com/,
+    /^https:\/\/2gis\.ru\/search\//,
   );
   await page.evaluate(() =>
     document.dispatchEvent(new Event('test-telegram-back')),

@@ -458,7 +458,7 @@ test('владелец открывает аналитику и меняет п�
   await panel.getByLabel('Период').selectOption('7');
   expect((await updated).status()).toBe(200);
   await expect(panel.getByText('Созданные снимки корзины')).toBeVisible();
-  await expect(panel.getByText('Принятые заявки')).toBeVisible();
+  await expect(panel.getByText('Принятые заявки')).toHaveCount(0);
   await expect(panel.getByText('Отметки о продажах')).toBeVisible();
   await expect(page.locator('body')).toHaveJSProperty('scrollWidth', 393);
   await page.screenshot({ path: test.info().outputPath('analytics-393.png') });

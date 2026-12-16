@@ -160,10 +160,12 @@ test('скрыты настройки подборок, существующая
   await expect(
     settings.getByRole('button', { name: 'Сохранить настройки', exact: true }),
   ).toBeEnabled();
-  await page.getByRole('button', { name: 'Заявки', exact: true }).click();
+  await expect(
+    page.getByRole('button', { name: 'Заявки', exact: true }),
+  ).toHaveCount(0);
   await expect(
     page.getByRole('form', { name: 'Принятая заявка', exact: true }),
-  ).toBeVisible();
+  ).toHaveCount(0);
   if (process.env.VITRINA_CAPTURE_RELEASE === '1') {
     await page.goto('/#admin');
     await expect(

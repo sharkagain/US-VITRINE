@@ -16,7 +16,7 @@ import {
 import { ProductImage } from './ProductImage';
 import { StoreAdmin } from './StoreAdmin';
 import { PhotoBatch } from './PhotoBatch';
-import AnalyticsPanel, { AcceptedLeadForm } from './AnalyticsPanel';
+import AnalyticsPanel from './AnalyticsPanel';
 import { SabyPanel } from './SabyPanel';
 import { SabyPhotoRuns } from './SabyPhotoRuns';
 import { WinterSettings } from './WinterSettings';
@@ -961,7 +961,6 @@ export function AdminPanel({
               {[
                 'Товары',
                 'Справочники',
-                'Заявки',
                 ...(owner
                   ? ['Настройки', 'Интеграции', 'Аналитика', 'Доступ']
                   : []),
@@ -2129,7 +2128,6 @@ export function AdminPanel({
               {!list.length && <p className="notice">Товары не найдены</p>}
             </>
           )}
-          {tab === 'Заявки' && <AcceptedLeadForm />}
           {owner && tab === 'Аналитика' && <AnalyticsPanel />}
           {owner && tab === 'Доступ' && <StaffAdmin />}
           {owner && tab === 'Интеграции' && (

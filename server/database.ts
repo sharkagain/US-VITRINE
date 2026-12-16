@@ -4,6 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { NO_SIZE, type Product, type User } from '../shared/types';
 import type { ProductInput } from './schema';
+import { cleanProductName } from './product-name';
 
 export class Store {
   db: DatabaseSync;
@@ -63,6 +64,7 @@ export class Store {
       .exec(`CREATE TABLE IF NOT EXISTS cart_snapshots(id TEXT PRIMARY KEY,expires INTEGER NOT NULL,data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS snapshots_expiry ON cart_snapshots(expires);
       PRAGMA user_version=3;`);
+    this.cleanExistingNames();
     this.purgeSnapshots();
     const max = (
       this.db
@@ -76,6 +78,25 @@ export class Store {
     this.db
       .prepare("INSERT OR IGNORE INTO sequences(name,value) VALUES('sku',?)")
       .run(max);
+  }
+  private cleanExistingNames() {
+    const migration = 'cleanup_product_name_markers_v1';
+    if (this.setting(migration)) return;
+    this.transaction(() => {
+      if (this.setting(migration)) return;
+      const rows = this.db
+        .prepare("SELECT id,json_extract(data,'$.name') AS name FROM products")
+        .all() as { id: string; name: string | null }[];
+      const update = this.db.prepare(
+        "UPDATE products SET data=json_set(data,'$.name',?) WHERE id=?",
+      );
+      for (const { id, name } of rows) {
+        if (typeof name !== 'string') continue;
+        const clean = cleanProductName(name);
+        if (clean !== name) update.run(clean, id);
+      }
+      this.setSetting(migration, '1');
+    });
   }
   purgeSnapshots() {
     this.db
@@ -138,6 +159,7 @@ export class Store {
     const now = new Date().toISOString();
     const value: Product = {
       ...input,
+      name: cleanProductName(input.name),
       spin360:
         input.spin360 === null ? undefined : (input.spin360 ?? old?.spin360),
       photoAngles:

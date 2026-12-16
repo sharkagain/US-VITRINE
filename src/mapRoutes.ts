@@ -3,13 +3,13 @@ import { DEFAULT_STORE, type StoreSettings } from '../shared/store';
 export const mapProviders = {
   yandex: 'Яндекс Карты',
   gis: '2ГИС',
-  apple: 'Apple Maps',
-  google: 'Google Maps',
 } as const;
 
 // 51.667870,39.206503 is the building pinpoint from Yandex Maps for
 // Проспект Революции, 38. Never reuse it for an edited address.
 const defaultPoint = '51.667870,39.206503';
+const storeGis =
+  'https://2gis.ru/voronezh/firm/70000001112580520?m=39.206438%2C51.66769%2F16';
 
 function providerOverride(value: string | undefined, allowed: string[]) {
   try {
@@ -56,12 +56,8 @@ export function mapRoutes(store: StoreSettings) {
       (defaultAddress
         ? `https://yandex.ru/maps/?mode=routes&rtext=~${encoded}`
         : `https://yandex.ru/maps/?text=${encoded}`),
-    gis:
-      configuredGis ??
-      (defaultAddress
-        ? 'https://2gis.ru/directions/points/%7C39.206503,51.667870'
-        : `https://2gis.ru/search/${encoded}`),
-    apple: `https://maps.apple.com/directions?destination=${encoded}`,
-    google: `https://www.google.com/maps/dir/?api=1&destination=${encoded}`,
+    gis: defaultAddress
+      ? storeGis
+      : (configuredGis ?? `https://2gis.ru/search/${encoded}`),
   };
 }
