@@ -119,21 +119,37 @@
   background: #171717df;
   color: #fff;
 }
-.admin .admin-photo-tile :is(.admin-photo-process, .admin-danger) {
+.admin .admin-photo-tile .admin-photo-process {
   padding-inline: 5px;
   font-size: 13px;
 }
-.admin .admin-photo-danger {
-  margin-top: auto;
-  padding-top: 8px;
-  border-top: 1px solid #373030;
+.admin-photo-frame {
+  position: relative;
+  min-width: 0;
 }
-.admin .admin-photo-danger > button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  width: 100%;
+.admin .admin-photo-frame .admin-photo-preview {
+  display: block;
+}
+.admin .admin-photo-frame button.admin-photo-remove {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  display: grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #fff;
+}
+.admin-photo-remove span {
+  display: grid;
+  place-items: center;
+  inline-size: 25px;
+  block-size: 25px;
+  background: #171717eb;
+  border-radius: 50%;
 }
 .admin-photo-dialog {
   box-sizing: border-box;

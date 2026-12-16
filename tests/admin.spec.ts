@@ -555,7 +555,11 @@ for (const width of [320, 393]) {
     ).toBe(true);
     const [image, edit, trash] = boxes;
     expect(edit!.y).toBeGreaterThanOrEqual(image!.y + image!.height);
-    expect(trash!.y - edit!.y - edit!.height).toBeGreaterThanOrEqual(8);
+    expect(Math.abs(trash!.y - image!.y)).toBeLessThan(1);
+    expect(
+      Math.abs(trash!.x + trash!.width - image!.x - image!.width),
+    ).toBeLessThan(1);
+    expect(trash!.y + trash!.height).toBeLessThanOrEqual(edit!.y);
     const nextPhoto = await page
       .locator('.admin-photo-tile img')
       .nth(1)

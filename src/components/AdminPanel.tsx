@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ImagePlus, Maximize2, Trash2 } from 'lucide-react';
+import { ImagePlus, Maximize2, X } from 'lucide-react';
 import './AdminActions.css';
 import { NO_SIZE, type Product, type Session } from '../../shared/types';
 import { api } from '../api';
@@ -699,28 +699,20 @@ export function AdminPanel({
           <div className="photo-list">
             {draft.images.map((image, index) => (
               <div className="admin-photo-tile" key={image}>
-                <button
-                  type="button"
-                  className="admin-photo-preview"
-                  onClick={() => setPreviewPhoto({ image, index })}
-                  aria-label={`Увеличить фото ${index + 1}`}
-                >
-                  <ProductImage src={image} alt={`Фото ${index + 1}`} />
-                  <span className="admin-photo-zoom">
-                    <Maximize2 size={15} aria-hidden="true" />
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="admin-photo-process"
-                  onClick={() => setProcessingPhoto({ image, index })}
-                  aria-label={`Обработать фото ${index + 1}`}
-                >
-                  Обработать
-                </button>
-                <div className="admin-photo-danger">
+                <div className="admin-photo-frame">
                   <button
-                    className="admin-danger"
+                    type="button"
+                    className="admin-photo-preview"
+                    onClick={() => setPreviewPhoto({ image, index })}
+                    aria-label={`Увеличить фото ${index + 1}`}
+                  >
+                    <ProductImage src={image} alt={`Фото ${index + 1}`} />
+                    <span className="admin-photo-zoom">
+                      <Maximize2 size={15} aria-hidden="true" />
+                    </span>
+                  </button>
+                  <button
+                    className="admin-photo-remove"
                     type="button"
                     aria-label={`Удалить фото ${index + 1}`}
                     onClick={() => {
@@ -736,10 +728,19 @@ export function AdminPanel({
                       }));
                     }}
                   >
-                    <Trash2 size={15} aria-hidden="true" />
-                    Удалить
+                    <span aria-hidden="true">
+                      <X size={15} strokeWidth={2.25} />
+                    </span>
                   </button>
                 </div>
+                <button
+                  type="button"
+                  className="admin-photo-process"
+                  onClick={() => setProcessingPhoto({ image, index })}
+                  aria-label={`Обработать фото ${index + 1}`}
+                >
+                  Обработать
+                </button>
               </div>
             ))}
           </div>
