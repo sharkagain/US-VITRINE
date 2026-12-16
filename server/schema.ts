@@ -48,8 +48,12 @@ export const productInput = z
   })
   .strict()
   .refine(
-    (v) => !v.published || (v.images.length > 0 && v.stockConfirmed !== false),
-    'Перед публикацией нужны фото и подтверждённое наличие',
+    (v) =>
+      !v.published ||
+      (v.images.length > 0 &&
+        v.category !== 'Без категории' &&
+        v.stockConfirmed !== false),
+    'Перед публикацией нужны фото, категория и подтверждённое наличие',
   )
   .refine(
     (v) =>
