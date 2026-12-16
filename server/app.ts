@@ -489,7 +489,12 @@ export function createApp(config: Config) {
     analytics,
     origin: new URL(base).origin,
     isStaff,
-    findPublicProduct: (id) => store.get(id),
+    findPublicProduct: (id) => {
+      const p = store.get(id);
+      return p && !p.archivedAt && p.availability === 'available'
+        ? p
+        : undefined;
+    },
     findSnapshot: (id) => {
       const row = store.db
         .prepare('SELECT data FROM cart_snapshots WHERE id=? AND expires>?')
@@ -540,6 +545,16 @@ export function createApp(config: Config) {
       String(id),
     );
     res.json({ ok: true });
+  });
+  app.get('/api/admin/export', ownerOnly, (_req, res) => {
+    res
+      .attachment('vitrina-catalogue.json')
+      .json({
+        products: store.list(),
+        brands: store.tags('brands'),
+        categories: store.tags('categories'),
+        store: readStoreSettings(store),
+      });
   });
   app.get('/api/admin/audit', ownerOnly, (_req, res) => {
     res.json({
@@ -613,12 +628,10 @@ export function createApp(config: Config) {
         .status(409)
         .json({ error: 'Сначала восстановите карточку из архива.' });
     if (previous && previous.version !== version)
-      return res
-        .status(409)
-        .json({
-          error: 'Карточка изменена другим сотрудником.',
-          current: previous,
-        });
+      return res.status(409).json({
+        error: 'Карточка изменена другим сотрудником.',
+        current: previous,
+      });
     let input = productInput.parse(raw);
     if (previous && source) {
       const stockChanged =
@@ -927,14 +940,10 @@ export function createApp(config: Config) {
     };
     if ((action === 'brand' || action === 'category') && !value)
       return res.status(400).json({ error: 'Укажите новое значение.' });
-    if (
-      action === 'delete' &&
-      scope === 'catalogue' &&
-      role(req.identity?.user.id) !== 'owner'
-    )
+    if (action === 'delete' && role(req.identity?.user.id) !== 'owner')
       return res
         .status(403)
-        .json({ error: 'Весь каталог может архивировать только владелец.' });
+        .json({ error: 'Массовое архивирование доступно только владельцу.' });
     let done = 0;
     store.db.exec('BEGIN IMMEDIATE');
     try {
