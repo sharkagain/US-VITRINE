@@ -26,6 +26,9 @@ export default function IllustrationPilot({
   const [masks, setMasks] = useState<[File | null, File | null]>([null, null]);
   const [frames, setFrames] = useState<string[]>([]);
   const [index, setIndex] = useState(0);
+  const [visibleFrame, setVisibleFrame] = useState(0);
+  const [method, setMethod] = useState<string>();
+  const timer = useRef<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const worker = useRef<Worker | null>(null);
@@ -41,16 +44,38 @@ export default function IllustrationPilot({
   function release() {
     worker.current?.terminate();
     worker.current = null;
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = null;
     urls.current.forEach((url) => URL.revokeObjectURL(url));
     urls.current = [];
     gesture.current = null;
   }
   useEffect(() => () => release(), []);
+  useEffect(() => {
+    const src = frames[index];
+    if (!src || index === visibleFrame) return;
+    let active = true;
+    const pending = new Image();
+    pending.src = src;
+    void pending.decode().then(
+      () => {
+        if (active) setVisibleFrame(index);
+      },
+      () => {
+        if (active) setError('Не удалось показать следующий ракурс.');
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [index, visibleFrame, frames]);
 
   function reset() {
     release();
     setFrames([]);
     setIndex(0);
+    setVisibleFrame(0);
+    setMethod(undefined);
     setBusy(false);
     setError('');
   }
@@ -76,22 +101,34 @@ export default function IllustrationPilot({
       );
       worker.current = job;
       setBusy(true);
-      const finish = (data: { frames?: Blob[]; error?: string }) => {
+      const finish = (data: {
+        frames?: Blob[];
+        error?: string;
+        method?: string;
+      }) => {
         if (worker.current !== job) return;
         job.terminate();
         worker.current = null;
+        if (timer.current !== null) window.clearTimeout(timer.current);
+        timer.current = null;
         setBusy(false);
         if (!data.frames || data.frames.length !== 24) {
           setError(data.error || 'Расчёт не завершён.');
           return;
         }
         urls.current = data.frames.map((blob) => URL.createObjectURL(blob));
+        setMethod(data.method);
         setFrames(urls.current);
       };
       job.onmessage = ({ data }) => finish(data);
       job.onerror = () => finish({ error: 'Ошибка локального расчёта.' });
+      timer.current = window.setTimeout(
+        () => finish({ error: 'Расчёт занял слишком много времени.' }),
+        24000,
+      );
       job.postMessage(masks[0] && masks[1] ? masks : sources);
     } catch {
+      release();
       setBusy(false);
       setError('Не удалось запустить локальный расчёт.');
     }
@@ -185,9 +222,14 @@ export default function IllustrationPilot({
       {error && <p role="alert">{error} Исходные фото не изменились.</p>}
       {frames.length > 0 && (
         <>
+          <p className="illustration-mode">
+            {method === 'estimated-volume'
+              ? 'Объём оценён по двум фото; детали сбоку не подтверждены.'
+              : '24 расчётных ракурса по двум исходным фото.'}
+          </p>
           <img
             className="illustration-stage"
-            src={frames[index]}
+            src={frames[visibleFrame]}
             alt="Приближённый вид свитшота"
             draggable={false}
             onPointerDown={(e) => {
@@ -206,7 +248,7 @@ export default function IllustrationPilot({
               const dx = e.clientX - g.x,
                 dy = e.clientY - g.y;
               if (!g.axis && Math.max(Math.abs(dx), Math.abs(dy)) >= 8)
-                g.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+                g.axis = Math.abs(dx) > 1.25 * Math.abs(dy) ? 'x' : 'y';
               if (g.axis === 'x')
                 setIndex(
                   wrap(

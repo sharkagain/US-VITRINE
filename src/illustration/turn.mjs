@@ -63,6 +63,8 @@ function prepare({ data, width: w, height: h }) {
   }
   return { scan, data, w, W, H, mid, area };
 }
+export class SleeveAlignmentError extends Error {}
+
 export function buildSweatshirt(front, back, size = 640) {
   if (!Number.isInteger(size) || size < 200 || size > 1280)
     throw Error('Размер кадра вне диапазона');
@@ -122,7 +124,7 @@ export function buildSweatshirt(front, back, size = 640) {
   }
 
   if (triples < height * 0.3 || mismatch > height * 0.12 || first > 0.55)
-    throw Error(
+    throw new SleeveAlignmentError(
       'Не удалось отделить оба рукава или совместить фотографии. Оставьте галерею.',
     );
   function split(parts, f) {

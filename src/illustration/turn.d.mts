@@ -1,3 +1,4 @@
+export declare class SleeveAlignmentError extends Error {}
 type RgbaPhoto = {
   data: Uint8Array | Uint8ClampedArray;
   width: number;
