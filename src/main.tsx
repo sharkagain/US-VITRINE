@@ -30,7 +30,7 @@ import { CollectionView } from './components/CollectionView';
 import { SpecialOrderCTA, StorefrontShop } from './components/StorefrontShop';
 import { useCatalog } from './hooks/useCatalog';
 import { useSession } from './hooks/useSession';
-import { AdminPanel } from './components/AdminPanel';
+import { AdminPanel, adminEditorBackEvent } from './components/AdminPanel';
 import { api, ApiError } from './api';
 import { NO_SIZE, type Quote } from '../shared/types';
 import './style.css';
@@ -262,6 +262,13 @@ function App() {
         panel.dispatchEvent(new Event('cancel', { cancelable: true }));
         return;
       }
+      if (
+        view === 'Управление' &&
+        !window.dispatchEvent(
+          new Event(adminEditorBackEvent, { cancelable: true }),
+        )
+      )
+        return;
       setActive(null);
       setFilters(false);
       if (!active && !filters) {

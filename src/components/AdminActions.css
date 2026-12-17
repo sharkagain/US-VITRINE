@@ -387,10 +387,86 @@ html[data-keyboard-open='true']
   overflow-wrap: anywhere;
   margin: 0;
 }
+.admin .product-admin-card {
+  display: grid;
+  gap: 12px;
+}
+.admin .product-admin-card > .row:first-child > :is(img, .stone-photo) {
+  flex: 0 0 64px;
+  inline-size: 64px;
+  block-size: 64px;
+  border-radius: var(--us-radius-field);
+}
+.admin .product-admin-card > .row:first-child img {
+  object-fit: contain;
+}
+.admin .product-admin-card > .quick-price {
+  margin-block-start: 0;
+}
+.admin .product-admin-card > button[aria-expanded] {
+  justify-self: start;
+  max-inline-size: 100%;
+}
+.admin .product-admin-card > [id^='admin-stock-'] {
+  display: grid;
+  min-inline-size: 0;
+  gap: 12px;
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--us-line-strong, #373737);
+}
+.admin .product-admin-card > [id^='admin-stock-'] > .row:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.admin .product-admin-card > [id^='admin-stock-'] > .row:first-child > * {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+}
+.admin
+  .product-admin-card
+  > [id^='admin-stock-']
+  > :is(form:not([class]), form.row) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr));
+  align-items: center;
+  gap: 8px;
+}
+.admin .product-admin-card > [id^='admin-stock-'] > form.row {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.admin
+  .product-admin-card
+  > [id^='admin-stock-']
+  > :is(form:not([class]), form.row)
+  > button {
+  grid-column: 1 / -1;
+}
+.admin
+  .product-admin-card
+  > [id^='admin-stock-']
+  > form:not([class])
+  .stock-size {
+  min-inline-size: 0;
+  inline-size: auto;
+  margin: 0;
+}
+.admin
+  .product-admin-card
+  > [id^='admin-stock-']
+  > form:not([class])
+  .stock-size
+  input {
+  min-inline-size: 0;
+  inline-size: min(78px, 100%);
+}
 .admin .product-admin-card > .row:nth-child(2) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 44px;
   gap: 8px;
+  margin-block-start: 0;
 }
 .admin .product-admin-card > .row:nth-child(2):has(.quick-publish) {
   grid-template-columns: repeat(2, minmax(0, 1fr)) 44px;
@@ -509,9 +585,82 @@ html[data-keyboard-open='true']
   font-size: clamp(12px, 3.55vw, 14px);
   padding: 6px 4px;
 }
+.admin .admin-catalog-filter-grid .admin-unspecified-stock-filter {
+  grid-column: 1 / -1;
+}
 .admin .admin-catalog-filter-grid button span {
   font-variant-numeric: tabular-nums;
 }
 .admin .admin-quick-actions button span {
   white-space: nowrap;
+}
+
+.admin .admin-archive-dialog {
+  padding: 18px 16px max(16px, var(--safe-bottom, 0px));
+}
+.admin .admin-archive-dialog > p {
+  margin: 8px 0 16px;
+  overflow-wrap: anywhere;
+}
+.admin .admin-archive-dialog > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+/* Compact catalogue editor. Keep comfortable hit targets, not empty rows. */
+.admin .quick-editor {
+  display: grid;
+  min-inline-size: 0;
+  gap: 10px;
+}
+.admin
+  .quick-editor
+  > :is(label, p, .notice, .row, .editor-photos, .quick-identity) {
+  margin-block: 0;
+}
+.admin .quick-editor .quick-identity {
+  align-items: end;
+}
+.admin .quick-editor .editor-name-caption {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-block-end: 5px;
+}
+.admin .quick-editor .editor-name-caption label {
+  margin: 0;
+}
+.admin .quick-editor .editor-name-caption small {
+  color: var(--us-muted, #aaa);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.admin .quick-editor .editor-extra {
+  min-inline-size: 0;
+  border: 1px solid var(--us-line, #303030);
+  border-radius: var(--us-radius-field);
+}
+.admin .quick-editor .editor-extra summary {
+  display: list-item;
+  min-block-size: 44px;
+  padding: 12px;
+  color: var(--us-text, #fff);
+  font-size: 13px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.admin .quick-editor .editor-extra .quick-optional {
+  margin: 0;
+  padding: 0 10px 10px;
+}
+.admin .quick-editor .editor-field-error {
+  color: #ffb5b5;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.admin .quick-editor .photo-list:has(.admin-photo-tile) {
+  margin-block: 2px 0;
 }

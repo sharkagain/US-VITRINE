@@ -1,3 +1,4 @@
+import { renameStockSizes, splitStockTotal } from '../shared/stock-size-edits';
 import {
   categoryHints,
   importedFields,
@@ -897,9 +898,38 @@ export function createApp(config: Config) {
     res.json(galleryProduct(next));
   });
   app.patch('/api/admin/products/:id/stock', (req: AuthRequest, res) => {
-    const { version, stock } = z
+    const {
+      version,
+      stock,
+      sizeRenames = [],
+      splitSizes,
+    } = z
       .object({
         version: z.number().int().positive(),
+        splitSizes: z
+          .array(
+            z
+              .object({
+                size: z.string().min(1).max(24),
+                quantity: z.number().int().min(0).max(99999),
+              })
+              .strict(),
+          )
+          .min(1)
+          .max(30)
+          .optional(),
+        sizeRenames: z
+          .array(
+            z
+              .object({
+                from: z.string().min(1).max(24),
+                to: z.string().min(1).max(24),
+              })
+              .strict(),
+          )
+          .min(1)
+          .max(100)
+          .optional(),
         stock: z.record(
           z.string().min(1).max(24),
           z.number().int().min(0).max(99999),
@@ -909,6 +939,28 @@ export function createApp(config: Config) {
       .parse(req.body);
     const p = store.get(String(req.params.id));
     if (!p || p.archivedAt) return res.sendStatus(404);
+    const source = saby.info(p.id);
+    if ((splitSizes || sizeRenames.length) && source?.localStock === false)
+      return res
+        .status(409)
+        .json({ error: 'Размеры этого товара меняются в СБИС.' });
+    if (
+      splitSizes &&
+      (sizeRenames.length ||
+        Object.keys(stock).length !== 1 ||
+        stock[NO_SIZE] !== p.stock[NO_SIZE])
+    )
+      return res
+        .status(409)
+        .json({ error: 'Распределите именно текущий общий остаток.' });
+    const adjusted = splitSizes
+      ? splitStockTotal(p.hasSizes, p.stock, splitSizes)
+      : renameStockSizes(p.stock, stock, p.hasSizes, sizeRenames);
+    if (!adjusted)
+      return res.status(409).json({
+        error:
+          'Размеры не сохранены. Проверьте повторяющиеся размеры и неиспользуемые варианты.',
+      });
     const {
       id,
       sku,
@@ -922,8 +974,9 @@ export function createApp(config: Config) {
     } = p;
     const next = productInput.parse({
       ...input,
-      stock,
-      ...(saby.info(p.id)?.localStock ? { stockConfirmed: true } : {}),
+      stock: adjusted,
+      ...(splitSizes ? { hasSizes: true } : {}),
+      ...(source?.localStock ? { stockConfirmed: true } : {}),
     });
     saby.guardEdit(p, next);
     const value = store.transaction(() => {

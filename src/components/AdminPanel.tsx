@@ -1,3 +1,10 @@
+import { rebaseEditor, type EditRequest } from '../admin-editor-rebase';
+import {
+  renameStockSizes,
+  splitStockTotal,
+  type SizeRename,
+} from '../../shared/stock-size-edits';
+import './admin-inline-sizes.css';
 import {
   categories as knownTypes,
   findBrand,
@@ -7,20 +14,25 @@ import {
   unknownCategory,
 } from '../../shared/merchandise';
 import { readyIssue } from '../../shared/review';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 import { ImagePlus, X } from 'lucide-react';
 import './AdminActions.css';
 import { galleryPhotoLimit, type PhotoProgress } from '../../shared/photo';
 import { publicationIssue } from '../../shared/publication';
 import { NO_SIZE, type Product, type Session } from '../../shared/types';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import { matchesCategory, money, normalizeSearch } from '../catalog';
 import { MoneyInput } from './MoneyInput';
 import {
   clearPendingSale,
   readPendingSale,
   saleStorageKey,
-  savePendingSale,
   type PendingSale,
 } from '../sale-recovery';
 import { ProductImage } from './ProductImage';
@@ -99,6 +111,8 @@ const initial: Draft = {
   sizes: [{ size: '', quantity: '1' }],
   isDemo: false,
 };
+export const adminEditorBackEvent = 'vitrina:admin-editor-back';
+
 export function AdminPanel({
   session,
   onClose,
@@ -130,7 +144,10 @@ export function AdminPanel({
   const [job, setJob] = useState<PhotoProgress | null>(null);
   const [visibleCount, setVisibleCount] = useState(60);
   const [stockProductId, setStockProductId] = useState<string>();
-  const [serverVersion, setServerVersion] = useState<Product | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<Product | null>(null);
+  const [stockConflict, setStockConflict] = useState(false);
+  const [freshStock, setFreshStock] = useState<string>();
+  const originalSku = useRef<string | undefined>(undefined);
   const [previewPhoto, setPreviewPhoto] = useState<{
     image: string;
     index: number;
@@ -152,6 +169,7 @@ export function AdminPanel({
     [search, setSearch] = useState(''),
     [publication, setPublication] = useState(''),
     [photoFilter, setPhotoFilter] = useState('all'),
+    [unspecifiedStockOnly, setUnspecifiedStockOnly] = useState(false),
     [selecting, setSelecting] = useState(false),
     [selected, setSelected] = useState<string[]>([]),
     [bulkTarget, setBulkTarget] = useState<BulkTarget | null>(null),
@@ -171,6 +189,64 @@ export function AdminPanel({
     [tag, setTag] = useState(''),
     [newTag, setNewTag] = useState('');
   const uploading = uploadProgress !== null;
+  const returnPoint = useRef<
+    { id?: string; y: number; top?: number } | undefined
+  >(undefined);
+  const previousRestoration = useRef<ScrollRestoration | undefined>(undefined);
+  const historyOwned = useRef(false);
+  const closeEditor = () => {
+    if (historyOwned.current && history.state?.vitrinaAdminEditor) {
+      history.back();
+      return;
+    }
+    historyOwned.current = false;
+    editorGeneration.current++;
+    processingRequest.current?.abort();
+    processingRequest.current = null;
+    setPhotoProcessing(false);
+    setEditing(undefined);
+  };
+  useEffect(() => {
+    const pop = () => {
+      if (!historyOwned.current || history.state?.vitrinaAdminEditor) return;
+      closeEditor();
+    };
+    const externalBack = (event: Event) => {
+      if (editing === undefined) return;
+      event.preventDefault();
+      closeEditor();
+    };
+    window.addEventListener('popstate', pop);
+    window.addEventListener(adminEditorBackEvent, externalBack);
+    return () => {
+      window.removeEventListener('popstate', pop);
+      window.removeEventListener(adminEditorBackEvent, externalBack);
+    };
+  }, [editing]);
+  useLayoutEffect(() => {
+    if (editing !== undefined || !returnPoint.current) return;
+    const { id, y, top } = returnPoint.current;
+    returnPoint.current = undefined;
+    const item = id ? document.getElementById('admin-item-' + id) : null;
+    window.scrollTo({
+      top:
+        item && top !== undefined
+          ? window.scrollY + item.getBoundingClientRect().top - top
+          : y,
+      behavior: 'instant',
+    });
+    if (previousRestoration.current !== undefined) {
+      history.scrollRestoration = previousRestoration.current;
+      previousRestoration.current = undefined;
+    }
+  }, [editing]);
+  useEffect(
+    () => () => {
+      if (previousRestoration.current !== undefined)
+        history.scrollRestoration = previousRestoration.current;
+    },
+    [],
+  );
   const load = async () => {
     try {
       setLoading(true);
@@ -216,35 +292,6 @@ export function AdminPanel({
     if (!actor) return;
     clearPendingSale(actor, operation);
     setUnresolvedSale(readPendingSale(actor));
-  };
-  const submitSale = async (item: Product, size: string, quantity: number) => {
-    if (!actor || busy.current) return;
-    const previous = readPendingSale(actor);
-    if (previous) {
-      setUnresolvedSale(previous);
-      return;
-    }
-    const operation: PendingSale = {
-      id: item.id,
-      sku: item.sku,
-      submittedAt: Date.now(),
-      request: {
-        size,
-        quantity,
-        version: item.version,
-        key: crypto.randomUUID(),
-      },
-    };
-    if (!savePendingSale(actor, operation)) {
-      setError(
-        'Не удалось сохранить попытку на устройстве. Продажа не отправлена.',
-      );
-      return;
-    }
-    setUnresolvedSale(operation);
-    setSaleStatus('');
-    if (await run(() => sendSale(operation), 'Продажа отмечена'))
-      finishSale(operation);
   };
   const resolveSale = async (action: 'check' | 'retry' | 'cancel') => {
     if (!actor || busy.current) return;
@@ -384,6 +431,18 @@ export function AdminPanel({
       </section>
     );
   const open = (p?: Product) => {
+    if (editing === undefined) {
+      const item = p ? document.getElementById('admin-item-' + p.id) : null;
+      returnPoint.current = {
+        id: p?.id,
+        y: window.scrollY,
+        top: item?.getBoundingClientRect().top,
+      };
+      previousRestoration.current = history.scrollRestoration;
+      history.scrollRestoration = 'manual';
+      history.pushState({ ...history.state, vitrinaAdminEditor: true }, '');
+      historyOwned.current = true;
+    }
     editorGeneration.current++;
     processingRequest.current?.abort();
     processingRequest.current = null;
@@ -391,7 +450,9 @@ export function AdminPanel({
     modelPhotos.current = new Set(p?.modelImages);
     setManufacturerSku(p ? data.manufacturerSkus?.[p.id] : undefined);
     const locallyManaged = p && data.sources?.[p.id]?.localStock;
-    setServerVersion(null);
+    setStockConflict(false);
+    setFreshStock(undefined);
+    originalSku.current = p ? data.manufacturerSkus?.[p.id] : undefined;
     const oldName = p ? titleCaseUS(p.name) : '';
     pinned.current = {
       brand:
@@ -461,17 +522,20 @@ export function AdminPanel({
             stock: draftStock,
             stockConfirmed: stockLocked ? editing?.stockConfirmed : true,
           });
+  const categoryFeedback =
+    publicationFeedback &&
+    categoryMissing &&
+    !pendingSaleForCard &&
+    !localSource?.archived;
   const exactSku = manufacturerSku ?? skuFromName(draft.name);
   const modelImages = draft.images.filter((image) =>
     modelPhotos.current.has(image),
   );
-  const stockChangedOnServer =
-    !!serverVersion &&
-    !!editing &&
-    (serverVersion.hasSizes !== editing.hasSizes ||
-      serverVersion.stockConfirmed !== editing.stockConfirmed ||
-      JSON.stringify(serverVersion.stock) !== JSON.stringify(editing.stock));
-  const save = async (e: FormEvent, desired?: boolean) => {
+  const save = async (
+    e: FormEvent,
+    desired?: boolean,
+    withoutStock = false,
+  ) => {
     e.preventDefault();
     if (uploading || photoProcessing || loading) return;
     if (manufacturerSku?.trim() && !validManufacturerSku(manufacturerSku)) {
@@ -494,6 +558,7 @@ export function AdminPanel({
       return;
     setPublicationFeedback(false);
     if (
+      !withoutStock &&
       draft.hasSizes &&
       new Set(draft.sizes.map((s) => s.size.trim())).size !== draft.sizes.length
     ) {
@@ -502,7 +567,7 @@ export function AdminPanel({
     }
     const { price, oldPrice, sizes, quantity, color, ...rest } = draft;
     const publishing = desired ?? editing?.published ?? false;
-    const input = {
+    const input: EditRequest = {
       ...rest,
       name: titleCaseUS(rest.name),
       ...(pinned.current.category ? { manualCategory: true } : {}),
@@ -528,26 +593,88 @@ export function AdminPanel({
     if (
       await run(
         async () => {
-          await api<Product>(
-            `/api/admin/products${editing ? `/${editing.id}` : ''}`,
-            {
+          const endpoint =
+            '/api/admin/products' +
+            (editing ? '/' + encodeURIComponent(editing.id) : '');
+          const submit = (value: EditRequest) =>
+            api<Product>(endpoint, {
               method: editing ? 'PUT' : 'POST',
-              body: JSON.stringify(input),
+              body: JSON.stringify(value),
+            });
+          if (!editing) {
+            await submit(input);
+            return;
+          }
+          let rejection: ApiError | undefined;
+          if (!withoutStock) {
+            try {
+              await submit(input);
+              return;
+            } catch (err) {
+              if (!(err instanceof ApiError) || err.status !== 409) throw err;
+              rejection = err;
+            }
+          }
+          const data = await api<AdminData>('/api/admin/products');
+          const latest = data.products.find((p) => p.id === editing.id);
+          if (!latest || latest.archivedAt)
+            throw Error('Карточка больше недоступна для редактирования.');
+          if (latest.version === editing.version && rejection) throw rejection;
+          const result = rebaseEditor(
+            { ...editing, name: titleCaseUS(editing.name) },
+            input,
+            latest,
+            {
+              initialSku: originalSku.current,
+              latestSku: data.manufacturerSkus?.[editing.id],
+              withoutStock,
+              lockedStock: data.sources?.[editing.id]?.localStock === false,
+              lockedPrice: !!data.sources?.[editing.id],
             },
           );
+          if (result.stockConflict || withoutStock) {
+            setFreshStock(
+              Object.entries(latest.stock)
+                .map(([size, n]) => size + ': ' + n)
+                .join(', '),
+            );
+            setStockConflict(true);
+          } else {
+            setFreshStock(undefined);
+            setStockConflict(false);
+          }
+          if (result.conflicts.length)
+            throw Error(
+              'Одновременно изменились поля: ' +
+                result.conflicts.join(', ') +
+                '. Ввод оставлен в редакторе. Сверьте эти поля перед сохранением.',
+            );
+          if (result.stockConflict)
+            throw Error(
+              'Остатки уже изменились. Можно сохранить остальные правки без размеров и остатков.',
+            );
+          try {
+            await submit(result.input);
+          } catch (err) {
+            if (err instanceof ApiError && err.status === 409)
+              throw Error(
+                'Карточка снова изменилась или изменение запрещено. ' +
+                  err.message,
+              );
+            throw err;
+          }
         },
-        desired === true ? 'Товар опубликован' : 'Товар сохранён',
+        withoutStock
+          ? 'Остальные правки сохранены. Введённые остатки оставлены в редакторе.'
+          : desired === true
+            ? 'Товар опубликован'
+            : 'Товар сохранён',
       )
     ) {
-      setEditing(undefined);
-    } else if (editing) {
-      try {
-        const latest = (
-          await api<AdminData>('/api/admin/products')
-        ).products.find((p) => p.id === editing.id);
-        if (latest && latest.version !== editing.version)
-          setServerVersion(latest);
-      } catch {}
+      if (!withoutStock) {
+        setStockConflict(false);
+        closeEditor();
+      }
     }
   };
   const upload = async (files: FileList | null) => {
@@ -740,7 +867,7 @@ export function AdminPanel({
     !p.isDemo &&
     !p.archivedAt &&
     (p.published ? Boolean(photoProblem(p)) : Boolean(problem(p)));
-  const candidates = scoped.filter(
+  const searched = scoped.filter(
     (p) =>
       normalizeSearch(`${p.name} ${p.sku} ${p.brand} ${p.category}`).includes(
         normalizeSearch(search),
@@ -749,6 +876,9 @@ export function AdminPanel({
   );
   const matchesPublication = (p: Product) =>
     !publication || (publication === 'published' ? p.published : !p.published);
+  const candidates = unspecifiedStockOnly
+    ? searched.filter((p) => !p.hasSizes)
+    : searched;
   const matchesPhotos = (p: Product) =>
     photoFilter === 'all' ||
     (photoFilter === 'with' ? p.images.length > 0 : p.images.length === 0);
@@ -757,6 +887,9 @@ export function AdminPanel({
   const photoScope = candidates.filter(matchesPhotos);
   const publishedCount = photoScope.filter((p) => p.published).length;
   const list = publicationScope.filter(matchesPhotos);
+  const unspecifiedStockCount = searched.filter(
+    (p) => !p.hasSizes && matchesPublication(p) && matchesPhotos(p),
+  ).length;
   const visible = list.slice(0, visibleCount);
   const picked = list.filter((p) => selected.includes(p.id));
   const active = data.products.filter((p) => !p.archivedAt);
@@ -880,6 +1013,31 @@ export function AdminPanel({
   };
   return (
     <section className="admin">
+      {archiveTarget && (
+        <ArchiveProductDialog
+          product={archiveTarget}
+          disabled={loading}
+          onClose={() => setArchiveTarget(null)}
+          onConfirm={async () => {
+            await run(async () => {
+              try {
+                await api(
+                  `/api/admin/products/${encodeURIComponent(archiveTarget.id)}`,
+                  {
+                    method: 'DELETE',
+                    body: JSON.stringify({ version: archiveTarget.version }),
+                  },
+                );
+              } catch (error) {
+                if (error instanceof ApiError && error.status === 409)
+                  await load();
+                throw error;
+              }
+            }, 'Товар перенесён в архив');
+            setArchiveTarget(null);
+          }}
+        />
+      )}
       {previewPhoto && (
         <EditorPhotoPreview
           {...previewPhoto}
@@ -897,9 +1055,7 @@ export function AdminPanel({
           </h2>
           <button
             disabled={uploading || loading || photoProcessing}
-            onClick={() =>
-              editing !== undefined ? setEditing(undefined) : onClose()
-            }
+            onClick={() => (editing !== undefined ? closeEditor() : onClose())}
           >
             {editing !== undefined ? 'Отмена' : 'В каталог'}
           </button>
@@ -1021,98 +1177,23 @@ export function AdminPanel({
             void save(
               event,
               action === 'yes' ? true : action === 'no' ? false : undefined,
+              action === 'without-stock',
             );
           }}
         >
-          {serverVersion && (
-            <section className="notice">
-              <p>
-                Другой сотрудник обновил:{' '}
-                {editing &&
-                  (
-                    [
-                      'name',
-                      'brand',
-                      'color',
-                      'category',
-                      'price',
-                      'oldPrice',
-                      'images',
-                      'stock',
-                      'published',
-                    ] as const
-                  )
-                    .filter(
-                      (k) =>
-                        JSON.stringify(editing[k]) !==
-                        JSON.stringify(serverVersion[k]),
-                    )
-                    .join(', ')}
-                .
-              </p>
-              <p>
-                На сервере: {serverVersion.name} · {serverVersion.brand} ·{' '}
-                {serverVersion.category} · {money(serverVersion.price)} ·{' '}
-                {Object.entries(serverVersion.stock)
-                  .map(([k, v]) => k + ': ' + v)
-                  .join(', ')}
-              </p>
-              <button
-                type="button"
-                disabled={uploading || photoProcessing}
-                onClick={() => open(serverVersion)}
-              >
-                Загрузить версию сервера
-              </button>
-              <button
-                type="button"
-                disabled={uploading || photoProcessing}
-                onClick={() => {
-                  // Rebasing an obsolete quantity onto the new version can
-                  // silently put an item sold by a colleague back into stock.
-                  if (stockChangedOnServer) {
-                    const { stock, hasSizes } = serverVersion;
-                    setDraft((current) => ({
-                      ...current,
-                      hasSizes,
-                      sizes: hasSizes
-                        ? Object.entries(stock).map(([size, n]) => ({
-                            size,
-                            quantity: String(n),
-                          }))
-                        : [{ size: 'M', quantity: '0' }],
-                      quantity: String(stock[NO_SIZE] ?? 0),
-                    }));
-                    setStockTouched(false);
-                    setNotice(
-                      'Остатки обновлены с сервера. Сверьте размеры перед сохранением.',
-                    );
-                  }
-                  if (localSource)
-                    setDraft((current) => ({
-                      ...current,
-                      price: String(serverVersion.price),
-                      oldPrice: serverVersion.oldPrice
-                        ? String(serverVersion.oldPrice)
-                        : '',
-                    }));
-                  setEditing(serverVersion);
-                  setServerVersion(null);
-                  setError('');
-                }}
-              >
-                {stockChangedOnServer
-                  ? 'Оставить ввод и взять актуальные остатки'
-                  : 'Оставить мой ввод и сверить'}
-              </button>
-            </section>
-          )}
-          <label>
-            Название
+          <div className="editor-name">
+            <div className="editor-name-caption">
+              <label htmlFor="admin-editor-name">Название</label>
+              {editing && (
+                <small aria-label={`Артикул: ${editing.sku}`}>
+                  {editing.sku}
+                </small>
+              )}
+            </div>
             <input
+              id="admin-editor-name"
               required
               maxLength={180}
-              placeholder="Например, NIKE DUNK LOW | 44 | 15 990"
               className="editor-title"
               onPaste={(event) => {
                 if (
@@ -1148,38 +1229,126 @@ export function AdminPanel({
               }
               onChange={(e) => changePhotoIdentity('name', e.target.value)}
             />
-          </label>
+          </div>
           {reviewName(draft.name) && (
             <p className="review-warning">
               Проверьте название и модель перед публикацией.
             </p>
           )}
-          <div className="quick-optional">
+          <div className="quick-identity">
+            <div className="row">
+              <label>
+                Бренд
+                <input
+                  required
+                  list="brands"
+                  maxLength={80}
+                  disabled={uploading || photoProcessing}
+                  value={draft.brand}
+                  onChange={(e) => changePhotoIdentity('brand', e.target.value)}
+                />
+                <datalist id="brands">
+                  {data.brands.map((b) => (
+                    <option key={b} value={b} />
+                  ))}
+                </datalist>
+              </label>
+            </div>
             <label>
-              Цвет
+              Категория
               <input
-                maxLength={36}
-                disabled={photoProcessing || uploading}
-                value={draft.color}
-                onChange={(event) =>
-                  changePhotoIdentity('color', event.target.value)
+                disabled={photoProcessing}
+                ref={categoryInput}
+                aria-invalid={categoryFeedback || undefined}
+                aria-describedby={
+                  categoryFeedback ? 'editor-publication-feedback' : undefined
+                }
+                list="categories"
+                value={draft.category === 'Без категории' ? '' : draft.category}
+                maxLength={80}
+                onChange={(e) =>
+                  changePhotoIdentity('category', e.target.value)
+                }
+              />
+              <datalist id="categories">
+                {[
+                  ...new Set([
+                    ...knownTypes,
+                    ...data.categories.filter((c) => c !== unknownCategory),
+                  ]),
+                ].map((c) => (
+                  <option key={c} value={c} />
+                ))}
+              </datalist>
+            </label>
+          </div>
+          {categoryFeedback && (
+            <p
+              id="editor-publication-feedback"
+              role="alert"
+              className="editor-field-error"
+            >
+              Не опубликовано: {newPublicationIssue}.
+            </p>
+          )}
+          <div className="row quick-prices">
+            <label>
+              Цена, ₽
+              <MoneyInput
+                required
+                min="1"
+                max="100000000"
+                value={draft.price}
+                readOnly={Boolean(localSource)}
+                onChange={(e) => setDraft({ ...draft, price: e.target.value })}
+              />
+            </label>
+            <label>
+              Старая цена, ₽
+              <MoneyInput
+                min="1"
+                max="100000000"
+                value={draft.oldPrice}
+                readOnly={Boolean(localSource)}
+                onChange={(e) =>
+                  setDraft({ ...draft, oldPrice: e.target.value })
                 }
               />
             </label>
-            {(localSource || manufacturerSku !== undefined) && (
+          </div>
+          <details className="editor-extra">
+            <summary>
+              {localSource || manufacturerSku !== undefined
+                ? 'Цвет и артикул производителя'
+                : 'Цвет'}
+            </summary>
+            <div className="quick-optional">
               <label>
-                Артикул производителя
+                Цвет
                 <input
-                  maxLength={64}
-                  disabled={uploading || photoProcessing}
-                  value={exactSku}
+                  maxLength={36}
+                  disabled={photoProcessing || uploading}
+                  value={draft.color}
                   onChange={(event) =>
-                    changePhotoIdentity('manufacturerSku', event.target.value)
+                    changePhotoIdentity('color', event.target.value)
                   }
                 />
               </label>
-            )}
-          </div>
+              {(localSource || manufacturerSku !== undefined) && (
+                <label>
+                  Артикул производителя
+                  <input
+                    maxLength={64}
+                    disabled={uploading || photoProcessing}
+                    value={exactSku}
+                    onChange={(event) =>
+                      changePhotoIdentity('manufacturerSku', event.target.value)
+                    }
+                  />
+                </label>
+              )}
+            </div>
+          </details>
           <div className="editor-photos">
             <div className="admin-gallery-picker">
               <button
@@ -1283,88 +1452,6 @@ export function AdminPanel({
               </div>
             ))}
           </div>
-          <div className="quick-identity">
-            <div className="row">
-              <label>
-                Бренд
-                <input
-                  required
-                  list="brands"
-                  maxLength={80}
-                  disabled={uploading || photoProcessing}
-                  value={draft.brand}
-                  onChange={(e) => changePhotoIdentity('brand', e.target.value)}
-                />
-                <datalist id="brands">
-                  {data.brands.map((b) => (
-                    <option key={b} value={b} />
-                  ))}
-                </datalist>
-              </label>
-            </div>
-            <label>
-              Категория
-              <input
-                disabled={photoProcessing}
-                ref={categoryInput}
-                aria-invalid={
-                  publicationFeedback && categoryMissing ? true : undefined
-                }
-                aria-describedby={
-                  publicationFeedback && categoryMissing
-                    ? 'editor-category-feedback'
-                    : undefined
-                }
-                list="categories"
-                value={draft.category === 'Без категории' ? '' : draft.category}
-                maxLength={80}
-                onChange={(e) =>
-                  changePhotoIdentity('category', e.target.value)
-                }
-              />
-              {publicationFeedback && categoryMissing && (
-                <span id="editor-category-feedback">
-                  Выберите категорию для публикации.
-                </span>
-              )}
-              <datalist id="categories">
-                {[
-                  ...new Set([
-                    ...knownTypes,
-                    ...data.categories.filter((c) => c !== unknownCategory),
-                  ]),
-                ].map((c) => (
-                  <option key={c} value={c} />
-                ))}
-              </datalist>
-            </label>
-          </div>
-          <div className="row quick-prices">
-            <label>
-              Цена, ₽
-              <MoneyInput
-                required
-                min="1"
-                max="100000000"
-                value={draft.price}
-                readOnly={Boolean(localSource)}
-                onChange={(e) => setDraft({ ...draft, price: e.target.value })}
-              />
-            </label>
-            <label>
-              Старая цена, ₽
-              <MoneyInput
-                min="1"
-                max="100000000"
-                value={draft.oldPrice}
-                readOnly={Boolean(localSource)}
-                onChange={(e) =>
-                  setDraft({ ...draft, oldPrice: e.target.value })
-                }
-              />
-            </label>
-          </div>
-          {editing && <p className="notice">Артикул: {editing.sku}</p>}
           <label className="check">
             <input
               type="checkbox"
@@ -1500,6 +1587,19 @@ export function AdminPanel({
             >
               Сохранить
             </button>
+            {stockConflict && editing && (
+              <>
+                {freshStock && <small>Текущие остатки: {freshStock}</small>}
+                <button
+                  type="submit"
+                  data-publish="without-stock"
+                  formNoValidate
+                  disabled={loading || uploading || photoProcessing}
+                >
+                  Сохранить без остатков
+                </button>
+              </>
+            )}
             {!editing?.published && (
               <button
                 type="submit"
@@ -1517,7 +1617,7 @@ export function AdminPanel({
               </button>
             )}
           </div>
-          {publicationFeedback && newPublicationIssue && (
+          {publicationFeedback && newPublicationIssue && !categoryFeedback && (
             <p
               id="editor-publication-feedback"
               role="alert"
@@ -1657,6 +1757,18 @@ export function AdminPanel({
                     <span aria-hidden="true">{count}</span>
                   </button>
                 ))}
+                <button
+                  className="admin-unspecified-stock-filter"
+                  type="button"
+                  aria-pressed={unspecifiedStockOnly}
+                  onClick={() => {
+                    setUnspecifiedStockOnly((current) => !current);
+                    resetSelection();
+                  }}
+                >
+                  Не указан остаток
+                  <span aria-hidden="true">{unspecifiedStockCount}</span>
+                </button>
               </div>
               {tab === 'Товары' && (
                 <div
@@ -1830,6 +1942,7 @@ export function AdminPanel({
                 <article
                   className={`admin-card product-admin-card${selecting && selected.includes(p.id) ? ' admin-card-selected' : ''}`}
                   key={p.id}
+                  id={'admin-item-' + p.id}
                 >
                   <div className="row">
                     {selecting && (
@@ -1915,22 +2028,6 @@ export function AdminPanel({
                               Скрыть
                             </button>
                           )}
-                          {p.published && !p.isDemo && (
-                            <button
-                              onClick={async () => {
-                                const url = new URL('/', location.origin);
-                                url.searchParams.set('product', p.id);
-                                try {
-                                  await navigator.clipboard.writeText(url.href);
-                                  setNotice('Ссылка скопирована');
-                                } catch {
-                                  setNotice(url.href);
-                                }
-                              }}
-                            >
-                              Скопировать ссылку
-                            </button>
-                          )}
                           {!p.published && problem(p) && (
                             <button
                               disabled={loading}
@@ -1940,21 +2037,13 @@ export function AdminPanel({
                             </button>
                           )}
                           <button
+                            type="button"
                             disabled={loading}
-                            onClick={() => {
-                              if (
-                                window.confirm(`Перенести «${p.name}» в архив?`)
-                              )
-                                void run(
-                                  () =>
-                                    api(`/api/admin/products/${p.id}`, {
-                                      method: 'DELETE',
-                                      body: JSON.stringify({
-                                        version: p.version,
-                                      }),
-                                    }),
-                                  'Товар перенесён в архив',
-                                );
+                            onClick={(event) => {
+                              const menu =
+                                event.currentTarget.closest('details');
+                              if (menu) menu.open = false;
+                              setArchiveTarget(p);
                             }}
                           >
                             Удалить
@@ -1981,23 +2070,14 @@ export function AdminPanel({
                           )
                         }
                       >
-                        Остатки и продажа
+                        Размеры и остатки
                       </button>
                     )}
                   {!selecting && !p.archivedAt && stockProductId === p.id && (
                     <section
                       id={'admin-stock-' + p.id}
-                      aria-label={'Остатки и продажа: ' + p.name}
+                      aria-label={'Размеры и остатки: ' + p.name}
                     >
-                      <div className="row">
-                        <strong>Остатки и продажа</strong>
-                        <button
-                          type="button"
-                          onClick={() => setStockProductId(undefined)}
-                        >
-                          Закрыть остатки
-                        </button>
-                      </div>
                       <StockControls
                         key={p.version}
                         product={p}
@@ -2006,13 +2086,17 @@ export function AdminPanel({
                           unresolvedSale?.id === p.id ||
                           data.sources?.[p.id]?.localStock === false
                         }
-                        onSave={(stock) =>
+                        onSave={(stock, sizeRenames, splitSizes) =>
                           run(
                             () =>
                               api('/api/admin/products/' + p.id + '/stock', {
                                 method: 'PATCH',
                                 body: JSON.stringify({
                                   stock,
+                                  ...(splitSizes ? { splitSizes } : {}),
+                                  ...(sizeRenames.length
+                                    ? { sizeRenames }
+                                    : {}),
                                   version: p.version,
                                 }),
                               }),
@@ -2021,22 +2105,10 @@ export function AdminPanel({
                         }
                       />
                       {data.sources?.[p.id]?.localStock === false ? (
-                        <p>Остатки обновляются в СБИС.</p>
-                      ) : (
-                        <>
-                          {!p.isDemo && (
-                            <SaleForm
-                              key={p.version}
-                              product={p}
-                              submit={submitSale}
-                              disabled={loading || Boolean(unresolvedSale)}
-                            />
-                          )}
-                          {p.stockConfirmed === false && (
-                            <p>Наличие не подтверждено</p>
-                          )}
-                        </>
-                      )}
+                        <p>Размеры и остатки обновляются в СБИС.</p>
+                      ) : p.stockConfirmed === false ? (
+                        <p>Наличие не подтверждено</p>
+                      ) : null}
                     </section>
                   )}
                 </article>
@@ -2176,6 +2248,59 @@ export function AdminPanel({
     </section>
   );
 }
+function ArchiveProductDialog({
+  product,
+  disabled,
+  onClose,
+  onConfirm,
+}: {
+  product: Product;
+  disabled: boolean;
+  onClose: () => void;
+  onConfirm: () => Promise<void>;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      className="admin-archive-dialog"
+      role="alertdialog"
+      aria-labelledby="admin-archive-title"
+      aria-describedby="admin-archive-description"
+      onClose={onClose}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!disabled) dialog.current?.close();
+      }}
+    >
+      <h3 id="admin-archive-title">Перенести товар в архив?</h3>
+      <p id="admin-archive-description">
+        {product.name} · {product.sku}
+      </p>
+      <div>
+        <button
+          type="button"
+          autoFocus
+          disabled={disabled}
+          onClick={() => dialog.current?.close()}
+        >
+          Отмена
+        </button>
+        <button
+          type="button"
+          className="admin-danger"
+          disabled={disabled}
+          onClick={() => void onConfirm()}
+        >
+          В архив
+        </button>
+      </div>
+    </dialog>
+  );
+}
 function EditorPhotoPreview({
   image,
   index,
@@ -2210,61 +2335,6 @@ function EditorPhotoPreview({
         </button>
       </div>
     </dialog>
-  );
-}
-function SaleForm({
-  product,
-  submit,
-  disabled,
-}: {
-  product: Product;
-  disabled: boolean;
-  submit: (item: Product, size: string, quantity: number) => Promise<void>;
-}) {
-  const available = Object.entries(product.stock).filter(([, n]) => n > 0);
-  const [size, setSize] = useState(available[0]?.[0] ?? '');
-  const [quantity, setQuantity] = useState('1');
-  if (!available.length || product.stockConfirmed === false) return null;
-  return (
-    <form
-      className="row"
-      onSubmit={(e) => {
-        e.preventDefault();
-        const count = Number(quantity);
-        if (
-          !Number.isInteger(count) ||
-          count < 1 ||
-          count > product.stock[size]
-        )
-          return;
-        if (
-          !window.confirm(
-            'Подтвердить продажу: ' + size + ', ' + count + ' шт.?',
-          )
-        )
-          return;
-        if (!disabled) void submit(product, size, count);
-      }}
-    >
-      <select
-        aria-label="Проданный размер"
-        value={size}
-        onChange={(e) => setSize(e.target.value)}
-      >
-        {available.map(([k]) => (
-          <option key={k}>{k}</option>
-        ))}
-      </select>
-      <input
-        aria-label="Проданное количество"
-        type="number"
-        min={1}
-        max={product.stock[size]}
-        value={quantity}
-        onChange={(e) => setQuantity(e.target.value)}
-      />
-      <button disabled={disabled}>Отметить продажу</button>
-    </form>
   );
 }
 function StaffAdmin() {
@@ -2342,41 +2412,205 @@ function StockControls({
 }: {
   product: Product;
   disabled: boolean;
-  onSave: (stock: Record<string, number>) => Promise<boolean>;
+  onSave: (
+    stock: Record<string, number>,
+    sizeRenames: SizeRename[],
+    splitSizes?: { size: string; quantity: number }[],
+  ) => Promise<boolean>;
 }) {
   const [stock, setStock] = useState(() =>
     Object.fromEntries(
       Object.entries(p.stock).map(([size, n]) => [size, String(n)]),
     ),
   );
+  const [sizes, setSizes] = useState<Record<string, string>>({});
+  const sizeEdits = Object.entries(sizes)
+    .map(([from, to]) => ({ from, to: to.trim() }))
+    .filter(({ from, to }) => from !== to);
+  const [error, setError] = useState('');
+  const [split, setSplit] = useState<
+    { id: number; size: string; quantity: string }[] | null
+  >(null);
+  const nextRow = useRef(0);
+  const total = p.stock[NO_SIZE] ?? 0;
+  const remaining =
+    total - (split?.reduce((sum, row) => sum + Number(row.quantity), 0) ?? 0);
+  if (split)
+    return (
+      <form
+        className="admin-inline-stock"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (disabled) return;
+          const rows = split.map(({ size, quantity }) => ({
+            size: size.trim(),
+            quantity: Number(quantity),
+          }));
+          if (!splitStockTotal(p.hasSizes, p.stock, rows)) {
+            setError(
+              'Проверьте размеры и распределите весь остаток без повторов.',
+            );
+            return;
+          }
+          setError('');
+          void onSave({ [NO_SIZE]: total }, [], rows);
+        }}
+      >
+        <p>
+          Распределите {total} шт. по размерам. Осталось распределить:{' '}
+          {remaining}.
+        </p>
+        {split.map((row, index) => (
+          <div className="admin-inline-stock-row" key={row.id}>
+            <label>
+              Размер
+              <input
+                aria-label={`Новый размер ${index + 1}`}
+                required
+                maxLength={24}
+                readOnly={disabled}
+                value={row.size}
+                onChange={(e) =>
+                  setSplit(
+                    split.map((r) =>
+                      r.id === row.id ? { ...r, size: e.target.value } : r,
+                    ),
+                  )
+                }
+              />
+            </label>
+            <label>
+              Остаток
+              <input
+                aria-label={`Остаток размера ${index + 1}`}
+                required
+                type="number"
+                min={0}
+                max={99999}
+                readOnly={disabled}
+                value={row.quantity}
+                onChange={(e) =>
+                  setSplit(
+                    split.map((r) =>
+                      r.id === row.id ? { ...r, quantity: e.target.value } : r,
+                    ),
+                  )
+                }
+              />
+            </label>
+            {split.length > 1 && (
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => setSplit(split.filter((r) => r.id !== row.id))}
+              >
+                Убрать размер {index + 1}
+              </button>
+            )}
+          </div>
+        ))}
+        {error && <p role="alert">{error}</p>}
+        <button
+          type="button"
+          disabled={disabled || split.length >= 30}
+          onClick={() =>
+            setSplit([
+              ...split,
+              { id: ++nextRow.current, size: '', quantity: '0' },
+            ])
+          }
+        >
+          Добавить размер
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => {
+            setSplit(null);
+            setError('');
+          }}
+        >
+          Отменить распределение
+        </button>
+        <button disabled={disabled || remaining !== 0}>
+          Сохранить размеры и остатки
+        </button>
+      </form>
+    );
+
   return (
     <form
+      className="admin-inline-stock"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!disabled)
-          void onSave(
-            Object.fromEntries(
-              Object.entries(stock).map(([size, n]) => [size, Number(n)]),
-            ),
-          );
+        if (disabled) return;
+        const quantities = Object.fromEntries(
+          Object.entries(stock).map(([size, n]) => [size, Number(n)]),
+        );
+        if (!renameStockSizes(p.stock, quantities, p.hasSizes, sizeEdits)) {
+          setError('Укажи новый размер без повторов. Остатки не изменены.');
+          return;
+        }
+        setError('');
+        void onSave(quantities, sizeEdits);
       }}
     >
       {Object.entries(stock).map(([size, n]) => (
-        <label className="stock-size" key={size}>
-          <span>{p.hasSizes ? size : 'Всего'}</span>
-          <input
-            aria-label={`Остаток ${p.sku} ${size}`}
-            type="number"
-            min="0"
-            max="99999"
-            required
-            readOnly={disabled}
-            value={n}
-            onChange={(e) => setStock({ ...stock, [size]: e.target.value })}
-          />
-        </label>
+        <div className="admin-inline-stock-row" key={size}>
+          {p.hasSizes && (
+            <label>
+              Размер
+              <input
+                aria-label={`Размер ${p.sku} ${size}`}
+                type="text"
+                maxLength={24}
+                required
+                readOnly={disabled}
+                value={sizes[size] ?? size}
+                onChange={(e) => setSizes({ ...sizes, [size]: e.target.value })}
+              />
+            </label>
+          )}
+          <label>
+            {p.hasSizes ? 'Остаток' : 'Всего'}
+            <input
+              aria-label={`Остаток ${p.sku} ${size}`}
+              type="number"
+              min="0"
+              max="99999"
+              required
+              readOnly={disabled}
+              value={n}
+              onChange={(e) => setStock({ ...stock, [size]: e.target.value })}
+            />
+          </label>
+        </div>
       ))}
-      <button disabled={disabled}>Сохранить остатки</button>
+      {error && <p role="alert">{error}</p>}
+      {sizeEdits.length > 0 && (
+        <p role="status">
+          {sizeEdits
+            .map(({ from, to }) => from + ' → ' + (to || '…'))
+            .join(', ')}
+        </p>
+      )}
+      <button disabled={disabled}>
+        {sizeEdits.length ? 'Сохранить размеры и остатки' : 'Сохранить остатки'}
+      </button>
+      {!p.hasSizes && (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => {
+            setError('');
+            setSplit([
+              { id: ++nextRow.current, size: '', quantity: String(total) },
+            ]);
+          }}
+        >
+          Разбить по размерам
+        </button>
+      )}
     </form>
   );
 }

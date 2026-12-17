@@ -243,7 +243,7 @@ test('мобильная админка реально публикует имп
     await expect(menu.locator('button').first()).toHaveText('Скрыть');
     await expect(unpublish).toHaveCount(1);
     await expect(
-      menu.getByText('Остатки и продажа', { exact: true }),
+      menu.getByText('Размеры и остатки', { exact: true }),
     ).toHaveCount(0);
     await expect(
       menu.getByText('Снять с публикации', { exact: true }),

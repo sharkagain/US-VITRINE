@@ -293,7 +293,7 @@ test('сотрудник добавляет, редактирует товар, 
     .getByLabel('Дополнительные действия: КОМПЛЕКТ ОДЕЖДЫ')
     .click();
   await page
-    .getByRole('button', { name: 'Остатки и продажа', exact: true })
+    .getByRole('button', { name: 'Размеры и остатки', exact: true })
     .click();
   await page.getByLabel(`Остаток ${sku} M`, { exact: true }).fill('2');
   await page
@@ -370,12 +370,22 @@ test('сотрудник добавляет, редактирует товар, 
     .click();
   await page.getByRole('button', { name: 'Управление магазином' }).click();
   await page.getByLabel('Поиск в админ-панели').fill(sku);
-  await page.getByLabel('Дополнительные действия: КОМПЛЕКТ ОДЕЖДЫ').click();
-  page.once('dialog', (dialog) => dialog.dismiss());
-  await page.getByRole('button', { name: 'Удалить', exact: true }).click();
+  // Telegram may suppress native confirmation. The in-app prompt must still work.
+  await page.evaluate(() => (window.confirm = () => false));
+  const menu = page.getByLabel('Дополнительные действия: КОМПЛЕКТ ОДЕЖДЫ');
+  const remove = page.getByRole('button', { name: 'Удалить', exact: true });
+  await menu.click();
+  await remove.click();
+  const archive = page.getByRole('alertdialog', {
+    name: 'Перенести товар в архив?',
+  });
+  await expect(archive).toBeVisible();
+  await archive.getByRole('button', { name: 'Отмена', exact: true }).click();
+  await expect(archive).toHaveCount(0);
   await expect(page.locator('.admin-card')).toHaveCount(1);
-  page.once('dialog', (dialog) => dialog.accept());
-  await page.getByRole('button', { name: 'Удалить', exact: true }).click();
+  await menu.click();
+  await remove.click();
+  await archive.getByRole('button', { name: 'В архив', exact: true }).click();
   await expect(
     page.getByText('Товар перенесён в архив', { exact: true }),
   ).toBeVisible();
@@ -707,33 +717,32 @@ test('после потери ответа и перезагрузки прод�
   expect(created.status()).toBe(201);
   const item = await created.json();
   const endpoint = '/api/admin/products/' + item.id + '/sale';
-  let postedKey = '';
-  await page.route(
-    '**' + endpoint,
-    async (route) => {
-      postedKey = route.request().postDataJSON().key;
-      const committed = await route.fetch();
-      expect(committed.status()).toBe(200);
-      await route.abort();
+  // Legacy pending attempts created before the sale button was removed remain recoverable.
+  const postedKey = 'faa1cde3-312c-4c72-82ed-681f3a527000';
+  const request = {
+    key: postedKey,
+    version: item.version,
+    size: 'M',
+    quantity: 1,
+  };
+  const committed = await page.request.post(endpoint, {
+    headers: { 'X-CSRF-Token': initial.csrfToken },
+    data: request,
+  });
+  expect(committed.status()).toBe(200);
+  await page.addInitScript(
+    (pending) => {
+      if (!sessionStorage.getItem('seedPendingSale')) {
+        localStorage.setItem(
+          'vitrina_pending_sale_v1:1001',
+          JSON.stringify(pending),
+        );
+        sessionStorage.setItem('seedPendingSale', '1');
+      }
     },
-    { times: 1 },
+    { id: item.id, sku: item.sku, submittedAt: Date.now(), request },
   );
   await page.goto('/#admin');
-  await page.getByLabel('Поиск в админ-панели').fill(item.sku);
-  await page
-    .locator('.admin-card')
-    .filter({ hasText: item.sku })
-    .locator('.admin-more summary')
-    .click();
-  await page
-    .getByRole('button', { name: 'Остатки и продажа', exact: true })
-    .click();
-  page.once('dialog', (dialog) => dialog.accept());
-  await page.getByRole('button', { name: 'Отметить продажу' }).click();
-  await expect.poll(() => postedKey).not.toBe('');
-  await expect(
-    page.getByText('Нет соединения с сервером. Проверьте сеть и повторите.'),
-  ).toBeVisible();
 
   const newSession = await authorize();
   expect(newSession.sessionToken).not.toBe(initial.sessionToken);
@@ -895,10 +904,8 @@ test('одновременная продажа не возвращает ост
   await page.getByLabel('Название', { exact: true }).fill('Куртка летняя');
   const save = page.getByRole('button', { name: 'Сохранить', exact: true });
   await save.click();
-  await page
-    .getByRole('button', { name: 'Оставить ввод и взять актуальные остатки' })
-    .click();
-  await save.click();
+  await expect(page.getByText('Товар сохранён', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Другой сотрудник обновил/i)).toHaveCount(0);
   await expect
     .poll(() => saved)
     .toMatchObject({ version: 2, name: 'КУРТКА ЛЕТНЯЯ', stock: { L: 0 } });

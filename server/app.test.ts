@@ -2120,3 +2120,93 @@ describe('Подготовка каталога', () => {
       expect(store.get(p.id)?.published).toBe(false);
   });
 });
+
+it('renames a local variant inline without merging stock or changing the Saby product identity', async () => {
+  const t = await setup();
+  const photo = (await upload(t.agent, t.csrf)).body.url as string;
+  const save = (id: string, version: number, to: string) =>
+    t.agent
+      .patch('/api/admin/products/' + id + '/stock')
+      .set('X-CSRF-Token', t.csrf)
+      .send({
+        version,
+        stock: { M: 2, L: 1 },
+        sizeRenames: [{ from: 'M', to }],
+      });
+  const p = t.store.write({ ...input(photo), stock: { M: 2, L: 1 } });
+  await save(p.id, p.version, 'l').expect(409);
+  expect(t.store.get(p.id)?.stock).toEqual({ M: 2, L: 1 });
+  await save(p.id, p.version, 'XL').expect(200);
+  expect(t.store.get(p.id)?.stock).toEqual({ XL: 2, L: 1 });
+  await save(p.id, p.version, 'XXL').expect(409);
+
+  t.saby.saveConfig({ ...t.saby.config(), inventoryMode: 'catalogue' });
+  const sbis = t.store.write({ ...input(photo), stock: { M: 2, L: 1 } });
+  t.store.db
+    .prepare('INSERT INTO saby_groups(key,product_id) VALUES(?,?)')
+    .run('external:inline-size-test', sbis.id);
+  await save(sbis.id, sbis.version, 'XXL').expect(200);
+  expect(t.saby.info(sbis.id)?.key).toBe('external:inline-size-test');
+  expect(
+    JSON.parse(t.store.setting('saby_local_' + sbis.id) ?? '{}').stock,
+  ).toEqual({ XXL: 2, L: 1 });
+  t.saby.saveConfig({ ...t.saby.config(), inventoryMode: 'warehouse' });
+  await t.agent
+    .patch('/api/admin/products/' + sbis.id + '/stock')
+    .set('X-CSRF-Token', t.csrf)
+    .send({
+      version: t.store.get(sbis.id)!.version,
+      stock: { XXL: 2, L: 1 },
+      sizeRenames: [{ from: 'XXL', to: '3XL' }],
+    })
+    .expect(409);
+  expect(t.store.get(sbis.id)?.stock).toEqual({ XXL: 2, L: 1 });
+});
+
+it('splits the original Saby local total into sizes without changing the source link or total', async () => {
+  const t = await setup();
+  t.saby.saveConfig({ ...t.saby.config(), inventoryMode: 'catalogue' });
+  const photo = (await upload(t.agent, t.csrf)).body.url as string;
+  const p = t.store.write({
+    ...input(photo),
+    stock: { [NO_SIZE]: 3 },
+    hasSizes: false,
+  });
+  t.store.db
+    .prepare('INSERT INTO saby_groups(key,product_id) VALUES(?,?)')
+    .run('external:inline-split-test', p.id);
+  const split = (
+    rows: { size: string; quantity: number }[],
+    modeVersion = t.store.get(p.id)!.version,
+  ) =>
+    t.agent
+      .patch('/api/admin/products/' + p.id + '/stock')
+      .set('X-CSRF-Token', t.csrf)
+      .send({
+        version: modeVersion,
+        stock: { [NO_SIZE]: 3 },
+        splitSizes: rows,
+      });
+  await split([{ size: 'M', quantity: 1 }]).expect(409);
+  await split([
+    { size: 'M', quantity: 1 },
+    { size: 'ｍ', quantity: 2 },
+  ]).expect(409);
+  expect(t.store.get(p.id)?.stock).toEqual({ [NO_SIZE]: 3 });
+  t.saby.saveConfig({ ...t.saby.config(), inventoryMode: 'warehouse' });
+  await split([{ size: 'M', quantity: 3 }]).expect(409);
+  t.saby.saveConfig({ ...t.saby.config(), inventoryMode: 'catalogue' });
+  await split([
+    { size: 'M', quantity: 1 },
+    { size: 'L', quantity: 2 },
+  ]).expect(200);
+  expect(t.store.get(p.id)).toMatchObject({
+    hasSizes: true,
+    stock: { M: 1, L: 2 },
+  });
+  expect(t.saby.info(p.id)?.key).toBe('external:inline-split-test');
+  expect(JSON.parse(t.store.setting('saby_local_' + p.id))).toMatchObject({
+    hasSizes: true,
+    stock: { M: 1, L: 2 },
+  });
+});
