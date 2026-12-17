@@ -95,5 +95,13 @@ test('галерея: карточка без фото, затем одна об
     'background-image',
     /radial-gradient/,
   );
+  await expect(page.locator('.photo-list .stone-photo').first()).toHaveCSS(
+    'background-color',
+    'rgb(22, 21, 20)',
+  );
+  await expect(page.locator('.admin-photo-preview').first()).toHaveCSS(
+    'background-color',
+    'rgb(22, 21, 20)',
+  );
   expect(batches).toBe(1);
 });

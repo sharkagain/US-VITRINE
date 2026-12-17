@@ -107,6 +107,9 @@
   border-radius: inherit;
   object-fit: contain;
 }
+.admin .admin-photo-preview:has(> .stone-photo) {
+  background: var(--product-photo-base);
+}
 .admin .admin-photo-preview > .stone-photo {
   display: block;
   width: 100%;

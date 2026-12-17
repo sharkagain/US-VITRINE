@@ -1,6 +1,7 @@
 /* The transparent cutout stays unchanged; every processed photo uses the
  * same graphite lighting as the approved catalog. */
 :root {
+  --product-photo-base: #161514;
   --product-photo-backdrop: radial-gradient(
     ellipse at 50% 52%,
     #8a888080 0%,
@@ -12,7 +13,7 @@
   display: block;
   max-width: 100%;
   border-radius: inherit;
-  background: var(--product-photo-backdrop);
+  background: var(--product-photo-backdrop) var(--product-photo-base);
   overflow: hidden;
   isolation: isolate;
 }

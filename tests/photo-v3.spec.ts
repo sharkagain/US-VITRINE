@@ -44,6 +44,10 @@ test('Графитовый фон показывает ту же вещь без
     expect.stringContaining('drop-shadow'),
     expect.stringContaining('radial-gradient'),
   ]);
+  await expect(cards.locator('.stone-photo')).toHaveCSS(
+    'background-color',
+    'rgba(0, 0, 0, 0)',
+  );
   await page.screenshot({ path: testInfo.outputPath('photo-grid.png') });
   await page
     .getByRole('button', { name: /Открыть Демо: пальто с обработкой/ })
@@ -61,6 +65,10 @@ test('Графитовый фон показывает ту же вещь без
     await processed.evaluate(
       (img) => getComputedStyle(img.parentElement!).backgroundImage,
     ),
+  );
+  await expect(page.locator('.gallery .stone-photo')).toHaveCSS(
+    'background-color',
+    'rgb(22, 21, 20)',
   );
   await page.screenshot({ path: testInfo.outputPath('photo-large.png') });
 });

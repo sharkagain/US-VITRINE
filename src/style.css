@@ -3125,6 +3125,9 @@ body:has(#root > header) {
 #collection .product-visual:has(.stone-photo) {
   isolation: isolate;
 }
+#collection .product-visual .image-button > .stone-photo {
+  background-color: transparent;
+}
 #collection .product-visual .favorite::before {
   background: #f2efe9de;
 }
