@@ -314,7 +314,8 @@ export function registerBackground(
             controller.signal,
           );
           if (warnings.some((warning) => maskReviewWarnings.has(warning))) {
-            if (original === image) store.setSetting('gap-review:' + image, '1');
+            if (original === image)
+              store.setSetting('gap-review:' + image, '1');
             throw new Error('Uncertain foreground');
           }
           const bounds = await detectForeground(output);

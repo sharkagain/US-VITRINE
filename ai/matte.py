@@ -1,5 +1,6 @@
 """Bounded-resolution, non-generative alpha refinement. Foreground RGB is never synthesized."""
 from collections import deque
+import logging
 import numpy as np
 from PIL import Image, ImageOps
 
@@ -277,7 +278,7 @@ def trim_gap_haze(alpha, gray, neutral=None):
     if neutral is not None:
         white &= neutral
     # Trace the outside through narrow bends. A seam or a cord breaks it.
-    passage = (gray > .84) | (alpha < .04)
+    passage = (gray > .78) | (alpha < .04)
     reach = passage[-1].copy()
     remove = np.zeros_like(white)
     channels = [[], []]
@@ -286,6 +287,8 @@ def trim_gap_haze(alpha, gray, neutral=None):
         next_row[1:] |= reach[:-1]
         next_row[:-1] |= reach[1:]
         reach = next_row & passage[y]
+        reach[1:] |= reach[:-1] & passage[y,1:]
+        reach[:-1] |= reach[1:] & passage[y,:-1]
         if not np.any(reach & white[y]):
             continue
         indices = np.flatnonzero(edge[y])
@@ -302,12 +305,28 @@ def trim_gap_haze(alpha, gray, neutral=None):
     # A confident model pixel needs stronger evidence: an open, curved
     # corridor, a second sleeve and a colour match to the studio exterior.
     # A straight light stripe cannot qualify even if it runs to a cuff.
-    if min(map(len, channels)) >= h*.085:
-        for rows in channels:
+    paths = []
+    for side in channels:
+        # Keep distinct runs apart (e.g. striped cuffs next to a sleeve).
+        tracks = []
+        for y,l,r in side:
+            match = next((t for t in reversed(tracks)
+                          if 0 < t[-1][0]-y <= max(3,h*.02)
+                          and abs(t[-1][1]+t[-1][2]-l-r) <= w*.055), None)
+            if match is None:
+                match = []
+                tracks.append(match)
+            match.append((y,l,r))
+        paths.append(max(tracks,key=len,default=[]))
+    if logging.getLogger(__name__).isEnabledFor(logging.DEBUG):
+        logging.getLogger(__name__).debug('sleeve channels %s, tracks %s',
+            list(map(len,channels)), [(len(p),p[0],p[-1]) for p in paths if p])
+    if min(map(len, paths)) >= h*.07:
+        for rows in paths:
             if len(rows) < h*.135 or rows[0][0] < h*.62:
                 continue
             centers = np.array([(l+r)/2 for y,l,r in rows])
-            if np.ptp(centers) < w*.026 or np.max(np.abs(np.diff(centers))) > w*.055:
+            if np.ptp(centers) < w*.026:
                 continue
             for y,l,r in rows:
                 remove[y,l:r] |= white[y,l:r] & (gray[y,l:r] > .96)

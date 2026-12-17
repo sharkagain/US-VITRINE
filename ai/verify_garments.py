@@ -1,4 +1,5 @@
 """Offline integration check. Run with the pinned weights and repository photos."""
+import logging
 from pathlib import Path
 from io import BytesIO
 from PIL import Image
@@ -28,6 +29,8 @@ def check(name, points):
         raise AssertionError(', '.join(errors))
 
 if __name__ == '__main__':
+    logging.basicConfig(level=logging.INFO)
+    logging.getLogger('matte').setLevel(logging.DEBUG)
     service.session = service.load_model()
     # Real cuff, torso and open background on each side, in source pixels.
     check('shirt.jpg', [(130,705,False),(564,730,False),(64,684,True),

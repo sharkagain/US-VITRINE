@@ -8,6 +8,13 @@ import type { Store } from './database';
 
 const base = '/api/admin/saby-photo-runs';
 const maxProducts = 500;
+// These record successful alpha corrections. Unknown warnings still block
+// automatic substitution, as do missing metadata and unrelated originals.
+const maskCorrections = new Set([
+  'open_backdrop_cleared',
+  'sleeve_haze_cleared',
+  'sleeve_gap_cleared',
+]);
 const mediaPath = /^\/uploads\/[a-f0-9-]{1,70}\.webp$/;
 const photos = z.array(z.string().regex(mediaPath)).min(1).max(8);
 const idSchema = z.string().min(1).max(128);
@@ -108,7 +115,7 @@ export function registerSabyPhotoRuns(
       const source = original(before);
       return (
         Array.isArray(flags) &&
-        flags.length === 0 &&
+        flags.every((flag) => maskCorrections.has(flag)) &&
         !!source &&
         original(after) === source
       );

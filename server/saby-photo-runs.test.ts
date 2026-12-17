@@ -54,7 +54,7 @@ it('owner handles existing Saby galleries only, restores from a durable revision
         .prepare('INSERT INTO photo_processing VALUES(?,0,?)')
         .run(variant, JSON.stringify(warnings));
     };
-    addVariant(clean, one, []);
+    addVariant(clean, one, ['sleeve_gap_cleared', 'sleeve_haze_cleared']);
     addVariant(bad, two, ['mask_review_required']);
     addVariant(wrong, three, []);
     for (const [i, url] of [one, two, three].entries())
