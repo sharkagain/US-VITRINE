@@ -85,11 +85,13 @@ export async function renderCentered(
   bounds: PhotoBounds,
   height: number,
 ) {
+  // Pass the resized RGBA pixels directly to the compositor instead of
+  // encoding and decoding an intermediate lossless WebP.
   const cut = await sharp(mask, inputOptions)
     .extract(bounds)
     .resize({ height, kernel: 'lanczos3' })
     .ensureAlpha()
-    .webp({ lossless: true, effort: 2 })
+    .raw()
     .toBuffer({ resolveWithObject: true });
   return sharp({
     create: { width: side, height: side, channels: 4, background: '#00000000' },
@@ -97,6 +99,7 @@ export async function renderCentered(
     .composite([
       {
         input: cut.data,
+        raw: { width: cut.info.width, height: cut.info.height, channels: 4 },
         left: Math.floor((side - cut.info.width) / 2),
         top: Math.floor((side - cut.info.height) / 2),
       },

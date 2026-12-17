@@ -328,3 +328,19 @@ export function suggestCategory(name: string, folder = '', remembered = '') {
   const section = normalizedFolder(folder);
   return remembered || detectCategory(name) || section || unknownCategory;
 }
+
+// Never use a closed silhouette to fill holes in sandals, open shoes or apparel.
+export function isClosedSneaker(name: string, category: string) {
+  const section = normalizedFolder(category);
+  const detected = detectCategory(name);
+  if (
+    /(?:босонож|сандал|шл[её]п|сабо|сланц|crocs|sandals?|slides?|clogs?|open toe|cut[- ]out|mesh|сетчат|прозрачн)/iu.test(
+      name,
+    )
+  )
+    return false;
+  const closed = (kind?: string) => kind === 'Кроссовки' || kind === 'Кеды';
+  if (detected && !closed(detected) && detected !== 'Обувь') return false;
+  if (section && section !== 'Обувь') return closed(section);
+  return closed(detected);
+}

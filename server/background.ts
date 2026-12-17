@@ -14,6 +14,7 @@ import {
   type PhotoProgress,
 } from '../shared/photo';
 import { editAlpha } from './photo-edits';
+import { isClosedSneaker } from '../shared/merchandise';
 import { checkedMask, inspectCutout } from './cutout';
 import {
   detectForeground,
@@ -137,7 +138,13 @@ export function registerBackground(
     legacyHeaders: false,
     message: { error: 'Слишком много обработок. Повторите через минуту.' },
   });
-  async function infer(original: string, cleanup: number, signal: AbortSignal) {
+  async function infer(
+    original: string,
+    cleanup: number,
+    signal: AbortSignal,
+    editor = false,
+    footwear = false,
+  ) {
     if (!url || !enabled()) throw new Error('Processor unavailable');
     const input = await readFile(filename(original));
     if (input.length > 16 * 1024 * 1024) throw new Error('File limit');
@@ -148,6 +155,7 @@ export function registerBackground(
         headers: {
           'Content-Type': 'image/webp',
           'X-Edge-Cleanup': String(cleanup),
+          ...(footwear ? { 'X-Product-Kind': 'footwear' } : {}),
         },
         body: new Uint8Array(input),
         signal: deadline,
@@ -180,7 +188,7 @@ export function registerBackground(
       .split(',')
       .filter((v) => /^[a-z_]{1,60}$/.test(v))
       .slice(0, 8);
-    const output = await checkedMask(Buffer.concat(chunks), warnings);
+    const output = await checkedMask(Buffer.concat(chunks), warnings, editor);
     return { output, warnings };
   }
   if (batch)
@@ -255,6 +263,7 @@ export function registerBackground(
     images: string[],
     req: Request,
     signal: AbortSignal,
+    footwear = false,
   ) {
     const results: { image: string; url?: string }[] = [];
     for (const image of images) {
@@ -266,7 +275,10 @@ export function registerBackground(
         if (original !== image && /-a5\.webp$/.test(image)) {
           const meta = await sharp(filename(image)).metadata();
           if (meta.hasAlpha && meta.width === 1200 && meta.height === 1200) {
-            const check = await inspectCutout(await readFile(filename(image)));
+            const check = await inspectCutout(
+              await readFile(filename(image)),
+              true,
+            );
             if (!check.review) {
               const url = check.changed
                 ? (
@@ -289,7 +301,13 @@ export function registerBackground(
         // Keep the segmentation conservative: the photo should not lose
         // fine parts simply to remove a faint edge or shadow.
         const cleanup = 0.2;
-        const { output, warnings } = await infer(original, cleanup, signal);
+        const { output, warnings } = await infer(
+          original,
+          cleanup,
+          signal,
+          true,
+          footwear,
+        );
         if (warnings.some((warning) => maskReviewWarnings.has(warning))) {
           if (original === image) store.setSetting('gap-review:' + image, '1');
           throw new Error('Uncertain foreground');
@@ -390,6 +408,7 @@ export function registerBackground(
               [...new Set(previous.images)],
               req,
               signal,
+              isClosedSneaker(previous.name, previous.category),
             );
             if (!store.db.isOpen) return;
             const replacements = new Map(
@@ -441,8 +460,9 @@ export function registerBackground(
   // only the final transparent square. ProductImage applies the graphite
   // backdrop to the centered variant in admin and storefront.
   app.post('/api/admin/images/editor-batch', limiter, async (req, res) => {
-    const { images } = z
+    const { images, footwear } = z
       .object({
+        footwear: z.boolean().optional(),
         images: z
           .array(imagePath.or(z.string().regex(/^\/images\/[a-zA-Z0-9._-]+$/)))
           .max(galleryPhotoLimit)
@@ -463,7 +483,12 @@ export function registerBackground(
     };
     res.on('close', cancel);
     try {
-      const results = await processImages(images, req, controller.signal);
+      const results = await processImages(
+        images,
+        req,
+        controller.signal,
+        footwear,
+      );
       if (!res.destroyed) res.status(201).json({ results });
     } finally {
       busy = false;

@@ -4,6 +4,7 @@ humanfriendly==10.1
 mpmath==1.3.0
 numpy==2.3.5
 onnxruntime==1.23.2
+opencv-python-headless==5.1.0.95
 packaging==26.4
 pillow==12.1.0
 protobuf==7.37.0
