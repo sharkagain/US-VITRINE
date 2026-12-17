@@ -69,28 +69,38 @@ test('publish all photographed matches beyond first page with explicit confirmat
     });
   });
   await page.goto('/#admin');
+  await expect(page.locator('.admin-quick-actions button')).toHaveCount(1);
+  await expect(
+    page.getByRole('button', { name: /^Опубликовать (из списка|по фильтрам)/ }),
+  ).toHaveCount(0);
   const filter = page.getByRole('button', { name: /^С фото/ });
   await filter.click();
-  const top = page.getByRole('button', { name: /^Опубликовать по фильтрам/ });
-  await expect(top).toContainText('66 из 69');
-  await top.click();
+  await expect(
+    page.getByRole('button', { name: /^Опубликовать (из списка|по фильтрам)/ }),
+  ).toHaveCount(0);
+  await expect(page.locator('.admin-quick-actions button')).toHaveCount(1);
   const confirm = page.getByRole('group', {
     name: 'Подтверждение массового действия',
   });
-  await expect(confirm).toContainText('текущие фильтры: с фото');
-  await expect(confirm).toContainText('Готовы: 66 из 69. Пропустим: 3.');
-  await confirm.getByRole('button', { name: 'Отмена действия' }).click();
-  expect(actual).toBeUndefined();
+  const selectedPublish = page.getByRole('button', {
+    name: 'Опубликовать выбранные',
+    exact: true,
+  });
+  await expect(selectedPublish).toHaveCount(0);
   await page
     .getByRole('button', { name: 'Выбрать товары', exact: true })
     .click();
   await expect(page.locator('.product-admin-card')).toHaveCount(60);
+  await expect(selectedPublish).toBeDisabled();
   await page.getByRole('button', { name: /^Выбрать всё/ }).click();
   await expect(page.getByText('Выбрано: 69', { exact: true })).toBeVisible();
   await page
     .getByRole('button', { name: 'Опубликовать выбранные', exact: true })
     .click();
   await expect(confirm).toContainText('Готовы: 66 из 69. Пропустим: 3.');
+  await confirm.getByRole('button', { name: 'Отмена действия' }).click();
+  expect(actual).toBeUndefined();
+  await selectedPublish.click();
   expect(actual).toBeUndefined();
   await confirm.getByRole('button', { name: 'Подтвердить публикацию' }).click();
   await expect(page.getByText(/Опубликовано: 65 · Пропущено: 4/)).toBeVisible();

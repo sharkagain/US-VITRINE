@@ -339,7 +339,6 @@ html[data-keyboard-open='true']
   font-size: clamp(11px, 3.3vw, 14px);
   line-height: 1.24;
 }
-.admin .admin-quick-actions,
 .admin .quick-identity,
 .admin .quick-optional,
 .admin .row.quick-prices,
@@ -350,21 +349,19 @@ html[data-keyboard-open='true']
   margin: 0 0 12px;
 }
 .admin .admin-quick-actions {
-  grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0 0 12px;
 }
 .admin .admin-quick-actions button {
   margin: 0;
   min-width: 0;
   min-height: 46px;
-  padding: 8px 4px;
+  padding: 8px 12px;
   line-height: 1.28;
   font-size: clamp(12px, 3.45vw, 15px);
   white-space: normal;
   overflow-wrap: anywhere;
-}
-.admin .admin-quick-actions button span {
-  font-variant-numeric: tabular-nums;
-  font-weight: 700;
 }
 .admin .admin-bulk.is-compact {
   grid-template-columns: minmax(0, 1fr);
@@ -590,9 +587,6 @@ html[data-keyboard-open='true']
 }
 .admin .admin-catalog-filter-grid button span {
   font-variant-numeric: tabular-nums;
-}
-.admin .admin-quick-actions button span {
-  white-space: nowrap;
 }
 
 .admin .admin-archive-dialog {

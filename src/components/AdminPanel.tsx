@@ -961,21 +961,6 @@ export function AdminPanel({
   const picked = list.filter((p) => selectedIds.has(p.id));
   const publishReason = (p: Product) =>
     p.published ? 'уже на витрине' : problem(p);
-  const filterScope = [
-    photoFilter === 'with'
-      ? 'с фото'
-      : photoFilter === 'without'
-        ? 'без фото'
-        : '',
-    unspecifiedStockOnly ? 'не указан остаток' : '',
-    search.trim() ? `поиск «${search.trim()}»` : '',
-  ]
-    .filter(Boolean)
-    .join(', ');
-  const primaryPublishLabel = filterScope
-    ? 'Опубликовать по фильтрам'
-    : 'Опубликовать из списка';
-  const filterReady = list.filter((p) => !publishReason(p)).length;
   const active = data.products.filter((p) => !p.archivedAt);
   const toggleProductPublication = (p: Product) => {
     const issue =
@@ -1775,25 +1760,6 @@ export function AdminPanel({
                   <button className="primary" onClick={() => open()}>
                     Добавить товар
                   </button>
-                  {!publishedView && (
-                    <button
-                      disabled={loading || !list.length}
-                      onClick={() =>
-                        prepareBulk(
-                          'publish',
-                          list,
-                          filterScope
-                            ? 'текущие фильтры: ' + filterScope
-                            : 'текущий список без фильтров',
-                        )
-                      }
-                    >
-                      {primaryPublishLabel}{' '}
-                      <span>
-                        · готовы: {filterReady} из {list.length}
-                      </span>
-                    </button>
-                  )}
                 </div>
               )}
 

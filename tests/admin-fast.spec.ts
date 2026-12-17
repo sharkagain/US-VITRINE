@@ -196,7 +196,11 @@ for (const width of [320, 393]) {
       );
       await admin.getByRole('button', { name: 'Отмена', exact: true }).click();
       await admin
-        .getByRole('button', { name: /^Опубликовать из списка/ })
+        .getByRole('button', { name: 'Выбрать товары', exact: true })
+        .click();
+      await admin.getByRole('button', { name: /^Выбрать всё/ }).click();
+      await admin
+        .getByRole('button', { name: 'Опубликовать выбранные', exact: true })
         .click();
       await admin
         .getByRole('button', { name: 'Подтвердить публикацию' })

@@ -284,7 +284,11 @@ test('мобильная админка реально публикует имп
       price: 24990.75,
     });
     await page
-      .getByRole('button', { name: /^Опубликовать (из списка|по фильтрам)/ })
+      .getByRole('button', { name: 'Выбрать товары', exact: true })
+      .click();
+    await page.getByRole('button', { name: /^Выбрать всё/ }).click();
+    await page
+      .getByRole('button', { name: 'Опубликовать выбранные', exact: true })
       .click();
     await page
       .getByRole('button', { name: 'Подтвердить публикацию', exact: true })

@@ -104,7 +104,13 @@ test('локальное наличие из редактора и массов�
   await page.getByLabel('Количество', { exact: true }).fill('1');
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
   await expect(page.getByText('Товар сохранён', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: /Опубликовать по фильтрам/ }).click();
+  await page
+    .getByRole('button', { name: 'Выбрать товары', exact: true })
+    .click();
+  await page.getByRole('button', { name: /^Выбрать всё/ }).click();
+  await page
+    .getByRole('button', { name: 'Опубликовать выбранные', exact: true })
+    .click();
   await expect(page.getByText('Опубликовать 1 товар?')).toBeVisible();
   await expect(page.getByText('Готовы: 1 из 1. Пропустим: 0.')).toBeVisible();
   await page
@@ -112,9 +118,6 @@ test('локальное наличие из редактора и массов�
     .click();
   await page.getByRole('button', { name: /^Без фото/ }).click();
   await expect(page.locator('.product-admin-card')).toHaveCount(1);
-  await page
-    .getByRole('button', { name: 'Выбрать товары', exact: true })
-    .click();
   await page.getByRole('button', { name: /^Выбрать всё/ }).click();
   await expect(page.getByLabel('Выбрать US-TESTMISSING')).toBeChecked();
   await page
