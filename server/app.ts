@@ -520,7 +520,9 @@ export function createApp(config: Config) {
     });
   });
   app.use('/api/admin', staff);
-  mountStoreRoutes(app, store, config, ownerOnly);
+  mountStoreRoutes(app, store, config, ownerOnly, (id) =>
+    Boolean(saby.info(id)),
+  );
   app.use('/api/admin/saby', ownerOnly);
   app.use('/api/admin/analytics', ownerOnly);
   registerAnalytics(app, {

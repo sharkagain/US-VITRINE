@@ -117,14 +117,9 @@ test('повреждённое хранилище и недоступное из
   ).toBeVisible();
   await expect(page.getByText('Гостевой режим')).toHaveCount(0);
   await page
-    .getByRole('button', {
-      name: 'Воронеж, Проспект Революции, 38',
-      exact: true,
-    })
+    .getByRole('button', { name: 'Построить маршрут', exact: true })
     .click();
-  await expect(page.getByRole('dialog', { name: 'US?' })).toContainText(
-    'Проспект Революции, 38',
-  );
+  await expect(page.getByRole('link', { name: '2ГИС' })).toBeVisible();
 });
 
 test('аксессуар без размера: фильтр, избранное, корзина и сохранение', async ({

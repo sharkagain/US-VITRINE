@@ -18,6 +18,7 @@ import {
 import { telegram, haptic, isManagerConfigured, useTelegram } from './platform';
 import { readSaved, validCart, validFavorites, save } from './storage';
 import { ProductImage } from './components/ProductImage';
+import { SaleHero, saleHeroEligible } from './components/SaleHero';
 import { FilterDialog } from './components/FilterDialog';
 import { AddressSheet } from './components/AddressSheet';
 import { DEFAULT_STORE } from '../shared/store';
@@ -374,6 +375,22 @@ function App() {
     Number(!!sizeFilter) +
     Number(price !== null) +
     Number(sort !== 'edit');
+  const featuredSale =
+    view === 'Каталог' &&
+    mode === 'commercial' &&
+    loadedMode === mode &&
+    status === 'ready' &&
+    !query.trim() &&
+    effectiveCategory === 'Всё' &&
+    filterCount === 0 &&
+    store.saleProductId
+      ? filtered.find(
+          (p) => p.id === store.saleProductId && saleHeroEligible(p),
+        )
+      : undefined;
+  const gridProducts = featuredSale
+    ? filtered.filter((p) => p.id !== featuredSale.id)
+    : filtered;
   useEffect(() => {
     if (
       view === 'Каталог' &&
@@ -680,6 +697,12 @@ function App() {
                 </div>
               </>
             )}
+            {featuredSale && (
+              <SaleHero
+                product={featuredSale}
+                onOpen={() => open(featuredSale)}
+              />
+            )}
             <div className="product-grid" aria-busy={status === 'loading'}>
               {status === 'loading' &&
                 !products.length &&
@@ -694,7 +717,7 @@ function App() {
                     <div className="skeleton-line short" />
                   </div>
                 ))}
-              {filtered.map((p, index) => {
+              {gridProducts.map((p, index) => {
                 const shownSizes =
                   p.availability === 'sold_out'
                     ? 'Нет в наличии'

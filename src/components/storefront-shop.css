@@ -92,3 +92,215 @@
   font-size: 14px;
   font-weight: 650;
 }
+
+.shop-ink {
+  --shop-silver: #c5c3ba;
+  --shop-edge: #353432;
+  display: grid;
+  gap: 12px;
+}
+.shop-visit {
+  overflow: hidden;
+  border: 1px solid var(--shop-edge);
+  border-radius: 20px;
+  background: linear-gradient(126deg, #30302d, #1d1c1b 77%);
+  box-shadow:
+    inset 0 -1px 0 #cbbaa44d,
+    0 15px 26px -23px #eee0cf6b;
+}
+.shop-visit-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 14px;
+  text-align: left;
+}
+.shop-visit-row + .shop-visit-row {
+  border-top: 1px solid #ffffff15;
+}
+.shop-visit-row > svg {
+  flex: none;
+  color: var(--shop-silver);
+}
+.storefront-info .shop-location h1 {
+  margin: 0;
+  color: #f2f0eb;
+  font-size: clamp(17px, 5vw, 23px);
+  line-height: 1.17;
+  overflow-wrap: anywhere;
+}
+.shop-location {
+  min-height: 66px;
+}
+.shop-location small {
+  display: block;
+  margin-top: 4px;
+  color: #bcb9b1;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.shop-hours {
+  font-size: 13px;
+}
+.shop-hours strong {
+  margin-inline-start: auto;
+  text-align: right;
+}
+.shop-route {
+  color: #e2d4b8;
+  font-size: 14px;
+  font-weight: 650;
+}
+.shop-route .shop-route-chevron {
+  margin-inline-start: auto;
+  transition: transform 170ms ease-out;
+}
+.shop-route[aria-expanded='true'] .shop-route-chevron {
+  transform: rotate(90deg);
+}
+.shop-map-providers:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 0 12px 12px;
+  gap: 7px;
+  animation: shop-reveal 170ms ease-out both;
+}
+.shop-map-providers a {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  padding: 6px 9px;
+  text-decoration: none;
+  color: #eeebe3;
+  background: #f6f2e710;
+  border: 1px solid #ffffff26;
+  border-radius: 12px;
+  font-size: 12px;
+}
+.shop-ink-about {
+  isolation: isolate;
+  position: relative;
+  min-height: 122px;
+  overflow: hidden;
+  padding: 15px 13px;
+  border-radius: 18px;
+  background: linear-gradient(120deg, #c2bfb4, #96948b);
+  color: #171715;
+}
+.shop-ink-about h2 {
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+}
+.storefront-info .shop-ink-about p {
+  max-width: 62%;
+  margin: 7px 0 0;
+  color: inherit;
+  font-size: clamp(17px, 5vw, 22px);
+  font-weight: 740;
+  line-height: 1.08;
+  overflow-wrap: anywhere;
+}
+.shop-ink-sign {
+  position: absolute;
+  z-index: -1;
+  right: 4%;
+  top: 50%;
+  color: #252421;
+  font-size: clamp(39px, 17vw, 76px);
+  font-weight: 850;
+  letter-spacing: -0.08em;
+  line-height: 1;
+  transform: translateY(-42%) rotate(-12deg);
+  animation: shop-mark-in 400ms ease-out both;
+}
+.shop-ink-sign::before {
+  content: '';
+  position: absolute;
+  inset: -5% -8% -9%;
+  border: 1px solid #29282155;
+  border-radius: 50%;
+  transform: rotate(-8deg);
+}
+.shop-ink-services {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+  padding: 3px 1px;
+}
+.shop-ink-services > div {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  align-items: start;
+}
+.shop-ink-services svg {
+  flex: none;
+  color: var(--shop-silver);
+}
+.shop-ink-services h2 {
+  font-size: 13px;
+  font-weight: 680;
+}
+.storefront-info .shop-ink-services p {
+  font-size: 12px;
+  margin: 2px 0 0;
+}
+.shop-ink .shop-socials {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.shop-ink .shop-socials a {
+  justify-content: space-between;
+  border-color: var(--shop-edge);
+  border-radius: 12px;
+}
+.shop-ink .special-order-cta {
+  display: block;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 14px 12px 5px;
+  text-align: left;
+  border: 1px solid var(--shop-edge);
+  background: #171716d9;
+}
+.shop-ink .special-order-cta button {
+  margin-top: 6px;
+  padding: 0;
+  color: #e2d4b8;
+}
+@keyframes shop-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes shop-mark-in {
+  from {
+    transform: translateY(-42%) rotate(-18deg);
+  }
+  to {
+    transform: translateY(-42%) rotate(-12deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shop-ink-sign,
+  .shop-map-providers:not([hidden]) {
+    animation: none;
+  }
+  .shop-route-chevron {
+    transition: none;
+  }
+}

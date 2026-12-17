@@ -3083,3 +3083,84 @@ header {
     transform: scale(1.075);
   }
 }
+
+/* Ink storefront: keep the current controls; only the buyer canvas and
+ * alpha-backed photos use the new palette. Staff screens remain unchanged. */
+:root:has(#root > header) {
+  background: #070707;
+}
+body:has(#root > header) {
+  background:
+    radial-gradient(ellipse at 86% 13%, #23221f 0, transparent 47%),
+    radial-gradient(ellipse at 15% 43%, #151513 0, transparent 45%),
+    linear-gradient(#0e0e0d, #070707 64%);
+  background-attachment: fixed;
+}
+#root > header,
+#root > main:not(.admin-screen) {
+  background: transparent;
+}
+#root > header .wordmark,
+#root > header .wordmark span {
+  color: #f3f1ed;
+}
+#root > .bottom-nav {
+  background: #171716;
+  border-color: #3a3834;
+}
+#root > .bottom-nav button {
+  color: #c6c3bd;
+}
+#root > .bottom-nav button.active {
+  background: #393731;
+  color: #fff;
+}
+#collection .toolbar,
+#collection .category-row button:not(.selected) {
+  background: #22211f;
+  color: #c8c4bb;
+}
+#collection .category-row button.selected {
+  background: #e2ded6;
+  color: #181715;
+}
+#collection .product-visual:has(.stone-photo),
+#collection .product-visual:has(.stone-photo) .image-button {
+  background: transparent;
+}
+#collection .product-visual:has(.stone-photo) {
+  isolation: isolate;
+}
+#collection .product-visual .image-button > .stone-photo {
+  background: radial-gradient(
+    ellipse at 50% 52%,
+    #8a888080 0%,
+    #55534e6b 36%,
+    #1a191900 72%
+  );
+}
+#collection .product-visual .stone-photo .surface-stone {
+  filter: drop-shadow(0 3px 4px #0005);
+}
+#collection .product-visual .favorite::before {
+  background: #f2efe9de;
+}
+.storefront-info:has(.shop-ink) {
+  position: relative;
+  isolation: isolate;
+}
+.storefront-info:has(.shop-ink)::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 2px;
+  height: 235px;
+  z-index: -1;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    148deg,
+    transparent 0 26px,
+    #b6ada31c 27px 30px,
+    transparent 31px 48px
+  );
+  mask-image: radial-gradient(ellipse at 29% 92%, #000 0, transparent 66%);
+}

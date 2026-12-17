@@ -2,7 +2,7 @@ import type { Express, RequestHandler } from 'express';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import type { User } from '../shared/types';
+import type { Product, User } from '../shared/types';
 import { z } from 'zod';
 import type { Store } from './database';
 import {
@@ -67,6 +67,7 @@ const collectionInput = z
 
 const settingsKey = 'store_v3';
 const collectionsKey = 'collections_v3';
+const saleKey = 'featured_sale_v1';
 function jsonValue<T>(store: Store, key: string, fallback: T): T {
   try {
     return JSON.parse(store.setting(key)) as T;
@@ -81,8 +82,37 @@ function settingsState(store: Store) {
     { value: {}, version: 0 },
   );
 }
+function saleState(store: Store) {
+  return jsonValue<{ productId: string | null; version: number }>(
+    store,
+    saleKey,
+    { productId: null, version: 0 },
+  );
+}
+function canFeature(p: Product | undefined): p is Product {
+  return Boolean(
+    p?.published &&
+    !p.archivedAt &&
+    !p.isDemo &&
+    p.availability === 'available' &&
+    p.images.length,
+  );
+}
+function hasSalePrice(p: Product) {
+  return (
+    Number.isFinite(p.price) &&
+    p.price > 0 &&
+    Number.isFinite(p.oldPrice) &&
+    p.oldPrice! > p.price
+  );
+}
 export function readStoreSettings(store: Store) {
-  return normalizeStoreSettings(settingsState(store).value);
+  const { productId } = saleState(store);
+  const p = productId ? store.get(productId) : undefined;
+  return {
+    ...normalizeStoreSettings(settingsState(store).value),
+    saleProductId: canFeature(p) && hasSalePrice(p) ? p.id : undefined,
+  };
 }
 function getCollections(store: Store) {
   return jsonValue<StoreCollection[]>(store, collectionsKey, []);
@@ -118,6 +148,7 @@ export function mountStoreRoutes(
   store: Store,
   config: { publicUrl: string },
   ownerOnly: RequestHandler,
+  priceLocked: (id: string) => boolean = () => false,
 ) {
   app.get('/api/collections/:id', (req, res) => {
     const collection = getPublicCollection(store, req.params.id);
@@ -163,6 +194,99 @@ export function mountStoreRoutes(
     return res
       .type('html')
       .send(html.replace('</head>', () => head + '</head>'));
+  });
+  const saleProducts = () =>
+    store
+      .list()
+      .filter(canFeature)
+      .map((p) => ({
+        id: p.id,
+        sku: p.sku,
+        name: p.name,
+        price: p.price,
+        oldPrice: p.oldPrice,
+        version: p.version,
+        priceLocked: priceLocked(p.id),
+      }));
+  const adminSale = '/api/admin/store/sale';
+  app.get(adminSale, ownerOnly, (_req, res) => {
+    res.json({ ...saleState(store), products: saleProducts() });
+  });
+  const featuredInput = z.union([
+    z
+      .object({ productId: z.null(), version: z.number().int().min(0) })
+      .strict(),
+    z
+      .object({
+        productId: z.string().min(1).max(160),
+        version: z.number().int().min(0),
+        productVersion: z.number().int().min(1),
+        price: z.number().finite().min(1).max(100000000).optional(),
+        oldPrice: z.number().finite().min(1).max(100000000).optional(),
+      })
+      .strict(),
+  ]);
+  app.put(adminSale, ownerOnly, (req, res) => {
+    const input = featuredInput.parse(req.body);
+    const actor = (req as typeof req & { identity?: { user: User } }).identity
+      ?.user;
+    const fail = (status: number, message: string): never => {
+      throw Object.assign(new Error(message), { status });
+    };
+    try {
+      const result = store.transaction(() => {
+        if (input.version !== saleState(store).version)
+          fail(
+            409,
+            'Настройка скидки уже изменилась. Откройте настройки заново.',
+          );
+        if (input.productId !== null) {
+          const p = store.get(input.productId);
+          if (!canFeature(p))
+            return fail(
+              400,
+              'Выберите опубликованный товар в наличии с фотографией.',
+            );
+          if (p.version !== input.productVersion)
+            fail(409, 'Карточка уже изменилась. Откройте настройки заново.');
+          const locked = priceLocked(p.id);
+          const price = input.price ?? p.price;
+          const oldPrice = input.oldPrice ?? p.oldPrice;
+          const changed = price !== p.price || oldPrice !== p.oldPrice;
+          if (locked && changed)
+            fail(409, 'Цена из СБИС. Сначала измените её в СБИС.');
+          if (!hasSalePrice({ ...p, price, oldPrice }))
+            fail(400, 'Старая цена должна быть выше актуальной.');
+          if (changed) {
+            if (
+              (price !== p.price && !Number.isInteger(price)) ||
+              (oldPrice !== p.oldPrice && !Number.isInteger(oldPrice))
+            )
+              fail(400, 'Укажите новые цены в целых рублях.');
+            store.write({ ...p, price, oldPrice }, p.id, p.version);
+            if (actor) store.audit(actor, 'price', p.id, p);
+          }
+        }
+        const next = { productId: input.productId, version: input.version + 1 };
+        store.setSetting(saleKey, JSON.stringify(next));
+        if (actor)
+          store.audit(
+            actor,
+            'store-featured-sale',
+            input.productId ?? 'disabled',
+          );
+        return next;
+      });
+      return res.json({ ...result, products: saleProducts() });
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        'status' in error &&
+        typeof error.status === 'number'
+      )
+        return res.status(error.status).json({ error: error.message });
+      throw error;
+    }
   });
   app.get('/api/admin/store', ownerOnly, (_req, res) => {
     const state = settingsState(store);

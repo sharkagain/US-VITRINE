@@ -1,6 +1,7 @@
 import './StoreV3.css';
 import React, { useEffect, useState } from 'react';
 import { api } from '../api';
+import { StoreSaleAdmin } from './StoreSaleAdmin';
 import type { Product, Session } from '../../shared/types';
 import type { StoreSettings } from '../../shared/store';
 
@@ -73,6 +74,7 @@ export function StoreAdmin({ session }: { session: Session }) {
     setState({ ...state, value: { ...value, ...next } });
   return (
     <section aria-label="Настройки магазина" className="store-admin">
+      <StoreSaleAdmin />
       <details>
         <summary>О магазине и контакты</summary>
         <form

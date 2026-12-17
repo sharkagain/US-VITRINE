@@ -302,7 +302,7 @@ test('ряд размеров 40–44 у Court Low не распадается �
   }
 });
 
-test('магазин: адрес, сетка 2×2 и заказ только при настоящем промахе поиска', async ({
+test('магазин: часы, маршрут на месте и заказ только при настоящем промахе поиска', async ({
   page,
 }, testInfo) => {
   test.skip(testInfo.project.name !== 'mobile');
@@ -359,31 +359,19 @@ test('магазин: адрес, сетка 2×2 и заказ только п�
   await expect(
     page.getByRole('heading', { name: 'Магазин US?', exact: true }),
   ).toHaveCount(0);
-  const items = page.locator('.shop-info-grid h2');
-  await expect(items).toHaveText([
-    'Часы работы',
-    'О магазине',
-    'Доставка',
-    'Оплата',
-  ]);
-  const boxes = await Promise.all(
-    (await items.all()).map((item) => item.boundingBox()),
-  );
-  expect(boxes[0]!.x).toBeLessThan(boxes[1]!.x);
-  expect(Math.abs(boxes[0]!.y - boxes[1]!.y)).toBeLessThan(1);
-  expect(Math.abs(boxes[2]!.y - boxes[3]!.y)).toBeLessThan(1);
-  expect(boxes[2]!.x).toBe(boxes[0]!.x);
-  expect(boxes[3]!.x).toBe(boxes[1]!.x);
-  expect(boxes[2]!.y).toBeGreaterThan(boxes[0]!.y);
+  await expect(page.getByText('11:00–20:00', { exact: true })).toBeVisible();
+  for (const title of ['О магазине', 'Доставка', 'Оплата'])
+    await expect(
+      page.getByRole('heading', { name: title, exact: true }),
+    ).toBeVisible();
   const socials = page.getByRole('group', { name: 'Социальные сети' });
   await expect(socials.getByRole('link', { name: 'Telegram' })).toHaveAttribute(
     'href',
     'https://t.me/UndeadStore',
   );
-  await expect(socials.getByRole('link', { name: 'ВК' })).toHaveAttribute(
-    'href',
-    'https://m.vk.ru/undeadstor',
-  );
+  await expect(
+    socials.getByRole('link', { name: 'ВКонтакте' }),
+  ).toHaveAttribute('href', 'https://m.vk.ru/undeadstor');
   expect((await specialOrder.boundingBox())!.y).toBeGreaterThan(
     (await socials.boundingBox())!.y,
   );
@@ -391,6 +379,16 @@ test('магазин: адрес, сетка 2×2 и заказ только п�
     path: testInfo.outputPath('shop-393.png'),
     animations: 'disabled',
   });
-  await page.getByRole('button', { name: address }).click();
-  await expect(page.getByRole('dialog', { name: 'US?' })).toBeVisible();
+  await expect(page.getByRole('link', { name: '2ГИС' })).toHaveCount(0);
+  await page
+    .getByRole('button', { name: 'Построить маршрут', exact: true })
+    .click();
+  const yandex = page.getByRole('link', { name: 'Яндекс Карты' });
+  const gis = page.getByRole('link', { name: '2ГИС' });
+  await expect(yandex).toBeVisible();
+  await expect(gis).toHaveAttribute('href', /70000001112580520/);
+  expect((await yandex.boundingBox())!.x).toBeLessThan(
+    (await gis.boundingBox())!.x,
+  );
+  await expect(page.getByRole('dialog', { name: 'US?' })).not.toBeVisible();
 });

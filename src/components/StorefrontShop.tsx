@@ -1,4 +1,15 @@
-import { ArrowUpRight } from 'lucide-react';
+import { useState } from 'react';
+import {
+  ArrowUpRight,
+  ChevronRight,
+  Clock3,
+  CreditCard,
+  MapPin,
+  Navigation,
+  Truck,
+} from 'lucide-react';
+import { mapRoutes, mapProviders } from '../mapRoutes';
+import { haptic, telegram } from '../platform';
 import type { StoreSettings } from '../../shared/store';
 import './storefront-shop.css';
 
@@ -22,44 +33,138 @@ export function SpecialOrderCTA({
 
 export function StorefrontShop({
   store,
-  onAddress,
   disabled,
   onContact,
 }: {
   store: StoreSettings;
-  onAddress: () => void;
+  onAddress?: () => void;
   disabled: boolean;
   onContact: () => void;
 }) {
+  const [mapsOpen, setMapsOpen] = useState(false);
+  const routes = mapsOpen ? mapRoutes(store) : null;
   const address = [store.city, store.address].filter(Boolean).join(', ');
-  const info = [
-    ['Часы работы', store.hours],
-    ['О магазине', store.about],
-    ['Доставка', store.delivery],
-    ['Оплата', store.payment],
-  ] as const;
+  const compact = (value?: string) =>
+    (value ?? '').replace(/^[✅🚛💳🕖]+\s*/u, '').trim();
+  const rawHours = compact(store.hours);
+  const hoursRange = rawHours.match(
+    /\d{1,2}:\d{2}\s*[-–—]\s*\d{1,2}:\d{2}/,
+  )?.[0];
+  const daily = /ежедневно|24\s*\/\s*7/i.test(rawHours) && hoursRange;
+  const about =
+    !compact(store.about) || /^только оригинальные/i.test(compact(store.about))
+      ? 'Исключительно оригинальные позиции'
+      : compact(store.about);
+  const payment =
+    !compact(store.payment) || /перевод/i.test(compact(store.payment))
+      ? 'Наличные, карта'
+      : compact(store.payment);
+  const delivery = /доставка осуществляется удобным/i.test(
+    compact(store.delivery),
+  )
+    ? 'Способ согласуем с вами'
+    : compact(store.delivery);
   const social = [
     ['Telegram', store.telegramUrl],
-    ['ВК', store.vkUrl],
+    ['ВКонтакте', store.vkUrl],
   ] as const;
   return (
-    <>
+    <div className="shop-ink">
       {address && (
-        <h1 className="shop-address">
-          <button type="button" onClick={onAddress}>
-            {address}
-            <ArrowUpRight size={17} aria-hidden="true" />
+        <section className="shop-visit" aria-label="Адрес и часы работы">
+          <div className="shop-visit-row shop-location">
+            <MapPin aria-hidden="true" size={21} />
+            <h1 aria-label={address}>
+              {store.address || store.city}
+              {store.address && store.city && <small>{store.city}</small>}
+            </h1>
+          </div>
+          {rawHours && (
+            <div className="shop-visit-row shop-hours">
+              <Clock3 aria-hidden="true" size={20} />
+              <span>{daily ? 'Ежедневно' : 'Часы работы'}</span>
+              <strong>
+                {daily ? hoursRange.replace(/\s*[-–—]\s*/, '–') : rawHours}
+              </strong>
+            </div>
+          )}
+          <button
+            type="button"
+            className="shop-visit-row shop-route"
+            aria-expanded={mapsOpen}
+            aria-controls="shop-map-providers"
+            onClick={() => {
+              haptic();
+              setMapsOpen((open) => !open);
+            }}
+          >
+            <Navigation aria-hidden="true" size={20} />
+            <span>Построить маршрут</span>
+            <ChevronRight
+              className="shop-route-chevron"
+              aria-hidden="true"
+              size={17}
+            />
           </button>
-        </h1>
+          <div
+            id="shop-map-providers"
+            className="shop-map-providers"
+            hidden={!mapsOpen}
+          >
+            {routes &&
+              Object.entries(mapProviders).map(([key, label]) => (
+                <a
+                  key={key}
+                  href={routes[key as keyof typeof routes]}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(event) => {
+                    if (
+                      event.button !== 0 ||
+                      event.metaKey ||
+                      event.ctrlKey ||
+                      event.altKey ||
+                      event.shiftKey
+                    )
+                      return;
+                    const app = telegram();
+                    if (!app?.openLink || !app.initData) return;
+                    try {
+                      app.openLink(event.currentTarget.href);
+                      event.preventDefault();
+                    } catch {}
+                  }}
+                >
+                  {label}
+                  <ArrowUpRight aria-hidden="true" size={15} />
+                </a>
+              ))}
+          </div>
+        </section>
       )}
-      <div className="shop-info-grid">
-        {info.map(([label, value]) => (
-          <section key={label} className="shop-info-tile">
-            <h2>{label}</h2>
-            {value && <p>{value}</p>}
-          </section>
-        ))}
-      </div>
+      <section className="shop-ink-about">
+        <h2>О магазине</h2>
+        <p>{about}</p>
+        <span className="shop-ink-sign" aria-hidden="true">
+          US?
+        </span>
+      </section>
+      <section className="shop-ink-services" aria-label="Доставка и оплата">
+        <div>
+          <Truck aria-hidden="true" size={20} />
+          <div>
+            <h2>Доставка</h2>
+            {delivery && <p>{delivery}</p>}
+          </div>
+        </div>
+        <div>
+          <CreditCard aria-hidden="true" size={20} />
+          <div>
+            <h2>Оплата</h2>
+            <p>{payment}</p>
+          </div>
+        </div>
+      </section>
       {social.some(([, url]) => Boolean(url)) && (
         <div className="shop-socials" role="group" aria-label="Социальные сети">
           {social.map(
@@ -79,6 +184,6 @@ export function StorefrontShop({
         </div>
       )}
       <SpecialOrderCTA disabled={disabled} onContact={onContact} />
-    </>
+    </div>
   );
 }

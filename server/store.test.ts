@@ -14,7 +14,7 @@ afterEach(() => {
   for (const dir of paths.splice(0))
     rmSync(dir, { recursive: true, force: true });
 });
-function setup() {
+function setup(priceLocked?: (id: string) => boolean) {
   const dir = mkdtempSync(join(tmpdir(), 'vitrina-store-'));
   paths.push(dir);
   const store = new Store(dir);
@@ -28,6 +28,7 @@ function setup() {
       if (req.get('x-test-owner') === 'true') next();
       else res.sendStatus(403);
     },
+    priceLocked,
   );
   const seed = (id: string, extra: Partial<Product> = {}) =>
     store.write(
@@ -125,4 +126,82 @@ it('replays a lost create response without duplicating a collection', async () =
     ).body.collections,
   ).toHaveLength(1);
   store.db.close();
+});
+
+it('features one available product, updates the actual prices and hides ineligible or cleared sales', async () => {
+  const { app, store, seed } = setup();
+  const url = '/api/admin/store/sale';
+  const save = (body: object) =>
+    request(app).put(url).set('x-test-owner', 'true').send(body);
+  const local = seed('local');
+  const draft = seed('draft', { published: false });
+  const imageLess = seed('image-less', { images: [] });
+  const demo = seed('demo', { isDemo: true });
+  const body = {
+    productId: local.id,
+    productVersion: local.version,
+    version: 0,
+    oldPrice: 25000,
+    price: 20000,
+  };
+  try {
+    await request(app).get(url).expect(403);
+    await request(app).put(url).send(body).expect(403);
+    const state = (
+      await request(app).get(url).set('x-test-owner', 'true').expect(200)
+    ).body;
+    expect(state.products.map((p: Product) => p.id)).toEqual([local.id]);
+    for (const ineligible of [draft, imageLess, demo])
+      await save({
+        ...body,
+        productId: ineligible.id,
+        productVersion: ineligible.version,
+      }).expect(400);
+    await save({ ...body, oldPrice: 20000 }).expect(400);
+    await save({ ...body, price: 19999.5 }).expect(400);
+    await save({ ...body, productVersion: local.version + 1 }).expect(409);
+    expect(readStoreSettings(store).saleProductId).toBeUndefined();
+    await save(body).expect(200);
+    expect(readStoreSettings(store).saleProductId).toBe(local.id);
+    expect(store.get(local.id)).toMatchObject({
+      price: 20000,
+      oldPrice: 25000,
+      stock: local.stock,
+      images: local.images,
+      published: true,
+    });
+    await save(body).expect(409);
+    const next = store.get(local.id)!;
+    store.write({ ...next, stock: { L: 0 } }, local.id, next.version);
+    expect(readStoreSettings(store).saleProductId).toBeUndefined();
+    await save({ productId: null, version: 1 }).expect(200);
+    expect(store.get(local.id)?.price).toBe(20000);
+  } finally {
+    store.db.close();
+  }
+});
+
+it('does not override Saby pricing but can feature an existing Saby discount', async () => {
+  const { app, store, seed } = setup((id) => id === 'saby');
+  const p = seed('saby', { oldPrice: 30000 });
+  const save = (extra: object) =>
+    request(app)
+      .put('/api/admin/store/sale')
+      .set('x-test-owner', 'true')
+      .send({
+        productId: p.id,
+        productVersion: p.version,
+        version: 0,
+        ...extra,
+      });
+  try {
+    await save({ price: 10000, oldPrice: 12500 }).expect(409);
+    expect(readStoreSettings(store).saleProductId).toBeUndefined();
+    expect(store.get(p.id)?.price).toBe(p.price);
+    await save({}).expect(200);
+    expect(readStoreSettings(store).saleProductId).toBe(p.id);
+    expect(store.get(p.id)?.version).toBe(p.version);
+  } finally {
+    store.db.close();
+  }
 });
