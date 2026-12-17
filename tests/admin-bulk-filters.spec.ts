@@ -118,8 +118,10 @@ test('publish all photographed matches beyond first page with explicit confirmat
   await page
     .getByRole('button', { name: 'Опубликованные', exact: true })
     .click();
-  await expect(filter).toHaveAttribute('aria-pressed', 'false');
-  await expect(filter.locator('span')).toHaveText('4');
+  await expect(filter).toHaveCount(0);
+  await expect(
+    page.getByRole('group', { name: 'Фильтры черновиков' }),
+  ).toHaveCount(0);
   await expect(page.getByText('Выбрано: 4', { exact: true })).toHaveCount(0);
   await page
     .getByRole('button', { name: 'Выбрать товары', exact: true })
@@ -144,6 +146,11 @@ test('publish all photographed matches beyond first page with explicit confirmat
   );
   await page.getByRole('button', { name: 'Отмена', exact: true }).click();
   await expect(cards).toHaveCount(1);
-  await page.getByRole('button', { name: 'С фото', exact: true }).click();
+  await page
+    .getByRole('button', { name: 'Неопубликованные', exact: true })
+    .click();
+  await expect(filter).toHaveAttribute('aria-pressed', 'true');
   await expect(cards).toHaveCount(0);
+  await search.clear();
+  await expect(cards).toHaveCount(4);
 });

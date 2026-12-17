@@ -41,14 +41,24 @@ for (const width of [320, 385, 393]) {
     }, initData);
     await page.goto('/#admin');
     const galleryFilters = page.getByRole('group', {
-      name: 'Фотографии и публикация',
+      name: 'Фильтры черновиков',
     });
     const select = page.getByRole('button', {
       name: 'Выбрать товары',
       exact: true,
     });
     await expect(galleryFilters).toBeVisible();
-    await expect(galleryFilters.getByRole('button')).toHaveCount(5);
+    await expect(galleryFilters.getByRole('button')).toHaveCount(3);
+    const views = page.getByRole('group', { name: 'Статус публикации' });
+    await expect(views.getByRole('button')).toHaveCount(2);
+    await expect(
+      views.getByRole('button', { name: 'Неопубликованные', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    const [tabs, filters] = await Promise.all([
+      views.boundingBox(),
+      galleryFilters.boundingBox(),
+    ]);
+    expect(tabs!.y + tabs!.height).toBeLessThan(filters!.y);
     await expect(
       page.getByRole('button', {
         name: /Открыть архив|На проверку|Проверить ассортимент/,

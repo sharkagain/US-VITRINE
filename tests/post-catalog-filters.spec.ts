@@ -126,27 +126,35 @@ test('админка: категории реальных карточек, дв
   await expect(cards).toHaveCount(0);
   await search.fill('Одежда');
   await expect(cards).toHaveCount(1);
-  const group = page.getByRole('group', { name: 'Фотографии и публикация' });
-  const [withPhotos, withoutPhotos, published, unpublished] = [
-    'С фото',
-    'Без фото',
-    'Опубликованные',
-    'Неопубликованные',
-  ].map((name) => group.getByRole('button', { name, exact: true }));
-  await expect(group.getByRole('button')).toHaveCount(5);
+  const group = page.getByRole('group', { name: 'Фильтры черновиков' });
+  const views = page.getByRole('group', { name: 'Статус публикации' });
+  const withPhotos = group.getByRole('button', { name: 'С фото', exact: true });
+  const withoutPhotos = group.getByRole('button', {
+    name: 'Без фото',
+    exact: true,
+  });
+  const published = views.getByRole('button', {
+    name: 'Опубликованные',
+    exact: true,
+  });
+  const unpublished = views.getByRole('button', {
+    name: 'Неопубликованные',
+    exact: true,
+  });
+  await expect(group.getByRole('button')).toHaveCount(3);
+  await expect(unpublished).toHaveAttribute('aria-pressed', 'true');
   for (const width of [320, 393]) {
     await page.setViewportSize({ width, height: 820 });
     const [a, b, c, d] = await Promise.all(
-      [withPhotos, withoutPhotos, published, unpublished].map((el) =>
+      [unpublished, published, withPhotos, withoutPhotos].map((el) =>
         el.boundingBox(),
       ),
     );
     expect(a!.x).toBeLessThan(b!.x);
-    expect(a!.x).toBeCloseTo(c!.x);
-    expect(b!.x).toBeCloseTo(d!.x);
     expect(a!.y).toBeCloseTo(b!.y);
+    expect(c!.x).toBeLessThan(d!.x);
     expect(c!.y).toBeCloseTo(d!.y);
-    expect(c!.y).toBeGreaterThan(a!.y);
+    expect(c!.y).toBeGreaterThan(a!.y + a!.height);
     for (const rect of [a, b, c, d])
       expect(rect!.height).toBeGreaterThanOrEqual(44 - 0.001);
     if (process.env.VITRINA_CAPTURE_RELEASE === '1')
@@ -155,30 +163,25 @@ test('админка: категории реальных карточек, дв
         animations: 'disabled',
       });
   }
-  await unpublished.click();
   await expect(cards).toHaveCount(1);
   await expect(cards.first()).toContainText('Куртка без фото');
   await withPhotos.click();
   await expect(cards).toHaveCount(0);
-  await expect(unpublished).toHaveAttribute('aria-pressed', 'true');
-  await expect(withPhotos).toHaveAttribute('aria-pressed', 'true');
   await withoutPhotos.click();
   await expect(cards).toHaveCount(1);
   await expect(withPhotos).toHaveAttribute('aria-pressed', 'false');
-  await withoutPhotos.click();
-  await expect(withoutPhotos).toHaveAttribute('aria-pressed', 'false');
-  await expect(unpublished).toHaveAttribute('aria-pressed', 'true');
-  await expect(cards).toHaveCount(1);
-  await unpublished.click();
-  await expect(unpublished).toHaveAttribute('aria-pressed', 'false');
-  await expect(cards).toHaveCount(1);
   await published.click();
+  await expect(published).toHaveAttribute('aria-pressed', 'true');
+  await expect(unpublished).toHaveAttribute('aria-pressed', 'false');
+  await expect(group).toHaveCount(0);
   await expect(cards).toHaveCount(1);
   await expect(cards.first()).toContainText('Свитшот с фото');
-  await expect(page.getByRole('button', { name: 'Открыть архив' })).toHaveCount(
-    0,
-  );
   await published.click();
+  await expect(published).toHaveAttribute('aria-pressed', 'true');
+  await unpublished.click();
+  await expect(withoutPhotos).toHaveAttribute('aria-pressed', 'true');
+  await expect(cards).toHaveCount(1);
+  await withoutPhotos.click();
   await search.fill('');
   await expect(page.getByText('Брюки архив')).toHaveCount(0);
   await expect(cards).toHaveCount(2);

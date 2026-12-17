@@ -175,7 +175,9 @@ export function AdminPanel({
     }),
     [tab, setTab] = useState('Товары'),
     [search, setSearch] = useState(''),
-    [publication, setPublication] = useState(''),
+    [publication, setPublication] = useState<'published' | 'unpublished'>(
+      'unpublished',
+    ),
     [photoFilter, setPhotoFilter] = useState('all'),
     [unspecifiedStockOnly, setUnspecifiedStockOnly] = useState(false),
     [selecting, setSelecting] = useState(false),
@@ -964,11 +966,6 @@ export function AdminPanel({
       ? 'с фото'
       : photoFilter === 'without'
         ? 'без фото'
-        : '',
-    publication === 'published'
-      ? 'на витрине'
-      : publication === 'hidden'
-        ? 'черновики'
         : '',
     unspecifiedStockOnly ? 'не указан остаток' : '',
     search.trim() ? `поиск «${search.trim()}»` : '',
@@ -1820,73 +1817,74 @@ export function AdminPanel({
                 </button>
               </div>
               <div
-                className="admin-catalog-filter-grid"
-                aria-label="Фотографии и публикация"
+                className="admin-publication-switch"
                 role="group"
+                aria-label="Статус публикации"
               >
                 {(
                   [
-                    ['with', 'С фото', withPhotos],
-                    ['without', 'Без фото', candidates.length - withPhotos],
-                  ] as const
-                ).map(([value, name, count]) => (
-                  <button
-                    type="button"
-                    key={value}
-                    aria-pressed={photoFilter === value}
-                    onClick={() => {
-                      if (publishedView) setPublication('');
-                      setPhotoFilter((current) =>
-                        current === value ? 'all' : value,
-                      );
-                      resetSelection();
-                    }}
-                  >
-                    {name}
-                    <span aria-hidden="true">{count}</span>
-                  </button>
-                ))}
-                {(
-                  [
+                    ['unpublished', 'Неопубликованные', drafts.length],
                     ['published', 'Опубликованные', publishedProducts.length],
-                    ['hidden', 'Неопубликованные', photoScope.length],
                   ] as const
-                ).map(([value, name, count]) => (
+                ).map(([view, label, count]) => (
                   <button
                     type="button"
-                    key={value}
-                    aria-label={name}
-                    aria-pressed={publication === value}
+                    key={view}
+                    aria-pressed={publication === view}
                     onClick={() => {
-                      if (value === 'published') {
-                        setPhotoFilter('all');
-                        setUnspecifiedStockOnly(false);
-                        setSelecting(false);
-                      }
-                      setPublication((current) =>
-                        current === value ? '' : value,
-                      );
+                      if (view === publication) return;
+                      setPublication(view);
+                      setStockProductId(undefined);
+                      setSelecting(false);
                       resetSelection();
                     }}
                   >
-                    {value === 'published' ? 'Опубликованные' : 'Черновики'}
+                    {label}
                     <span aria-hidden="true">{count}</span>
                   </button>
                 ))}
-                <button
-                  className="admin-unspecified-stock-filter"
-                  type="button"
-                  aria-pressed={unspecifiedStockOnly}
-                  onClick={() => {
-                    if (publishedView) setPublication('');
-                    setUnspecifiedStockOnly((current) => !current);
-                    resetSelection();
-                  }}
-                >
-                  Не указан остаток
-                  <span aria-hidden="true">{unspecifiedStockCount}</span>
-                </button>
               </div>
+              {!publishedView && (
+                <div
+                  className="admin-catalog-filter-grid"
+                  aria-label="Фильтры черновиков"
+                  role="group"
+                >
+                  {(
+                    [
+                      ['with', 'С фото', withPhotos],
+                      ['without', 'Без фото', candidates.length - withPhotos],
+                    ] as const
+                  ).map(([value, name, count]) => (
+                    <button
+                      type="button"
+                      key={value}
+                      aria-pressed={photoFilter === value}
+                      onClick={() => {
+                        setPhotoFilter((current) =>
+                          current === value ? 'all' : value,
+                        );
+                        resetSelection();
+                      }}
+                    >
+                      {name}
+                      <span aria-hidden="true">{count}</span>
+                    </button>
+                  ))}
+                  <button
+                    className="admin-unspecified-stock-filter"
+                    type="button"
+                    aria-pressed={unspecifiedStockOnly}
+                    onClick={() => {
+                      setUnspecifiedStockOnly((current) => !current);
+                      resetSelection();
+                    }}
+                  >
+                    Не указан остаток
+                    <span aria-hidden="true">{unspecifiedStockCount}</span>
+                  </button>
+                </div>
+              )}
               {tab === 'Товары' && (
                 <div
                   className={'admin-bulk' + (!selecting ? ' is-compact' : '')}

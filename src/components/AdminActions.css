@@ -664,3 +664,35 @@ html[data-keyboard-open='true']
 .admin .quick-editor .photo-list:has(.admin-photo-tile) {
   margin-block: 2px 0;
 }
+
+.admin .admin-publication-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  margin: 0 0 10px;
+  border: 1px solid var(--us-line, #3a3a3a);
+  border-radius: 12px;
+}
+.admin .admin-publication-switch button {
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 4px;
+  font-size: clamp(12px, 3.45vw, 14px);
+  line-height: 1.15;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  overflow-wrap: anywhere;
+}
+.admin .admin-publication-switch button[aria-pressed='true'] {
+  background: #fff;
+  color: #141414;
+  border-color: #fff;
+}
+.admin .admin-publication-switch button span {
+  font-variant-numeric: tabular-nums;
+}

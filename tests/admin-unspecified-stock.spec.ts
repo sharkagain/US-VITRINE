@@ -96,15 +96,18 @@ for (const width of [320, 393]) {
       await expect(filter).toHaveAttribute('aria-pressed', 'true');
       await expect(cards).toHaveCount(1);
       await expect(cards.filter({ hasText: 'С РАЗМЕРОМ НОЛЬ' })).toHaveCount(0);
-      await group
+      const views = page.getByRole('group', { name: 'Статус публикации' });
+      await views
         .getByRole('button', { name: 'Опубликованные', exact: true })
         .click();
       await expect(cards).toHaveCount(1);
       await expect(cards).toContainText('БЕЗ РАЗМЕРА В НАЛИЧИИ');
-      await expect(filter.locator('span')).toHaveText('1');
-      await expect(filter).toHaveAttribute('aria-pressed', 'false');
-      await filter.click();
+      await expect(group).toHaveCount(0);
+      await views
+        .getByRole('button', { name: 'Неопубликованные', exact: true })
+        .click();
       await expect(filter).toHaveAttribute('aria-pressed', 'true');
+      await expect(filter.locator('span')).toHaveText('1');
       await expect(cards).toHaveCount(1);
       await expect(cards).toContainText('БЕЗ РАЗМЕРА НОЛЬ');
     },
