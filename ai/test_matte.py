@@ -201,6 +201,23 @@ class GarmentGapTests(unittest.TestCase):
         self.assertEqual(a[174,125],1.)
         self.assertGreater(a[150,168],.95)
 
+    def test_curved_sleeve_pair_with_a_high_confidence_bridge(self):
+        from ai.matte import trim_gap_haze
+        gray=np.ones((320,320),np.float32)
+        a=np.zeros_like(gray)
+        gray[20:250,15:305]=.2
+        a[20:250,15:305]=1.
+        for y in range(121,250):
+            turn=(y-121)//6
+            gray[y,64-turn:70-turn]=1
+            gray[y,250+turn:256+turn]=1
+        gray[121:250,150:155]=1
+        self.assertGreater(trim_gap_haze(a,gray),1000)
+        self.assertEqual(a[151,257],0)
+        self.assertEqual(a[151,61],0)
+        self.assertEqual(a[151,152],1)
+        self.assertEqual(a[151,262],1)
+
     def test_long_bent_exterior_channel_stays_open(self):
         from ai.matte import exterior_low
         mask=np.zeros((320,320),bool)

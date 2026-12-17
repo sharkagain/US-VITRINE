@@ -267,30 +267,54 @@ def clear_open_backdrop(alpha, rgb):
     result[cleared]=0
     return result,count
 
-def trim_gap_haze(alpha, gray):
-    """Clear weak white spill between contrasting edges at guide resolution."""
+def trim_gap_haze(alpha, gray, neutral=None):
+    """Refine thin, slanted openings that disappear on the model grid."""
     h, w = gray.shape
     if min(h, w) < 70 or np.mean((gray > .94) & (alpha < .04)) < .05:
         return 0
-    # Require a narrow passage to the bottom, including curved sleeves.
-    # An opaque stripe, a tie or a seam blocks the path.
     edge = (gray < .62) & (alpha > .75)
-    passage = ((gray > .93) & (alpha < .67)) | (alpha < .04)
+    white = gray > .93
+    if neutral is not None:
+        white &= neutral
+    # Trace the outside through narrow bends. A seam or a cord breaks it.
+    passage = (gray > .84) | (alpha < .04)
     reach = passage[-1].copy()
-    count = 0
+    remove = np.zeros_like(white)
+    channels = [[], []]
     for y in range(h - 2, int(.35*h), -1):
-        reach = passage[y] & (reach | np.r_[False, reach[:-1]] | np.r_[reach[1:], False])
-        if not np.any(reach & (alpha[y] > .015)):
+        next_row = reach.copy()
+        next_row[1:] |= reach[:-1]
+        next_row[:-1] |= reach[1:]
+        reach = next_row & passage[y]
+        if not np.any(reach & white[y]):
             continue
         indices = np.flatnonzero(edge[y])
-        if indices.size < 2:
-            continue
-        gaps = np.flatnonzero((np.diff(indices) >= 3) & (np.diff(indices) < .085*w))
-        for i in gaps:
+        widths = np.diff(indices)
+        for i in np.flatnonzero((widths >= 3) & (widths < .085*w)):
             l, r = indices[i]+1, indices[i+1]
-            clear = reach[l:r] & (gray[y,l:r] > .93) & (alpha[y,l:r] <= .58)
-            count += int(np.count_nonzero(clear & (alpha[y,l:r] > .015)))
-            alpha[y,l:r][clear] = 0.
+            clear = reach[l:r] & white[y,l:r]
+            remove[y,l:r] = clear & (alpha[y,l:r] <= .58)
+            center = (l + r) / (2*w)
+            if not (.07 < center < .37 or .63 < center < .93):
+                continue
+            if clear.sum() >= max(2, (r-l)*.44):
+                channels[int(center > .5)].append((y,l,r))
+    # A confident model pixel needs stronger evidence: an open, curved
+    # corridor, a second sleeve and a colour match to the studio exterior.
+    # A straight light stripe cannot qualify even if it runs to a cuff.
+    if min(map(len, channels)) >= h*.085:
+        for rows in channels:
+            if len(rows) < h*.135 or rows[0][0] < h*.62:
+                continue
+            centers = np.array([(l+r)/2 for y,l,r in rows])
+            if np.ptp(centers) < w*.026 or np.max(np.abs(np.diff(centers))) > w*.055:
+                continue
+            for y,l,r in rows:
+                remove[y,l:r] |= white[y,l:r] & (gray[y,l:r] > .96)
+    count = int(np.count_nonzero(remove & (alpha > .015)))
+    if count > .045 * np.count_nonzero(alpha > .65):
+        return 0
+    alpha[remove] = 0.
     return count
 
 
@@ -332,6 +356,9 @@ def refine(image, prediction, box, cleanup=.4):
     guide=ImageOps.contain(image,(REFINE_EDGE,REFINE_EDGE),Image.Resampling.LANCZOS)
     gray=np.asarray(guide.convert('L'),dtype=np.float32)/255
     mask=Image.fromarray(np.uint8(p*255)).resize(guide.size,Image.Resampling.BICUBIC)
+    guide_rgb = np.asarray(guide.convert('RGB'))
+    neutral = np.ptp(guide_rgb,axis=-1) <= 14
+    del guide_rgb
     soft=np.asarray(mask,dtype=np.float32)/255;mask.close();guide.close()
     radius=3
     mean_i=box_mean(gray,radius);mean_p=box_mean(soft,radius)
@@ -353,7 +380,7 @@ def refine(image, prediction, box, cleanup=.4):
         # Keep a localized core rather than enlarging low-confidence bounds.
         np.maximum(refined, np.where(minimum >= .40, minimum, 0), out=refined)
         floor_img.close()
-    if trim_gap_haze(refined, gray):
+    if trim_gap_haze(refined, gray, neutral):
         warnings.append('sleeve_haze_cleared')
     result=Image.fromarray(np.uint8(refined*255)).resize(image.size,Image.Resampling.LANCZOS)
     return result,warnings

@@ -313,8 +313,10 @@ export function registerBackground(
             cleanup,
             controller.signal,
           );
-          if (warnings.some((warning) => maskReviewWarnings.has(warning)))
+          if (warnings.some((warning) => maskReviewWarnings.has(warning))) {
+            if (original === image) store.setSetting('gap-review:' + image, '1');
             throw new Error('Uncertain foreground');
+          }
           const bounds = await detectForeground(output);
           const height = targetHeights([bounds], false)[0];
           if (!bounds || !height) throw new Error('Missing safe bounds');

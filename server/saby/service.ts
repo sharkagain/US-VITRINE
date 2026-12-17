@@ -1953,9 +1953,9 @@ export class SabyService {
         limitInputPixels: 16000000,
       }).metadata();
       if (meta.format !== 'webp') throw new Error('Invalid format');
-      optimized = await sharp(result)
-        .webp({ quality: 92, alphaQuality: 100, effort: 4 })
-        .toBuffer();
+      // Both the local model and checkedMask already produce WebP.
+      // Keep the repaired RGB and alpha intact across syncs.
+      optimized = result;
     } catch {
       throw new SabyError('invalid_image');
     }

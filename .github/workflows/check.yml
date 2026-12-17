@@ -10,15 +10,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: Check formatting and show fixes on failure
-        id: formatting
-        continue-on-error: true
-        run: |
-          npm run format:check || {
-            npm run format
-            git diff --unified=2 --no-color -- server scripts src tests
-            exit 1
-          }
+      - run: npm run format:check
       - run: npm run typecheck
       - run: npm test
       - run: python3 -m unittest ai.test_install scripts.test_release
@@ -27,9 +19,6 @@ jobs:
           python3 -m venv /tmp/vitrina-mask-tests
           /tmp/vitrina-mask-tests/bin/pip install --no-cache-dir numpy==2.3.5 pillow==12.1.0
           /tmp/vitrina-mask-tests/bin/python -m unittest ai.test_matte
-      - name: Require formatted code
-        if: steps.formatting.outcome == 'failure'
-        run: exit 1
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e

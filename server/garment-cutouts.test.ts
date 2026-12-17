@@ -119,11 +119,17 @@ test('editor checks cached 1200 px photos without regenerating the garment', asy
   try {
     const first = await t.upload(await garment().jpeg().toBuffer());
     const previous = '/uploads/aaa-a5.webp';
-    const bad = await garment().resize(1200).webp({ lossless: true }).toBuffer();
+    const bad = await garment()
+      .resize(1200)
+      .webp({ lossless: true })
+      .toBuffer();
     await writeFile(path.join(t.dataDir, previous), bad);
     const db = t.store.db;
     db.prepare('INSERT INTO media VALUES(?,?)').run(previous, 'test');
-    db.prepare("INSERT INTO image_variants VALUES(?,?,'stone')").run(previous, first);
+    db.prepare("INSERT INTO image_variants VALUES(?,?,'stone')").run(
+      previous,
+      first,
+    );
     const { body } = await t.api
       .post('/api/admin/images/editor-batch')
       .set(t.headers)
@@ -156,7 +162,10 @@ test('release scans every slot, keeps order, refreshes Saby and safely retries',
     await writeFile(pathFor(previous), bad);
     const db = t.store.db;
     db.prepare('INSERT INTO media VALUES(?,?)').run(previous, 'test');
-    db.prepare("INSERT INTO image_variants VALUES(?,?,'stone')").run(previous, first);
+    db.prepare("INSERT INTO image_variants VALUES(?,?,'stone')").run(
+      previous,
+      first,
+    );
     db.prepare(
       "INSERT INTO saby_media(key,url,original,optimized,ai_path) VALUES('key','test','raw',?,?)",
     ).run(first, previous);
@@ -171,10 +180,14 @@ test('release scans every slot, keeps order, refreshes Saby and safely retries',
       images: [first, missing, previous],
     });
     const audit = (mode: string) =>
-      execFileSync(process.execPath, ['--import', 'tsx', 'scripts/audit-gallery.mjs', mode], {
-        env: { ...process.env, DATA_DIR: t.dataDir, AI_SERVICE_URL: '' },
-        encoding: 'utf8',
-      });
+      execFileSync(
+        process.execPath,
+        ['--import', 'tsx', 'scripts/audit-gallery.mjs', mode],
+        {
+          env: { ...process.env, DATA_DIR: t.dataDir, AI_SERVICE_URL: '' },
+          encoding: 'utf8',
+        },
+      );
     expect(audit('--check')).toContain('фото 5');
     expect(t.store.get(item.id)?.version).toBe(item.version);
     expect(audit('--apply')).toContain('заменено 2');
@@ -191,7 +204,9 @@ test('release scans every slot, keeps order, refreshes Saby and safely retries',
       modelImages: [url],
     });
     expect(t.store.get(draft.id)?.images).toEqual([first, missing, url]);
-    expect(db.prepare('SELECT ai_path FROM saby_media').get()?.ai_path).toBe(url);
+    expect(db.prepare('SELECT ai_path FROM saby_media').get()?.ai_path).toBe(
+      url,
+    );
     expect(await readFile(pathFor(previous))).toEqual(bad);
     expect(audit('--apply')).toContain('заменено 0');
     expect(t.store.get(item.id)).toEqual(changed);
@@ -201,7 +216,11 @@ test('release scans every slot, keeps order, refreshes Saby and safely retries',
     const bulk = await t.api
       .post('/api/admin/products/bulk')
       .set(t.headers)
-      .send({ readyOnly: true, action: 'publish', items: [{ id: draft.id, version }] })
+      .send({
+        readyOnly: true,
+        action: 'publish',
+        items: [{ id: draft.id, version }],
+      })
       .expect(200);
     expect(bulk.body.skipped['проверить фото']).toBe(1);
   } finally {

@@ -52,9 +52,10 @@ async function safePrediction(original, output) {
   );
 }
 
-async function examine(bytes, ml, maySegment) {
+async function examine(bytes, ml, maySegment, warnings) {
   const exact = await verifiedBack(bytes);
   if (exact) return { state: 'verified', bytes: exact };
+  if (warnings.includes('mask_review_required')) return review;
   const meta = await sharp(bytes, { limitInputPixels }).metadata();
   if (meta.format !== 'webp') return review;
   const assessed = await inspectCutout(bytes);
@@ -101,7 +102,7 @@ export async function scanGallery(directory, { apply = false, ml } = {}) {
       throw Error('Нужна база магазина версии 3');
     const rows = db
       .prepare(
-        "SELECT id,sku FROM products WHERE NOT json_extract(data,'$.isDemo') AND json_extract(data,'$.archivedAt') IS NULL ORDER BY sku='US-000392' DESC,sku",
+        "SELECT id,sku FROM products WHERE coalesce(json_extract(data,'$.isDemo'),0)=0 AND json_extract(data,'$.archivedAt') IS NULL ORDER BY sku='US-000392' DESC,sku",
       )
       .all();
     const card = db.prepare(
@@ -129,11 +130,11 @@ export async function scanGallery(directory, { apply = false, ml } = {}) {
       if (!info.isFile() || info.size > maxBytes) return review;
       const prior = source.get(image)?.source;
       const warnings = JSON.parse(proof.get(image)?.warnings ?? '[]');
-      if (warnings.includes('mask_review_required')) return review;
       const result = await examine(
         await readFile(filename),
         enabled() ? ml : undefined,
         !prior && !/-a[1-5]\.webp$/.test(image),
+        warnings,
       );
       if (!result.bytes) return result;
       if (result.bytes.length > maxBytes) return review;
@@ -150,7 +151,7 @@ export async function scanGallery(directory, { apply = false, ml } = {}) {
         state: result.state,
         target,
         original: prior || image,
-        warnings,
+        warnings: warnings.filter((v) => v !== 'mask_review_required'),
       };
     }
 
