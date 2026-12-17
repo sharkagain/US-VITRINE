@@ -19,6 +19,7 @@ test('галерея: карточка без фото, затем одна об
   const process = page.getByRole('button', { name: 'Обработать', exact: true });
   await expect(process).toBeDisabled();
   await page.getByLabel('Название', { exact: true }).fill('Галерея: без фото');
+  await page.getByRole('textbox', { name: 'Размер', exact: true }).fill('M');
   await page.getByLabel('Цена, ₽', { exact: true }).fill('9900');
   await page
     .locator('.admin')
@@ -31,7 +32,7 @@ test('галерея: карточка без фото, затем одна об
     await page.request.get('/api/admin/products')
   ).json();
   const saved = products.find(
-    (p: { name: string }) => p.name === 'Галерея: без фото',
+    (p: { name: string }) => p.name === 'ГАЛЕРЕЯ: БЕЗ ФОТО',
   );
   expect(saved).toMatchObject({ images: [], published: false });
   expect(

@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 // Deterministic positions avoid layout changes and per-frame JavaScript.
-const flakes = Array.from({ length: 20 }, (_, i) => ({
+const flakes = Array.from({ length: 12 }, (_, i) => ({
   particle: i % 5 === 4,
   style: {
     '--snow-x': `${(i * 37 + 3) % 100}%`,

@@ -1,3 +1,4 @@
+import { categoryGroup } from '../shared/merchandise';
 import { money } from '../shared/money';
 export { money } from '../shared/money';
 import type { StoreSettings } from '../shared/store';
@@ -165,7 +166,9 @@ export type Filters = {
   brand: string;
   size: string;
   price: number | null;
-  sort: 'edit' | 'asc' | 'desc';
+  color?: string;
+  sale?: boolean;
+  sort: 'edit' | 'asc' | 'desc' | 'new';
 };
 export const defaultFilters: Filters = {
   brand: '',
@@ -181,7 +184,14 @@ export const normalizeSearch = (s: string) =>
     .replace(/ё/g, 'е')
     .trim()
     .replace(/\s+/gu, ' ');
-const bottomTypes = new Set(['штаны', 'брюки', 'джинсы', 'шорты', 'юбки']);
+const bottomTypes = new Set([
+  'брюки и джинсы',
+  'штаны',
+  'брюки',
+  'джинсы',
+  'шорты',
+  'юбки',
+]);
 const shoeTypes = new Set([
   'кроссовки',
   'кеды',
@@ -207,12 +217,24 @@ export const availableSizes = (p: Product) =>
 export const hasDiscount = (p: Product) =>
   typeof p.oldPrice === 'number' && p.oldPrice > p.price;
 
-function classification(p: Product, store?: StoreSettings) {
+export function classification(p: Product, store?: StoreSettings) {
   const cat = normalizeSearch(p.category);
   const mapped = Object.entries(store?.categoryMapping ?? {}).find(
     ([k]) => normalizeSearch(k) === cat,
   )?.[1];
   if (mapped) return { ...mapped, type: mapped.type?.trim() || '' };
+  const family = categoryGroup(p.category);
+  if (family && normalizeSearch(family) !== cat) {
+    const sizeGroup: SizeGroup | undefined =
+      family === 'Обувь'
+        ? 'shoes'
+        : family === 'Одежда'
+          ? bottomTypes.has(cat)
+            ? 'bottom'
+            : 'top'
+          : undefined;
+    return { group: family, type: p.category.trim(), sizeGroup };
+  }
   if (clothingTypes.has(cat) || bottomTypes.has(cat))
     return {
       group: 'Одежда',
@@ -321,21 +343,34 @@ export function searchProduct(
 ) {
   const { group, type } = classification(p, store);
   const searchable = normalizeSearch(
-    [p.brand, p.name, p.category, group, type, p.sku].filter(Boolean).join(' '),
+    [p.brand, p.name, p.category, group, type, p.sku, p.color]
+      .filter(Boolean)
+      .join(' '),
   );
+  const collapse = (v: string) => v.replace(/[.\s–—-]+/g, '');
+  const compact = collapse(searchable);
   return normalizeSearch(query)
     .split(' ')
-    .every((term) => searchable.includes(term));
+    .every(
+      (term) =>
+        searchable.includes(term) ||
+        Boolean(collapse(term) && compact.includes(collapse(term))),
+    );
 }
 
 export function filterProducts(products: Product[], filters: Filters) {
   const result = products.filter(
     (p) =>
+      (!filters.color ||
+        normalizeSearch(p.color ?? '') === normalizeSearch(filters.color)) &&
+      (!filters.sale || hasDiscount(p)) &&
       (!filters.brand || p.brand === filters.brand) &&
       (!filters.size || availableSizes(p).includes(filters.size)) &&
       (filters.price === null || p.price <= filters.price),
   );
-  if (filters.sort !== 'edit')
+  if (filters.sort === 'new')
+    result.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  else if (filters.sort !== 'edit')
     result.sort((a, b) =>
       filters.sort === 'asc' ? a.price - b.price : b.price - a.price,
     );

@@ -17,6 +17,7 @@ test('СБИС: реальные гостевые ограничения, нас
   });
   expect(auth.ok()).toBe(true);
   await page.goto('/#admin');
+  await page.getByRole('button', { name: 'Настройки', exact: true }).click();
   await page.getByRole('button', { name: 'Интеграции', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: 'СБИС / Saby' }),
@@ -100,6 +101,7 @@ test('СБИС: реальные гостевые ограничения, нас
     return r.fulfill({ json: { ok: true } });
   });
   await page.getByRole('button', { name: 'Товары', exact: true }).click();
+  await page.getByRole('button', { name: 'Настройки', exact: true }).click();
   await page.getByRole('button', { name: 'Интеграции', exact: true }).click();
   await expect(
     page.getByText('Сервер настроен', { exact: true }),
@@ -240,6 +242,7 @@ test('СБИС фото: автоматическое применение, па
   });
 
   await page.goto('/#admin');
+  await page.getByRole('button', { name: 'Настройки', exact: true }).click();
   await page.getByRole('button', { name: 'Интеграции', exact: true }).click();
   await page.getByText('Фото товаров СБИС', { exact: true }).click();
   await page
@@ -253,6 +256,7 @@ test('СБИС фото: автоматическое применение, па
   ).toBeVisible();
   expect(applied).toBe(0);
   await page.reload();
+  await page.getByRole('button', { name: 'Настройки', exact: true }).click();
   await page.getByRole('button', { name: 'Интеграции', exact: true }).click();
   await page.getByText('Фото товаров СБИС', { exact: true }).click();
   await page.getByRole('button', { name: 'Продолжить обработку' }).click();

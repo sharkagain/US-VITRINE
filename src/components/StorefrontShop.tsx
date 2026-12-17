@@ -182,8 +182,21 @@ export function StorefrontShop({
                   target="_blank"
                   rel="noopener noreferrer"
                 >
+                  <svg
+                    width="21"
+                    height="21"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    {label === 'Telegram' ? (
+                      <path d="M21.9 3.6c.6-.2 1.1.2.9 1.2L19.6 20c-.2 1.1-.9 1.3-1.6.8l-5.3-3.9-2.5 2.4c-.3.3-.5.5-1 .5l.4-5.5 10-9c.4-.4-.1-.6-.6-.3L6.6 12.8 1.3 11.1c-1.1-.3-1.1-1 .2-1.5z" />
+                    ) : (
+                      <path d="M1 5h4.2c.4 4.2 2.3 7 4.6 7.7V5H14v4.4c2.3-.2 4.3-2.4 5-4.4h4.1c-.6 2.9-2.8 5.3-5 6.4 2.4.9 5 3.4 5.9 7.6h-4.6c-1-2.6-2.9-4.8-5.4-5v5h-1C5.7 19 1.5 14.3 1 5Z" />
+                    )}
+                  </svg>
                   {label}
-                  <ArrowUpRight size={15} aria-hidden="true" />
+                  <ArrowUpRight size={14} aria-hidden="true" />
                 </a>
               ),
           )}

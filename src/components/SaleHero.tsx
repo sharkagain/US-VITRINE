@@ -1,7 +1,7 @@
 import { useId } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { wholeSalePercent } from '../../shared/money';
-import { displayName, money, type Product } from '../catalog';
+import { money, type Product } from '../catalog';
 import { ProductImage } from './ProductImage';
 import './sale-hero.css';
 
@@ -36,7 +36,7 @@ export function SaleHero({
 }) {
   const pricingId = useId();
   if (!saleHeroEligible(product)) return null;
-  const name = displayName(product);
+  const name = product.name;
   return (
     <button
       type="button"

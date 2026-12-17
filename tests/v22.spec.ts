@@ -136,9 +136,9 @@ test('US WINTER: глобальный переключатель, открыта
   );
   await page.goto('/');
   const snow = page.getByTestId('snowfall');
-  await expect(snow.locator('.winter-fall')).toHaveCount(20);
-  await expect(snow.locator('svg')).toHaveCount(16);
-  await expect(snow.locator('.winter-particle')).toHaveCount(4);
+  await expect(snow.locator('.winter-fall')).toHaveCount(12);
+  await expect(snow.locator('svg')).toHaveCount(10);
+  await expect(snow.locator('.winter-particle')).toHaveCount(2);
   expect(await snow.evaluate((el) => getComputedStyle(el).pointerEvents)).toBe(
     'none',
   );

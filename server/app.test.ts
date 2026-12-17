@@ -2019,3 +2019,104 @@ it('presents ordinary photos only and does not expose retired 360 or image searc
   await request(app).get(first).expect(200);
   expect(store.get(p.id)?.spin360?.frames).toEqual(frames);
 });
+
+describe('Подготовка каталога', () => {
+  it('применяет исправления ровно один раз, сохраняет фото, остатки, цены и ручные решения', async () => {
+    const { store, config } = await setup();
+    const draft = {
+      ...input('/uploads/fixture.webp'),
+      published: false,
+      brand: 'Не указан',
+      category: 'Без категории',
+      name: 'maison margela зип-худи б/у',
+    };
+    const first = store.write(draft);
+    const other = store.write({ ...draft, category: 'Трикотаж' });
+    store.db
+      .prepare(
+        'INSERT INTO saby_groups(key,product_id,local_presentation) VALUES(?,?,1)',
+      )
+      .run('saby-manual', other.id);
+    store.db
+      .prepare(
+        "DELETE FROM settings WHERE key='catalogue_names_and_categories_1'",
+      )
+      .run();
+    const v2 = createApp(config);
+    cleanups.push(() => v2.store.close());
+    const migrated = v2.store.get(first.id)!;
+    expect(migrated).toMatchObject({
+      name: 'MAISON MARGIELA ЗИП-ХУДИ',
+      category: 'Худи',
+      brand: 'MAISON MARGIELA',
+      version: first.version + 1,
+      sku: first.sku,
+      stock: first.stock,
+      images: first.images,
+      price: first.price,
+      published: false,
+    });
+    expect(v2.store.get(other.id)?.category).toBe('Трикотаж');
+    const v3 = createApp(config);
+    cleanups.push(() => v3.store.close());
+    expect(v3.store.get(first.id)).toEqual(migrated);
+  });
+  it('принимает название без категории, запоминает ручную правку и перепроверяет массовый выпуск', async () => {
+    const { agent, csrf, store } = await setup();
+    const image = (await upload(agent, csrf)).body.url;
+    const body = {
+      ...input(image),
+      published: false,
+      name: 'nike dunk low',
+      category: '',
+      brand: '',
+    };
+    const post = (data: object) =>
+      agent
+        .post('/api/admin/products')
+        .set('X-CSRF-Token', csrf)
+        .send(data)
+        .expect(201);
+    const first = (await post(body)).body;
+    expect(first).toMatchObject({
+      category: 'Кроссовки',
+      name: 'NIKE DUNK LOW',
+      brand: 'NIKE',
+    });
+    const noPhoto = (await post({ ...body, images: [] })).body;
+    const ambiguous = (await post({ ...body, name: 'JORDAN 1 HI "COFFEE"' }))
+      .body;
+    const manual = (
+      await post({
+        ...body,
+        name: 'Футболка oversize',
+        category: 'Лонгсливы',
+        manualCategory: true,
+      })
+    ).body;
+    expect(
+      (await post({ ...body, name: 'футболка oversize' })).body.category,
+    ).toBe('Лонгсливы');
+    const res = await agent
+      .post('/api/admin/products/bulk')
+      .set('X-CSRF-Token', csrf)
+      .send({
+        action: 'publish',
+        readyOnly: true,
+        items: [
+          first,
+          noPhoto,
+          ambiguous,
+          { ...manual, version: manual.version + 1 },
+        ].map(({ id, version }) => ({ id, version })),
+      })
+      .expect(200);
+    expect(res.body).toMatchObject({
+      done: 1,
+      skipped: { 'без фото': 1, 'сверить модель': 1, 'товар изменён': 1 },
+    });
+    expect(store.get(first.id)?.published).toBe(true);
+    for (const p of [noPhoto, ambiguous, manual])
+      expect(store.get(p.id)?.published).toBe(false);
+  });
+});

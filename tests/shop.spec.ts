@@ -69,7 +69,12 @@ test('поиск, фильтрация, размер, избранное, кор
   await page.getByRole('button', { name: 'Фильтры 1', exact: true }).click();
   await page.getByRole('button', { name: 'Сбросить фильтры' }).click();
   await page.getByRole('button', { name: 'Показать (8)' }).click();
-  await page.getByRole('button', { name: 'SALE', exact: true }).click();
+  await page.getByRole('button', { name: 'Фильтры', exact: true }).click();
+  await page.getByLabel('Только со скидкой').check();
+  await page.getByRole('button', { name: 'Показать (2)' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Фильтры 1', exact: true }),
+  ).toBeVisible();
   await expect(page.locator('.product-card')).toHaveCount(2);
   await expect(page.locator('body')).toHaveJSProperty(
     'scrollWidth',

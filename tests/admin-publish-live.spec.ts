@@ -65,7 +65,7 @@ test('мобильная админка реально публикует имп
         .run('source:' + item.id, item.id);
       return item;
     };
-    const pending = add('Кроссовки из СБИС — без категории', 1, false, true);
+    const pending = add('ПОЗИЦИЯ СБИС БЕЗ КАТЕГОРИИ', 1, false, true);
     const ready = add('Свитшот из СБИС — готов', 1, true);
     // A migrated card can retain informational JSON fields. A status-only
     // change must not send them through the strict full editor schema.
@@ -201,27 +201,24 @@ test('мобильная админка реально публикует имп
     await page.getByRole('button', { name: /Добавить товар/ }).click();
     await page.getByLabel('Название', { exact: true }).fill('Новые кроссовки');
     await page.getByLabel('Цена, ₽', { exact: true }).fill('12900');
-    await page
-      .getByRole('button', { name: 'Опубликовать', exact: true })
-      .click();
-    await expect(page.getByRole('alert')).toHaveText(
-      /выберите категорию товара/,
-    );
-    await page.getByRole('combobox', { name: /^Категория/ }).fill('Кроссовки');
+    await expect(
+      page.getByRole('combobox', { name: /^Категория/ }),
+    ).toHaveValue('Кроссовки');
+    await page.getByRole('textbox', { name: 'Размер', exact: true }).fill('M');
     await page
       .getByRole('button', { name: 'Опубликовать', exact: true })
       .click();
     await expect(
       page.getByText('Товар опубликован', { exact: true }),
     ).toBeVisible();
-    await expect(card('Новые кроссовки')).toBeVisible();
+    await expect(card('НОВЫЕ КРОССОВКИ')).toBeVisible();
     expect(
-      store.list().find((p) => p.name === 'Новые кроссовки'),
+      store.list().find((p) => p.name === 'НОВЫЕ КРОССОВКИ'),
     ).toMatchObject({
       published: true,
       images: [],
     });
-    await card('Новые кроссовки')
+    await card('НОВЫЕ КРОССОВКИ')
       .getByRole('button', { name: 'Редактировать', exact: true })
       .click();
     await page
@@ -241,7 +238,7 @@ test('мобильная админка реально публикует имп
       page.getByText('Товар сохранён', { exact: true }),
     ).toBeVisible();
     expect(
-      store.list().find((p) => p.name === 'Новые кроссовки'),
+      store.list().find((p) => p.name === 'НОВЫЕ КРОССОВКИ'),
     ).toMatchObject({
       published: true,
       category: 'Кроссовки',

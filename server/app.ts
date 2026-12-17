@@ -1,3 +1,12 @@
+import {
+  categoryHints,
+  importedFields,
+  prepareCatalogue,
+  rememberCategory,
+  preparedName,
+} from './catalogue-prep';
+import { cleanedBrand, unknownCategory } from '../shared/merchandise';
+import { readyIssue } from '../shared/review';
 import { validManufacturerSku } from '../shared/media-identity';
 import express, {
   type Request,
@@ -99,6 +108,7 @@ export function createApp(config: Config) {
     }
     store.setSetting('demoSeeded', '1');
   }
+  prepareCatalogue(store, readStoreSettings(store));
   app.disable('x-powered-by');
   // Keep old media on disk for backups and rollback, but don't expose it in the gallery.
   const galleryProduct = ({
@@ -615,13 +625,34 @@ export function createApp(config: Config) {
         .all(),
     });
   });
-  app.get('/api/admin/products', (_req, res) =>
+  app.get('/api/admin/products', (_req, res) => {
+    const configSaby = saby.config();
+    const localStock = configSaby.inventoryMode === 'catalogue';
+    const sources = Object.fromEntries(
+      store.db
+        .prepare(
+          'SELECT product_id,key,hidden,archived,issue FROM saby_groups WHERE product_id IS NOT NULL',
+        )
+        .all()
+        .map(({ product_id, ...row }) => [
+          String(product_id),
+          { ...row, hidden: row.hidden, source: 'saby', localStock },
+        ]),
+    );
+    const products = store
+      .list()
+      .filter((p) => p.archivedAt || sources[p.id]?.hidden !== 2)
+      .map(galleryProduct);
     res.json({
-      products: store
-        .list()
-        .filter((p) => p.archivedAt || saby.info(p.id)?.hidden !== 2)
-        .map(galleryProduct),
-      localAutoPublish: saby.config().autoPublish,
+      products,
+      sources,
+      categoryHints: categoryHints(store),
+      autoPhotos: Boolean(
+        config.aiServiceUrl &&
+        config.aiUsageMode === 'internal-test' &&
+        store.setting('ai_internal_enabled', '1') === '1',
+      ),
+      localAutoPublish: configSaby.autoPublish,
       manufacturerSkus: Object.fromEntries(
         store.db
           .prepare(
@@ -630,17 +661,12 @@ export function createApp(config: Config) {
           .all()
           .map((row) => [row.id, row.value]),
       ),
-      sources: Object.fromEntries(
-        store
-          .list()
-          .flatMap((p) => (saby.info(p.id) ? [[p.id, saby.info(p.id)]] : [])),
-      ),
       brands: store.tags('brands'),
       categories: store.tags('categories'),
       manager: store.setting('manager', config.manager),
       winterSnow: store.setting('winter_snow', '1') === '1',
-    }),
-  );
+    });
+  });
   function validateImages(input: z.infer<typeof productInput>) {
     for (const image of input.images) {
       if (image.startsWith('/images/')) {
@@ -724,17 +750,45 @@ export function createApp(config: Config) {
     const { spin360: _spin, photoAngles: _angles, ...input } = raw;
     return input;
   }
+  function prepInput(raw: Record<string, unknown>, previous?: Product) {
+    if (typeof raw.name !== 'string' || raw.isDemo === true)
+      return stripLegacyGalleryInput(raw);
+    const name = preparedName(raw.name);
+    const brand =
+      typeof raw.brand === 'string'
+        ? cleanedBrand(raw.brand, name)
+        : raw.brand === undefined
+          ? cleanedBrand('', name)
+          : raw.brand;
+    const infer =
+      raw.category === undefined ||
+      raw.category === '' ||
+      (raw.category === unknownCategory && !previous);
+    return stripLegacyGalleryInput({
+      ...raw,
+      name,
+      brand,
+      category: infer
+        ? importedFields(store, name, '', '').category
+        : raw.category,
+    });
+  }
   app.post('/api/admin/products', (req: AuthRequest, res) => {
-    const { manufacturerSku, ...raw } = z
-      .object({ manufacturerSku: labelSku })
+    const { manufacturerSku, manualCategory, ...raw } = z
+      .object({
+        manufacturerSku: labelSku,
+        manualCategory: z.boolean().optional(),
+      })
       .passthrough()
       .parse(req.body);
-    const input = productInput.parse(stripLegacyGalleryInput(raw));
+    const input = productInput.parse(prepInput(raw));
     assertGalleryLength(input.images);
     assertNewPublication(input);
     validateImages(input);
     const p = store.transaction(() => {
       const created = store.write(input);
+      if (manualCategory && !created.isDemo)
+        rememberCategory(store, created.name, created.category);
       if (manufacturerSku)
         store.setSetting('mpn:' + created.id, manufacturerSku);
       store.audit(req.identity!.user, 'create', created.id);
@@ -743,10 +797,11 @@ export function createApp(config: Config) {
     res.status(201).json(galleryProduct(p));
   });
   app.put('/api/admin/products/:id', (req: AuthRequest, res) => {
-    const { version, manufacturerSku, ...raw } = z
+    const { version, manufacturerSku, manualCategory, ...raw } = z
       .object({
         version: z.number().int().positive(),
         manufacturerSku: labelSku,
+        manualCategory: z.boolean().optional(),
       })
       .passthrough()
       .parse(req.body);
@@ -763,7 +818,7 @@ export function createApp(config: Config) {
       });
     const clearColor = raw.color === null;
     if (clearColor) delete raw.color;
-    let input = productInput.parse(stripLegacyGalleryInput(raw));
+    let input = productInput.parse(prepInput(raw, previous));
     if (previous && source) {
       const stockChanged =
         previous.hasSizes !== input.hasSizes ||
@@ -786,6 +841,8 @@ export function createApp(config: Config) {
     if (previous) saby.guardEdit(previous, input);
     const p = store.transaction(() => {
       const updated = store.write(input, String(req.params.id), version);
+      if (manualCategory && !updated.isDemo)
+        rememberCategory(store, updated.name, updated.category);
       if (manufacturerSku !== undefined)
         store.setSetting('mpn:' + updated.id, manufacturerSku ?? '');
       if (previous) saby.afterEdit(previous, updated);
@@ -1114,9 +1171,10 @@ export function createApp(config: Config) {
     res.json(galleryProduct(result));
   });
   app.post('/api/admin/products/bulk', (req: AuthRequest, res) => {
-    const { action, items, value, scope } = z
+    const { action, items, value, scope, readyOnly } = z
       .object({
         action: z.enum(['publish', 'delete', 'brand', 'category']),
+        readyOnly: z.boolean().default(false),
         value: z.string().trim().min(1).max(80).optional(),
         scope: z.enum(['selected', 'catalogue']).default('selected'),
         items: z
@@ -1198,6 +1256,8 @@ export function createApp(config: Config) {
             continue;
           }
           const next = store.write({ ...p, [action]: value! }, p.id, version);
+          if (action === 'category' && !p.isDemo)
+            rememberCategory(store, next.name, next.category);
           saby.afterEdit(p, next);
           store.audit(req.identity!.user, 'bulk-' + action, p.id, p);
           done++;
@@ -1207,7 +1267,7 @@ export function createApp(config: Config) {
           skip('уже опубликован');
           continue;
         }
-        const issue = publicationIssue(p);
+        const issue = readyOnly ? readyIssue(p, source) : publicationIssue(p);
         if (issue || source?.archived) {
           skip(issue ?? 'исключён из СБИС');
           continue;

@@ -1,3 +1,6 @@
+import { importedFields } from '../catalogue-prep';
+import { readStoreSettings } from '../store';
+import { reviewName, unknownCategory } from '../../shared/merchandise';
 import { randomUUID, createHash } from 'node:crypto';
 import {
   readFile,
@@ -1577,13 +1580,21 @@ export class SabyService {
         : (this.store.db
             .prepare('SELECT name FROM saby_folders WHERE id=?')
             .get(first.hierarchicalParent) as { name: string } | undefined);
-    const uncategorized =
-      !folder &&
-      !(
-        group.local_presentation &&
-        previous &&
-        previous.category !== 'Без категории'
-      );
+    const automatic = importedFields(
+      this.store,
+      first.name,
+      rule(first, c.brandRule) ?? 'Не указан',
+      folder?.name ?? '',
+      readStoreSettings(this.store),
+    );
+    const keepPresentation = group.local_presentation && previous;
+    const name = keepPresentation ? previous.name : automatic.name;
+    const brand = keepPresentation ? previous.brand : automatic.brand;
+    const category =
+      keepPresentation && previous.category !== unknownCategory
+        ? previous.category
+        : automatic.category;
+    const uncategorized = category === unknownCategory;
     if (
       items.some(
         (item) =>
@@ -1709,16 +1720,6 @@ export class SabyService {
       images.splice(0, images.length, ...previous.images);
     if (!images.length && previous) images.push(...previous.images);
 
-    const name =
-      group.local_presentation && previous ? previous.name : first.name;
-    const brand =
-      group.local_presentation && previous
-        ? previous.brand
-        : (rule(first, c.brandRule) ?? 'Не указан');
-    const category =
-      group.local_presentation && previous
-        ? previous.category
-        : (folder?.name ?? 'Без категории');
     const unlicensedImages =
       !this.ml.publicationAllowed &&
       images.some((image) =>
@@ -1797,6 +1798,9 @@ export class SabyService {
             : records.some(
                 (row) => row.quantity !== null && row.quantity > 0,
               )) &&
+            !reviewName(name) &&
+            !priceReview &&
+            !maskReview &&
             c.autoPublish &&
             this.config().autoPublish)),
       isDemo: false,

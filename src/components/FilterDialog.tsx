@@ -82,6 +82,7 @@ export function FilterDialog({
             }
           >
             <option value="edit">По умолчанию</option>
+            <option value="new">Сначала новые</option>
             <option value="asc">Сначала дешевле</option>
             <option value="desc">Сначала дороже</option>
           </select>
@@ -165,6 +166,38 @@ export function FilterDialog({
               })
             }
           />
+        </label>
+        {(draft.color || products.some((p) => p.color?.trim())) && (
+          <label>
+            Цвет
+            <select
+              aria-label="Цвет"
+              value={draft.color ?? ''}
+              onChange={(e) => setDraft({ ...draft, color: e.target.value })}
+            >
+              <option value="">Любой цвет</option>
+              {[
+                ...new Set([
+                  ...products.map((p) => p.color?.trim()),
+                  draft.color,
+                ]),
+              ]
+                .filter(Boolean)
+                .map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+            </select>
+          </label>
+        )}
+        <label className="discount-only">
+          <input
+            type="checkbox"
+            checked={Boolean(draft.sale)}
+            onChange={(e) => setDraft({ ...draft, sale: e.target.checked })}
+          />
+          Только со скидкой
         </label>
         <fieldset className="my-sizes" ref={sizing} tabIndex={-1}>
           <legend>Мой размер</legend>

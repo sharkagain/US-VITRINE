@@ -311,3 +311,220 @@ html[data-keyboard-open='true']
 .admin :is(.admin-store-sale, .analytics-table-card, .analytics-more) {
   scroll-margin-block-start: calc(var(--safe-top) + 128px);
 }
+
+/* Full-width rows at 320px and above. */
+.admin .admin-head h2 {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.15;
+}
+.admin .admin-chrome {
+  margin-bottom: 10px;
+}
+.admin .admin-chrome .tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  mask-image: none;
+  padding: 0;
+  overflow: visible;
+}
+.admin .admin-chrome .tabs button {
+  min-width: 0;
+  min-height: 44px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 6px 2px;
+  font-size: clamp(11px, 3.3vw, 14px);
+  line-height: 1.24;
+}
+.admin .admin-quick-actions,
+.admin .quick-filters,
+.admin .quick-identity,
+.admin .quick-optional,
+.admin .row.quick-prices,
+.admin .editor-photos {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.admin .admin-quick-actions {
+  grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr);
+}
+.admin .admin-quick-actions button,
+.admin .quick-filters :is(button, select) {
+  margin: 0;
+  min-width: 0;
+  min-height: 46px;
+  padding: 8px 4px;
+  line-height: 1.28;
+  font-size: clamp(12px, 3.45vw, 15px);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.admin .admin-quick-actions button span {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+.admin .quick-filters select:only-child {
+  grid-column: 1/-1;
+}
+.admin .quick-filters button[aria-pressed='true'] {
+  background: #e5dfd3;
+  color: #151515;
+}
+.admin .admin-bulk.is-compact {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.admin .admin-bulk.is-compact .admin-bulk-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+.admin .admin-bulk.is-compact button {
+  font-size: clamp(12px, 3.5vw, 14px);
+}
+.admin .is-compact #admin-review-summary {
+  grid-column: 1/-1;
+  order: 1;
+  margin: 0;
+}
+.admin .admin-bulk-confirm {
+  margin-bottom: 12px;
+  gap: 8px;
+}
+.admin .admin-bulk-confirm button {
+  white-space: normal;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.admin .product-admin-card > .row:nth-child(2) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  gap: 8px;
+}
+.admin .product-admin-card > .row:nth-child(2):has(.quick-publish) {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) 44px;
+}
+.admin .product-admin-card > .row:nth-child(2) > button {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 8px 2px;
+  line-height: 1.25;
+  font-size: clamp(11px, 3.25vw, 14px);
+}
+.admin .admin-more[open] {
+  grid-column: 1/-1;
+  min-width: 0;
+}
+.admin .admin-more-menu button {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.admin .quick-issue {
+  display: block;
+  color: #e3c696;
+  font-size: 13px;
+  margin-top: 5px;
+}
+.admin .quick-issue::first-letter {
+  text-transform: uppercase;
+}
+.admin
+  .quick-editor
+  :is(.quick-identity, .quick-optional, .quick-prices)
+  :is(.row, label) {
+  margin: 0;
+  min-width: 0;
+  line-height: 1.35;
+}
+.admin
+  .quick-editor
+  :is(.quick-identity, .quick-optional, .quick-prices)
+  label {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: stretch;
+  font-size: 13px;
+  gap: 5px;
+}
+.admin .quick-editor :is(input:not([type='checkbox']), select) {
+  min-width: 0;
+  max-width: 100%;
+  font-size: 16px;
+}
+.admin .quick-editor .editor-title::placeholder {
+  font-size: 13px;
+}
+.admin
+  .quick-editor
+  .editor-photos
+  :is(.admin-gallery-picker, .admin-process-gallery, .admin-upload-gallery) {
+  min-height: 46px;
+  height: auto;
+  min-width: 0;
+  margin: 0;
+  line-height: 1.2;
+}
+.admin .editor-photos :is(.admin-upload-gallery, .admin-process-gallery) {
+  padding: 8px 3px;
+  white-space: normal;
+  font-size: clamp(12px, 3.4vw, 14px);
+}
+.admin .editor-photos .admin-gallery-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.admin .quick-editor .photo-list:empty {
+  display: none;
+}
+.admin .quick-editor .admin-editor-save-actions button {
+  padding-inline: 6px;
+}
+.admin .quick-editor .photo-list:has(.admin-photo-tile) {
+  grid-template-columns: repeat(auto-fill, minmax(min(126px, 100%), 1fr));
+  margin: 10px 0;
+}
+.admin .quick-editor .editor-title {
+  text-transform: uppercase;
+}
+.admin .quick-editor .editor-title::placeholder {
+  text-transform: none;
+}
+.admin .quick-editor .quick-optional label:only-child {
+  grid-column: 1/-1;
+}
+.admin .quick-editor .admin-editor-save-actions {
+  gap: 8px;
+  margin-top: 12px;
+}
+.admin .quick-editor .admin-variant-row {
+  margin-block: 8px;
+}
+.admin .quick-editor .quick-add-size {
+  width: 100%;
+  margin-bottom: 0;
+}
+.admin .admin-catalog-filter-grid button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 44px;
+  font-size: clamp(12px, 3.55vw, 14px);
+  padding: 6px 4px;
+}
+.admin .admin-catalog-filter-grid button span {
+  font-variant-numeric: tabular-nums;
+}
+.admin .admin-quick-actions button span {
+  white-space: nowrap;
+}

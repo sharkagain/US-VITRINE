@@ -107,10 +107,10 @@ test('локальное наличие из редактора и массов�
   await page
     .getByRole('button', { name: 'Опубликовать все', exact: true })
     .click();
-  await expect(page.getByText('Опубликовать 2 товара?')).toBeVisible();
+  await expect(page.getByText('Опубликовать 1 товар?')).toBeVisible();
   await expect(
     page.getByText(
-      'Без категории или подтверждённого наличия товары останутся скрытыми.',
+      'Все готовые товары, независимо от фильтров. На проверку останется 1.',
     ),
   ).toBeVisible();
   await page
@@ -237,7 +237,7 @@ test('сотрудник добавляет, редактирует товар, 
     .getByLabel('Фотографии товара', { exact: true })
     .setInputFiles(['public/images/coat.jpg', 'public/images/shirt.jpg']);
   await expect(page.locator('.photo-list img')).toHaveCount(2);
-  await page.getByLabel('Название', { exact: true }).fill('Комплект одежды');
+  await page.getByLabel('Название', { exact: true }).fill('КОМПЛЕКТ ОДЕЖДЫ');
   await page
     .locator('.admin')
     .getByLabel('Бренд', { exact: true })
@@ -256,6 +256,7 @@ test('сотрудник добавляет, редактирует товар, 
   await expect(
     page.getByRole('button', { name: 'Обложка', exact: true }),
   ).toHaveCount(0);
+  await page.getByRole('textbox', { name: 'Размер', exact: true }).fill('M');
   await page.getByLabel('Количество', { exact: true }).fill('3');
   await page
     .locator('.admin')
@@ -269,7 +270,7 @@ test('сотрудник добавляет, редактирует товар, 
   ).toBeVisible();
   const created = (
     await (await page.request.get('/api/admin/products')).json()
-  ).products.find((p: any) => p.name === 'Комплект одежды');
+  ).products.find((p: any) => p.name === 'КОМПЛЕКТ ОДЕЖДЫ');
   const sku = created.sku;
   expect(sku).toMatch(/^US-\d{6,}$/);
   expect(created.images).toEqual(uploaded);
@@ -289,7 +290,7 @@ test('сотрудник добавляет, редактирует товар, 
   await page
     .locator('.admin-card')
     .filter({ hasText: sku })
-    .getByLabel('Дополнительные действия: Комплект одежды')
+    .getByLabel('Дополнительные действия: КОМПЛЕКТ ОДЕЖДЫ')
     .click();
   await page
     .getByRole('button', { name: 'Остатки и продажа', exact: true })
@@ -313,9 +314,9 @@ test('сотрудник добавляет, редактирует товар, 
     .getByRole('button', { name: 'Каталог', exact: true })
     .click();
   await expect(
-    page.getByRole('button', { name: 'Открыть Комплект одежды' }),
+    page.getByRole('button', { name: 'Открыть КОМПЛЕКТ ОДЕЖДЫ' }),
   ).toBeVisible();
-  await page.getByRole('button', { name: 'Открыть Комплект одежды' }).click();
+  await page.getByRole('button', { name: 'Открыть КОМПЛЕКТ ОДЕЖДЫ' }).click();
   const gallery = page.getByRole('region', { name: 'Фотографии товара' });
   const first = await gallery.locator('img').getAttribute('src');
   await page.getByRole('button', { name: 'Следующее фото' }).click();
@@ -369,7 +370,7 @@ test('сотрудник добавляет, редактирует товар, 
     .click();
   await page.getByRole('button', { name: 'Управление магазином' }).click();
   await page.getByLabel('Поиск в админ-панели').fill(sku);
-  await page.getByLabel('Дополнительные действия: Комплект одежды').click();
+  await page.getByLabel('Дополнительные действия: КОМПЛЕКТ ОДЕЖДЫ').click();
   page.once('dialog', (dialog) => dialog.dismiss());
   await page.getByRole('button', { name: 'Удалить', exact: true }).click();
   await expect(page.locator('.admin-card')).toHaveCount(1);
@@ -900,5 +901,5 @@ test('одновременная продажа не возвращает ост
   await save.click();
   await expect
     .poll(() => saved)
-    .toMatchObject({ version: 2, name: 'Куртка летняя', stock: { L: 0 } });
+    .toMatchObject({ version: 2, name: 'КУРТКА ЛЕТНЯЯ', stock: { L: 0 } });
 });

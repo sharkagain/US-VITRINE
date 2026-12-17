@@ -68,7 +68,7 @@ test('скрыты настройки подборок, существующая
       buyer.getByRole('heading', { name: collection.title }),
     ).toBeVisible();
     await expect(
-      buyer.getByRole('button', { name: /Проверочный свитшот 3.0/ }),
+      buyer.getByRole('button', { name: /ПРОВЕРОЧНЫЙ СВИТШОТ 3.0/ }),
     ).toBeVisible();
     if (process.env.VITRINA_CAPTURE_RELEASE === '1') {
       await buyer.evaluate(async () => {

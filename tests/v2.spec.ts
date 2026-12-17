@@ -148,7 +148,9 @@ test('Размер в наличии, поиск по артикулу и огр
   ).toHaveCount(0);
   await page.getByRole('button', { name: 'Одежда', exact: true }).click();
   await expect(cards).toHaveCount(32);
-  await page.getByRole('button', { name: 'Свитшоты', exact: true }).click();
+  const sheet = page.getByRole('dialog', { name: 'Одежда' });
+  await sheet.getByRole('button', { name: /^Свитшоты\s*32$/ }).click();
+  await expect(sheet).toHaveCount(0);
   await expect(cards).toHaveCount(32);
   expect(
     await cards

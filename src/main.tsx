@@ -1,12 +1,13 @@
+import { CategorySheet } from './components/CategorySheet';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { SlidersHorizontal, Heart, ArrowRight, X, Check } from 'lucide-react';
 import {
+  classification,
   money,
   defaultFilters,
   filterProducts,
   searchProduct,
-  displayName,
   hasDiscount,
   type Filters,
   type MySizes,
@@ -61,6 +62,7 @@ const routeView = (): View =>
 function App() {
   const [view, setView] = useState<View>(routeView),
     [query, setQuery] = useState(''),
+    [family, setFamily] = useState(''),
     [category, setCategory] = useState('Всё'),
     [filters, setFilters] = useState(false),
     [sizeSetup, setSizeSetup] = useState(false),
@@ -138,7 +140,7 @@ function App() {
     };
   }, []);
   const app = useTelegram();
-  const { session, logout } = useSession(app?.initData);
+  const { session } = useSession(app?.initData);
   const startParam = new URLSearchParams(app?.initData).get('start_param');
   const analyticsContext = {
     mode,
@@ -241,16 +243,17 @@ function App() {
     else d?.close();
   }, [active]);
   useEffect(() => {
-    if (active || filters || addressOpen) {
+    if (active || filters || addressOpen || family) {
       const previous = document.body.style.overflow;
       document.body.style.overflow = 'hidden';
       return () => {
         document.body.style.overflow = previous;
       };
     }
-  }, [active, filters, addressOpen]);
+  }, [family, active, filters, addressOpen]);
   useEffect(() => {
-    if (!active && !filters && !addressOpen && view === 'Каталог') return;
+    if (!active && !filters && !addressOpen && !family && view === 'Каталог')
+      return;
     const back = () => {
       const panel = Array.from(
         document.querySelectorAll<HTMLDialogElement>('dialog[open]'),
@@ -277,7 +280,7 @@ function App() {
       b?.offClick(back);
       b?.hide();
     };
-  }, [active, filters, addressOpen, app, view]);
+  }, [family, active, filters, addressOpen, app, view]);
   const navigate = (v: View) => {
     haptic();
     if (v === view) return;
@@ -342,8 +345,27 @@ function App() {
     setQuery('');
     setCategory('Всё');
   };
-  const sections = storefrontCategories(products, store, mySizes);
+  const sections = React.useMemo(
+    () => storefrontCategories(products, store, mySizes),
+    [products, store, mySizes],
+  );
   const effectiveCategory = sections.includes(category) ? category : 'Всё';
+  const primarySections = [
+    'Всё',
+    'Одежда',
+    'Обувь',
+    'Аксессуары',
+    'Мой размер',
+  ].filter((c) => sections.includes(c));
+  const typesByGroup = new Map<string, Set<string>>();
+  for (const p of products) {
+    const { group, type } = classification(p, store);
+    if (!group || !type || !sections.includes(type)) continue;
+    if (!typesByGroup.has(group)) typesByGroup.set(group, new Set());
+    typesByGroup.get(group)!.add(type);
+  }
+  const inSection = (c: string) =>
+    effectiveCategory === c || !!typesByGroup.get(c)?.has(effectiveCategory);
   const productsForCategory = (selectedCategory: string, sizes: MySizes) =>
     products.filter(
       (p) =>
@@ -351,6 +373,19 @@ function App() {
         matchesCategory(p, selectedCategory, store, sizes) &&
         searchProduct(p, query, store),
     );
+  const familyCounts = new Map<string, number>();
+  if (family) {
+    const result = filterProducts(
+      productsForCategory(family, mySizes),
+      appliedFilters,
+    );
+    familyCounts.set(family, result.length);
+    for (const product of result) {
+      const type = classification(product, store).type;
+      if (type && type !== family)
+        familyCounts.set(type, (familyCounts.get(type) ?? 0) + 1);
+    }
+  }
   const baseResults =
     view === 'Избранное'
       ? products.filter((p) => favorites.includes(p.id))
@@ -374,7 +409,10 @@ function App() {
     Number(!!brand) +
     Number(!!sizeFilter) +
     Number(price !== null) +
-    Number(sort !== 'edit');
+    Number(sort !== 'edit') +
+    Number(!!appliedFilters.color) +
+    Number(!!appliedFilters.sale) +
+    Number(['SALE', 'Новинки'].includes(effectiveCategory));
   const featuredSale =
     view === 'Каталог' &&
     mode === 'commercial' &&
@@ -672,11 +710,14 @@ function App() {
                     catalogPosition.current.x = e.currentTarget.scrollLeft;
                   }}
                 >
-                  {sections.map((c) => (
+                  {primarySections.map((c) => (
                     <button
                       key={c}
-                      aria-pressed={effectiveCategory === c}
-                      className={effectiveCategory === c ? 'selected' : ''}
+                      aria-pressed={inSection(c)}
+                      aria-haspopup={
+                        typesByGroup.get(c)?.size ? 'dialog' : undefined
+                      }
+                      className={inSection(c) ? 'selected' : ''}
                       onClick={() => {
                         haptic();
                         if (
@@ -687,11 +728,19 @@ function App() {
                           setFilters(true);
                           return;
                         }
+                        if (typesByGroup.get(c)?.size) {
+                          setFamily(c);
+                          return;
+                        }
                         setCategory(c);
                       }}
                     >
-                      {c}
-                      {c === 'SALE' && <span className="sale-dot" />}
+                      {inSection(c) && effectiveCategory !== c
+                        ? effectiveCategory
+                        : c}
+                      {typesByGroup.get(c)?.size ? (
+                        <span aria-hidden="true" className="chip-caret" />
+                      ) : null}
                     </button>
                   ))}
                 </div>
@@ -771,13 +820,19 @@ function App() {
                       </button>
                     </div>
                     <button className="product-info" onClick={() => open(p)}>
-                      {p.brand && p.brand.toLowerCase() !== 'не указан' && (
-                        <span className="brand">{p.brand}</span>
-                      )}
                       <div
                         className={`product-caption${shownSizes.length > 13 ? ' product-caption-stacked' : ''}`}
                       >
-                        <h3>{displayName(p)}</h3>
+                        <h3>
+                          {p.brand &&
+                            p.brand.toLowerCase() !== 'не указан' &&
+                            !p.name
+                              .toUpperCase()
+                              .includes(p.brand.toUpperCase()) && (
+                              <span className="brand">{p.brand}</span>
+                            )}
+                          {p.name}
+                        </h3>
                         <span className="sizes">{shownSizes}</span>
                       </div>
                       <div className="prices">
@@ -941,14 +996,6 @@ function App() {
                 </button>
               </div>
             )}
-            {session.user && (
-              <button
-                className="copy-order"
-                onClick={() => void logout().catch((e) => setToast(e.message))}
-              >
-                Выйти из аккаунта
-              </button>
-            )}
           </section>
         )}
         {view === 'Управление' && (
@@ -1025,6 +1072,28 @@ function App() {
             : undefined
         }
       />
+      {family && (
+        <CategorySheet
+          group={family}
+          current={effectiveCategory}
+          options={[
+            family,
+            ...[...(typesByGroup.get(family) ?? [])].sort((a, b) =>
+              a.localeCompare(b, 'ru'),
+            ),
+          ]
+            .map((label) => ({
+              label,
+              count: familyCounts.get(label) ?? 0,
+            }))
+            .filter((o) => o.count > 0 || o.label === family)}
+          onChange={(name) => {
+            setCategory(name);
+            setFamily('');
+          }}
+          onDismiss={() => setFamily('')}
+        />
+      )}
       <FilterDialog
         open={filters}
         focusSizes={sizeSetup}

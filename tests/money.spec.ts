@@ -87,7 +87,7 @@ test('показывает целые рубли и сохраняет стар�
       page.getByText('Товар сохранён', { exact: true }),
     ).toBeVisible();
     expect(await saved()).toMatchObject({
-      name: 'Переименованный товар',
+      name: 'ПЕРЕИМЕНОВАННЫЙ ТОВАР',
       price: 24990.5,
       oldPrice: 29990.49,
     });

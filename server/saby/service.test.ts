@@ -484,7 +484,9 @@ it('retains a manually corrected colour across price and catalogue sync without 
   const t = await setup(2);
   t.service.begin('test');
   await t.drain();
-  const p = t.store.list().find((row) => row.name === item(1).name)!;
+  const p = t.store
+    .list()
+    .find((row) => row.name === item(1).name.toUpperCase())!;
   const local = t.store.write({ ...p, color: 'Графит' }, p.id, p.version);
   t.service.afterEdit(p, local);
   t.service.begin('prices');
@@ -501,7 +503,7 @@ it('retains a manually corrected colour across price and catalogue sync without 
   t.service.begin('full', true);
   await t.drain();
   expect(t.store.get(p.id)).toMatchObject({
-    name: 'Футболка 1',
+    name: 'ФУТБОЛКА 1',
     color: 'Графит',
     price: 1360,
     images: p.images,
@@ -893,7 +895,9 @@ it('catalogue-only imports unknown stock, missing categories/photos as drafts an
   expect(get.mock.calls.some(([endpoint]) => endpoint === 'balances')).toBe(
     false,
   );
-  const missing = t.store.list().find((p) => p.name === item(1).name)!;
+  const missing = t.store
+    .list()
+    .find((p) => p.name === item(1).name.toUpperCase())!;
   expect(missing).toMatchObject({
     category: 'Без категории',
     images: [],
@@ -901,7 +905,7 @@ it('catalogue-only imports unknown stock, missing categories/photos as drafts an
     stockConfirmed: false,
     availability: 'sold_out',
   });
-  let p = t.store.list().find((p) => p.name === item(2).name)!;
+  let p = t.store.list().find((p) => p.name === item(2).name.toUpperCase())!;
   expect(() => t.service.guardEdit(p, { ...p, published: true })).toThrow();
   t.service.localAvailability([{ id: p.id, version: p.version }], 'confirm');
   p = t.store.get(p.id)!;
@@ -946,8 +950,12 @@ it('retains a manually published empty gallery through Saby sync', async () => {
   ]);
   t.service.begin('full', true);
   await t.drain();
-  const first = t.store.list().find((p) => p.name === item(1).name)!;
-  const second = t.store.list().find((p) => p.name === item(2).name)!;
+  const first = t.store
+    .list()
+    .find((p) => p.name === item(1).name.toUpperCase())!;
+  const second = t.store
+    .list()
+    .find((p) => p.name === item(2).name.toUpperCase())!;
   expect(first.published).toBe(false);
   expect(second.published).toBe(false);
   const input = { ...first, published: true };
