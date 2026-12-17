@@ -114,9 +114,6 @@
   object-fit: contain;
   padding: 10px 9px 10px 2px;
 }
-.sale-hero-image .stone-photo img.surface-stone {
-  filter: drop-shadow(0 5px 8px #0005);
-}
 .sale-hero-arrow {
   position: absolute;
   top: 8px;

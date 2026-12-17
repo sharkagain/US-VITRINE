@@ -38,12 +38,7 @@ test('Графитовый фон показывает ту же вещь без
       getComputedStyle(img).filter,
       getComputedStyle(img.parentElement!).backgroundImage,
     ]),
-  ).toEqual([
-    'none',
-    'rgba(0, 0, 0, 0)',
-    expect.stringContaining('drop-shadow'),
-    expect.stringContaining('radial-gradient'),
-  ]);
+  ).toEqual(['none', 'rgba(0, 0, 0, 0)', 'none', 'none']);
   await expect(cards.locator('.stone-photo')).toHaveCSS(
     'background-color',
     'rgba(0, 0, 0, 0)',

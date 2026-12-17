@@ -81,12 +81,12 @@ test('editor batch does all five with the same backdrop, centers offsets and lea
     .webp()
     .toBuffer();
   let calls = 0;
+  let busyReplies = 0;
   let active = 0;
   let maxActive = 0;
   const mockAI = createServer(async (req, res) => {
     active++;
     maxActive = Math.max(maxActive, active);
-    const sequence = ++calls;
     for await (const _chunk of req) {
       /* request body must be drained */
     }
@@ -97,6 +97,13 @@ test('editor batch does all five with the same backdrop, centers offsets and lea
       throw new Error(
         'Editor should use the existing local segmentation service',
       );
+    if (calls === 2 && !busyReplies) {
+      busyReplies++;
+      active--;
+      res.writeHead(429);
+      return res.end();
+    }
+    const sequence = ++calls;
     const warnings = sequence === 2 ? 'mask_uncertain' : '';
     res.writeHead(200, {
       'Content-Type': 'image/webp',
@@ -140,6 +147,7 @@ test('editor batch does all five with the same backdrop, centers offsets and lea
     expect(body.results[1]).toEqual({ image: urls[1] });
     expect(body.results[3]).toEqual({ image: urls[3] });
     expect(calls).toBe(5);
+    expect(busyReplies).toBe(1);
     expect(maxActive).toBe(1);
     expect(t.store.get(p.id)?.images).toEqual(urls);
     const accepted = [0, 2, 4];

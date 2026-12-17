@@ -148,6 +148,83 @@ def enclosed_repairs(alpha, rgb):
         alpha[yy,xx]=1.;repaired+=len(points)
     return alpha,repaired
 
+def clear_open_backdrop(alpha, rgb):
+    """Clear a coherent light backdrop in long, open gaps, not white cloth.
+
+    The gap needs a path to the exterior, two darker foreground boundaries
+    and a widening opening. Internal prints and ambiguous components stay.
+    """
+    h, w = alpha.shape
+    intact = int(np.count_nonzero(alpha >= .65))
+    if min(h, w) < 70 or intact < h*w*.10:
+        return alpha, 0
+    values = rgb.astype(np.int16)
+    light = values.min(axis=-1)
+    chroma = values.max(axis=-1) - light
+    outer = values[(alpha <= .06) & (light >= 213) & (chroma <= 12)]
+    if len(outer) < h*w*.06:
+        return alpha, 0
+    reference = np.median(outer, axis=0)
+    if np.quantile(np.max(np.abs(outer - reference), axis=1), .80) > 22:
+        return alpha, 0
+    near = (light >= max(204, reference.min()-33)) & (chroma <= 13)
+    near &= np.max(np.abs(values-reference),axis=-1) <= 35
+    outside = exterior_low(near | (alpha <= .06))
+    if outside is None:
+        return alpha, 0
+    eligible = near & outside
+    dark_edge = (alpha >= .67) & (light <= reference.min()-38)
+    hits = np.zeros_like(eligible)
+    for y in range(int(h*.37), h):
+        row = np.r_[False, eligible[y], False]
+        points = np.flatnonzero(row[:-1] != row[1:])
+        for left, right in zip(points[::2], points[1::2]):
+            if (left < 3 or right > w-3 or not 2 <= right-left <= w*.20
+                or not dark_edge[y, left-3:left].any()
+                or not dark_edge[y, right:right+3].any()):
+                continue
+            hits[y,left:right] = True
+    seen = np.zeros_like(hits)
+    cleared = np.zeros_like(hits)
+    openings = []
+    for y,x in zip(*np.where(hits)):
+        if seen[y,x]:
+            continue
+        queue=deque([(int(y),int(x))]); seen[y,x]=True; group=[]
+        while queue:
+            cy,cx=queue.popleft(); group.append((cy,cx))
+            for dy,dx in NEIGHBORS:
+                ny,nx=cy+dy,cx+dx
+                if 0<=ny<h and 0<=nx<w and hits[ny,nx] and not seen[ny,nx]:
+                    seen[ny,nx]=True; queue.append((ny,nx))
+        gy,gx=np.array(group).T
+        top,bottom=int(gy.min()),int(gy.max())
+        depth=bottom-top+1
+        if depth < h*.12 or bottom < h*.64:
+            continue
+        widths=np.bincount(gy-top,minlength=depth)
+        k=max(2,depth//3)
+        if np.mean(widths[-k:]) < np.mean(widths[:k])*1.22:
+            continue
+        cleared[gy,gx]=True
+        openings.append((float(np.median(gx)), bottom))
+    if len(openings) >= 2:
+        left, right = min(openings), max(openings)
+        if right[0]-left[0] >= w*.24:
+            # Backdrop under a hem can bridge the two confirmed openings.
+            # Only follow it below the last contrasting textile in each column.
+            for x in range(int(left[0]), int(right[0])+1):
+                fabric=np.flatnonzero(dark_edge[:,x])
+                if len(fabric) and fabric[-1] > h*.66:
+                    start=max(int(fabric[-1])+2,min(left[1],right[1]))
+                    cleared[start:,x] |= eligible[start:,x]
+    count=int(np.count_nonzero(cleared & (alpha > .15)))
+    if not 3 <= count <= intact*.10:
+        return alpha, 0
+    result=alpha.copy()
+    result[cleared]=0
+    return result,count
+
 def box_mean(value, radius):
     # Float64 integral avoids cancellation; float32 output at bounded guide resolution.
     padded=np.pad(value,((radius,radius),(radius,radius)),mode='edge')
@@ -175,10 +252,14 @@ def refine(image, prediction, box, cleanup=.4):
     rgb = np.asarray(small.convert('RGB'))
     p,repaired=enclosed_repairs(p,rgb)
     p,detail_floor,details=edge_details(p,rgb)
+    p,cleared=clear_open_backdrop(p,rgb)
+    detail_floor[p==0]=0
     small.close()
     del rgb
     if repaired:
         warnings.append('interior_repaired')
+    if cleared:
+        warnings.append('open_backdrop_cleared')
     guide=ImageOps.contain(image,(REFINE_EDGE,REFINE_EDGE),Image.Resampling.LANCZOS)
     gray=np.asarray(guide.convert('L'),dtype=np.float32)/255
     mask=Image.fromarray(np.uint8(p*255)).resize(guide.size,Image.Resampling.BICUBIC)

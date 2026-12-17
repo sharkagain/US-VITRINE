@@ -1,19 +1,13 @@
 /* The transparent cutout stays unchanged; every processed photo uses the
- * same graphite lighting as the approved catalog. */
+ * same quiet graphite surface. The product color is untouched. */
 :root {
   --product-photo-base: #161514;
-  --product-photo-backdrop: radial-gradient(
-    ellipse at 50% 52%,
-    #8a888080 0%,
-    #55534e6b 36%,
-    #1a191900 72%
-  );
 }
 .stone-photo {
   display: block;
   max-width: 100%;
   border-radius: inherit;
-  background: var(--product-photo-backdrop) var(--product-photo-base);
+  background: var(--product-photo-base);
   overflow: hidden;
   isolation: isolate;
 }
@@ -23,7 +17,6 @@
   object-fit: contain;
   mix-blend-mode: normal;
   background: none !important;
-  filter: drop-shadow(0 2px 3px #0005);
 }
 
 .product-visual .image-button > .stone-photo,

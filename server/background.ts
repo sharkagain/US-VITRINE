@@ -2,6 +2,7 @@ import type { Express, Request } from 'express';
 import { readFile, writeFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import sharp from 'sharp';
 import { z } from 'zod';
 import { rateLimit } from 'express-rate-limit';
@@ -135,18 +136,26 @@ export function registerBackground(
     if (!url || !enabled()) throw new Error('Processor unavailable');
     const input = await readFile(filename(original));
     if (input.length > 16 * 1024 * 1024) throw new Error('File limit');
-    const result = await fetch(
-      `${url.replace(/\/$/, '')}/process/transparent`,
-      {
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(45000)]);
+    const segment = () =>
+      fetch(`${url.replace(/\/$/, '')}/process/transparent`, {
         method: 'POST',
         headers: {
           'Content-Type': 'image/webp',
           'X-Edge-Cleanup': String(cleanup),
         },
         body: new Uint8Array(input),
-        signal: AbortSignal.any([signal, AbortSignal.timeout(45000)]),
-      },
-    );
+        signal: deadline,
+      });
+    let result = await segment();
+    // The local worker can still be releasing the previous photo after
+    // sending its bytes. Retry a busy response before keeping the original.
+    for (const wait of [150, 400, 850, 1500]) {
+      if (result.status !== 429) break;
+      await result.body?.cancel();
+      await delay(wait, undefined, { signal: deadline });
+      result = await segment();
+    }
     if (!result.ok || !result.body) throw new Error('Processor unavailable');
     const reader = result.body.getReader(),
       chunks: Uint8Array[] = [];

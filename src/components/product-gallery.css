@@ -88,5 +88,5 @@ dialog.gallery-zoom {
 }
 .gallery-zoom:has(> .gallery-model-caption) .gallery-zoom-scroll {
   max-height: calc(72dvh - 56px);
-  background: white;
+  background: var(--product-photo-base);
 }

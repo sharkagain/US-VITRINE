@@ -363,6 +363,15 @@ class Release:
             self.disable();raise
         print('Локальный ИИ включён; app не перезапускался.')
 
+    def repair_tiger_gallery(self, target):
+        if not target or not re.fullmatch(r'[0-9a-f]{40}',target):
+            raise ReleaseError('Для замены фото нужен SHA установленного релиза.')
+        state=json.loads(self.state_path.read_text())
+        if state['status']!='active' or state['target']!=target or run('git','rev-parse','HEAD')!=target:
+            raise ReleaseError('Не подтверждено успешное обновление; фото не менялись.')
+        cid,_=self.discover()
+        run('docker','exec',cid,'node','scripts/repair-tiger-gallery.mjs','--apply',capture=False)
+
     def status(self):
         self.discover()
         self.compose(False,'ps',override=False,capture=False)
@@ -382,7 +391,7 @@ def main():
     for name in ['SIGINT','SIGTERM','SIGHUP']:
         signal.signal(getattr(signal,name),interrupted)
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['update','update-3','update-ai-internal','disable-ai','enable-ai-internal','disable-saby','rollback','status'])
+    parser.add_argument('action',choices=['update','update-3','update-ai-internal','disable-ai','enable-ai-internal','disable-saby','rollback','status','repair-tiger-gallery'])
     parser.add_argument('--target',default=None)
     parser.add_argument('--private-360',action='store_true')
     parser.add_argument('--saby-credentials',default=None)
@@ -399,6 +408,7 @@ def main():
         elif args.action=='disable-saby': release.disable_saby()
         elif args.action=='disable-ai': release.disable()
         elif args.action=='enable-ai-internal': release.enable()
+        elif args.action=='repair-tiger-gallery': release.repair_tiger_gallery(args.target)
         elif args.action=='rollback': release.restore()
         else: release.status()
     except (Exception,KeyboardInterrupt) as error:

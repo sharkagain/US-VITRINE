@@ -125,5 +125,26 @@ class InputSizeTests(unittest.TestCase):
                 self.assertFalse(supports_normalized_size(*size))
 
 
-if __name__ == '__main__':
+
+class OpenBackdropTests(unittest.TestCase):
+    def test_removes_open_tapered_sleeve_space_but_keeps_white_print_and_cuffs(self):
+        from ai.matte import clear_open_backdrop
+        h=w=240
+        rgb=np.full((h,w,3),250,np.uint8)
+        mask=np.zeros((h,w),np.float32)
+        rgb[50:190,38:204]=58
+        mask[50:190,38:204]=1
+        for y in range(104,190):
+            rgb[y, 83-(y-104)//4:86, :]=250
+        rgb[76:90,104:136]=250
+        rgb[176:190,46:58]=250
+        corrected,n=clear_open_backdrop(mask,rgb)
+        self.assertGreater(n,450)
+        self.assertEqual(corrected[150,81],0.)
+        self.assertEqual(corrected[82,116],1.)
+        self.assertEqual(corrected[185,51],1.)
+        self.assertEqual(corrected[140,98],1.)
+
+
+if __name__ == "__main__":
     unittest.main()

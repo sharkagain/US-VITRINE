@@ -98,7 +98,7 @@
   aspect-ratio: 1;
   overflow: hidden;
   border: 0;
-  background: #ecebea;
+  background: var(--product-photo-base);
 }
 .admin .photo-list .admin-photo-preview img {
   display: block;

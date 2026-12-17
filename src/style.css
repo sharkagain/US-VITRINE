@@ -2341,7 +2341,7 @@ html[data-keyboard-open='true'] .bottom-nav {
 
 /* Photo surfaces keep the original proportions. */
 img.surface-white {
-  background-color: #fff !important;
+  background-color: var(--product-photo-base) !important;
   background-image: none !important;
 }
 img.surface-transparent {
@@ -3126,7 +3126,7 @@ body:has(#root > header) {
   isolation: isolate;
 }
 #collection .product-visual .image-button > .stone-photo {
-  background-color: transparent;
+  background: transparent;
 }
 #collection .product-visual .favorite::before {
   background: #f2efe9de;

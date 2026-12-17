@@ -93,7 +93,7 @@ test('галерея: карточка без фото, затем одна об
   await expect(page.locator('.photo-list .stone-photo')).toHaveCount(4);
   await expect(page.locator('.photo-list .stone-photo').first()).toHaveCSS(
     'background-image',
-    /radial-gradient/,
+    'none',
   );
   await expect(page.locator('.photo-list .stone-photo').first()).toHaveCSS(
     'background-color',
