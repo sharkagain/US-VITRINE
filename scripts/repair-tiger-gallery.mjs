@@ -169,17 +169,24 @@ async function apply() {
     db.close();
   }
 }
-try {
-  if (process.argv[2] === '--preview' && process.argv.length === 5) {
-    await writeFile(
-      process.argv[4],
-      await repair(await readFile(process.argv[3])),
-      { flag: 'wx' },
-    );
-  } else if (process.argv[2] === '--apply' && process.argv.length === 3)
-    await apply();
-  else throw Error('Укажите --apply или --preview INPUT OUTPUT.');
-} catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
+
+export async function verifiedBack(input) {
+  return hash(input) === expected ? repair(input) : undefined;
+}
+
+if (import.meta.main) {
+  try {
+    if (process.argv[2] === '--preview' && process.argv.length === 5) {
+      await writeFile(
+        process.argv[4],
+        await repair(await readFile(process.argv[3])),
+        { flag: 'wx' },
+      );
+    } else if (process.argv[2] === '--apply' && process.argv.length === 3)
+      await apply();
+    else throw Error('Укажите --apply или --preview INPUT OUTPUT.');
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
 }

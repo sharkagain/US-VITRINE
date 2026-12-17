@@ -297,6 +297,11 @@ class Release:
                 print('АВТООТКАТ НЕ ПОДТВЕРЖДЁН:',str(rollback_error),file=sys.stderr)
                 print('Повторите через сохранённый .git/vitrina-release/operator.py rollback.',file=sys.stderr)
             raise
+        # The health checks and backup must finish before the first photo
+        # change. Scan failures are reported without rolling back a healthy app.
+        if preserve_ai and not private_360:
+            print('Проверяем все ракурсы товаров. Магазин уже работает.',flush=True)
+            run('docker','exec',new,'node','--import','tsx','scripts/audit-gallery.mjs','--apply',capture=False)
 
     def load(self):
         self.state=json.loads(self.state_path.read_text())

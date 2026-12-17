@@ -10,7 +10,13 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run format:check
+      - name: Check formatting and show fixes on failure
+        run: |
+          npm run format:check || {
+            npm run format
+            git diff --unified=2 --no-color -- server scripts src tests
+            exit 1
+          }
       - run: npm run typecheck
       - run: npm test
       - run: python3 -m unittest ai.test_install scripts.test_release

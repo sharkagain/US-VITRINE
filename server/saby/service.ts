@@ -1,5 +1,6 @@
 import { importedFields } from '../catalogue-prep';
 import { readStoreSettings } from '../store';
+import { checkedMask } from '../cutout';
 import { reviewName, unknownCategory } from '../../shared/merchandise';
 import { randomUUID, createHash } from 'node:crypto';
 import {
@@ -1714,7 +1715,13 @@ export class SabyService {
       }
       // A cached uncertain result is not put on the storefront. Keeping ai_path
       // still deduplicates jobs, and the original stays available to the editor.
-      images.push(candidate && !needsReview ? candidate : media.optimized);
+      const selected = candidate && !needsReview ? candidate : media.optimized;
+      const fixed = this.store.setting('gap-fixed:' + selected);
+      const keepFix =
+        fixed &&
+        previous?.images.includes(fixed) &&
+        existsSync(path.join(this.store.directory, fixed.slice(1)));
+      images.push(keepFix ? fixed : selected);
     }
     if (group.local_images && previous)
       images.splice(0, images.length, ...previous.images);
@@ -1937,9 +1944,11 @@ export class SabyService {
     const original = await readFile(
       path.join(this.store.directory, media.optimized.slice(1)),
     );
-    const result = await this.ml.process(original);
+    const output = await this.ml.process(original);
+    const warnings = [...(this.ml.qualityWarnings ?? [])];
     let optimized: Buffer;
     try {
+      const result = await checkedMask(output, warnings);
       const meta = await sharp(result, {
         limitInputPixels: 16000000,
       }).metadata();
@@ -1964,7 +1973,7 @@ export class SabyService {
       .prepare(
         'INSERT INTO photo_processing(path,cleanup,warnings) VALUES(?,?,?)',
       )
-      .run(target, 0.4, JSON.stringify(this.ml.qualityWarnings ?? []));
+      .run(target, 0.4, JSON.stringify(warnings));
     this.store.db
       .prepare('UPDATE saby_media SET ai_path=? WHERE key=?')
       .run(target, key);

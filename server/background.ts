@@ -10,6 +10,7 @@ import type { Store } from './database';
 import type { User } from '../shared/types';
 import { galleryPhotoLimit, photoSuffix } from '../shared/photo';
 import { editAlpha } from './photo-edits';
+import { checkedMask, inspectCutout } from './cutout';
 import {
   detectForeground,
   renderCentered,
@@ -175,7 +176,8 @@ export function registerBackground(
       .split(',')
       .filter((v) => /^[a-z_]{1,60}$/.test(v))
       .slice(0, 8);
-    return { output: Buffer.concat(chunks), warnings };
+    const output = await checkedMask(Buffer.concat(chunks), warnings);
+    return { output, warnings };
   }
   if (batch)
     registerPhotoBatch(
@@ -192,7 +194,7 @@ export function registerBackground(
         try {
           const original = source(image);
           if (original !== image) {
-            // A stored clean mask is reused verbatim; segmentation is not repeated.
+            // Check legacy masks even when no new segmentation is needed.
             const mask = await readFile(filename(image));
             if (
               !/-a[234]\.webp$/.test(image) ||
@@ -204,12 +206,16 @@ export function registerBackground(
                 'SELECT cleanup,warnings FROM photo_processing WHERE path=?',
               )
               .get(image) as { cleanup: number; warnings: string } | undefined;
+            const warnings: string[] = prior ? JSON.parse(prior.warnings) : [];
+            const output = await checkedMask(mask, warnings);
+            if (warnings.some((warning) => maskReviewWarnings.has(warning)))
+              throw new Error('Uncertain foreground');
             return await save(
-              mask,
+              output,
               original,
               'stone',
               prior?.cleanup ?? 0,
-              prior ? JSON.parse(prior.warnings) : [],
+              warnings,
               req,
             );
           }
@@ -277,8 +283,24 @@ export function registerBackground(
           if (original !== image && /-a5\.webp$/.test(image)) {
             const meta = await sharp(filename(image)).metadata();
             if (meta.hasAlpha && meta.width === 1200 && meta.height === 1200) {
-              results.push({ image, url: image });
-              continue;
+              const check = await inspectCutout(await readFile(filename(image)));
+              if (!check.review) {
+                const url = check.changed
+                  ? (
+                      await save(
+                        check.bytes,
+                        original,
+                        'stone',
+                        0.2,
+                        ['sleeve_gap_cleared'],
+                        req,
+                        true,
+                      )
+                    ).url
+                  : image;
+                results.push({ image, url });
+                continue;
+              }
             }
           }
           // Keep the segmentation conservative: the photo should not lose
@@ -428,11 +450,13 @@ export function registerBackground(
           continue;
         }
         try {
-          const output = await renderCentered(
+          const mask = await checkedMask(
             await readFile(filename(item.image)),
-            item.bounds,
-            height,
+            item.warnings,
           );
+          if (item.warnings.includes('mask_review_required'))
+            throw new Error('Uncertain foreground');
+          const output = await renderCentered(mask, item.bounds, height);
           const variant = await save(
             output,
             item.image,

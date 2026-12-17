@@ -7,6 +7,7 @@ import {
 } from './catalogue-prep';
 import { cleanedBrand, unknownCategory } from '../shared/merchandise';
 import { readyIssue } from '../shared/review';
+import { markedPhotos } from './cutout';
 import { validManufacturerSku } from '../shared/media-identity';
 import express, {
   type Request,
@@ -646,6 +647,7 @@ export function createApp(config: Config) {
     res.json({
       products,
       sources,
+      photoReview: [...markedPhotos(store)],
       categoryHints: categoryHints(store),
       autoPhotos: Boolean(
         config.aiServiceUrl &&
@@ -1208,6 +1210,7 @@ export function createApp(config: Config) {
     let done = 0;
     store.db.exec('BEGIN IMMEDIATE');
     try {
+      const marked = readyOnly ? markedPhotos(store) : new Set<string>();
       if (scope === 'catalogue') {
         const current = store
           .list()
@@ -1265,6 +1268,10 @@ export function createApp(config: Config) {
         }
         if (p.published) {
           skip('уже опубликован');
+          continue;
+        }
+        if (p.images.some((image) => marked.has(image))) {
+          skip('проверить фото');
           continue;
         }
         const issue = readyOnly ? readyIssue(p, source) : publicationIssue(p);

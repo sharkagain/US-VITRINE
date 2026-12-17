@@ -33,6 +33,7 @@ import { skuFromName, validManufacturerSku } from '../../shared/media-identity';
 
 type AdminData = {
   autoPhotos?: boolean;
+  photoReview?: string[];
   categoryHints?: Record<string, string>;
   manufacturerSkus?: Record<string, string>;
   products: Product[];
@@ -726,12 +727,21 @@ export function AdminPanel({
     !categoryFilter ||
     normalizeSearch(p.category) === normalizeSearch(categoryFilter) ||
     (grouping.includes(categoryFilter) && matchesCategory(p, categoryFilter));
+  const photoReview = new Set(data.photoReview);
+  const photoProblem = (p: Product) => {
+    const indices = p.images.flatMap((image, i) =>
+      photoReview.has(image) ? [i + 1] : [],
+    );
+    return indices.length ? 'Проверить фото № ' + indices.join(', ') : '';
+  };
   const problem = (p: Product) =>
     unresolvedSale?.id === p.id
       ? 'проверить продажу'
-      : readyIssue(p, data.sources?.[p.id]);
+      : photoProblem(p) || readyIssue(p, data.sources?.[p.id]);
   const needs = (p: Product) =>
-    !p.isDemo && !p.archivedAt && !p.published && Boolean(problem(p));
+    !p.isDemo &&
+    !p.archivedAt &&
+    (p.published ? Boolean(photoProblem(p)) : Boolean(problem(p)));
   const candidates = scoped.filter(
     (p) =>
       normalizeSearch(`${p.name} ${p.sku} ${p.brand}`).includes(
@@ -757,7 +767,7 @@ export function AdminPanel({
   const active = data.products.filter((p) => !p.archivedAt);
   const unpublished = active.filter((p) => !p.published && !p.isDemo);
   const eligible = unpublished.filter((p) => !problem(p));
-  const needsCount = unpublished.length - eligible.length;
+  const needsCount = active.filter(needs).length;
   const reviewSet = list.filter(
     (p) => !p.archivedAt && !p.isDemo && !p.published,
   );
@@ -2015,8 +2025,10 @@ export function AdminPanel({
                         {p.category &&
                           p.category !== unknownCategory &&
                           ' · ' + p.category}
-                        {!p.published && !p.isDemo && problem(p) && (
-                          <span className="quick-issue">{problem(p)}</span>
+                        {!p.archivedAt && needs(p) && (
+                          <span className="quick-issue">
+                            {p.published ? photoProblem(p) : problem(p)}
+                          </span>
                         )}
                       </p>
                     </div>
