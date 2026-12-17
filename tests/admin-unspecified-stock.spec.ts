@@ -104,7 +104,7 @@ for (const width of [320, 393]) {
       await expect(cards).toContainText('БЕЗ РАЗМЕРА В НАЛИЧИИ');
       await expect(group).toHaveCount(0);
       await views
-        .getByRole('button', { name: 'Неопубликованные', exact: true })
+        .getByRole('button', { name: 'Черновики', exact: true })
         .click();
       await expect(filter).toHaveAttribute('aria-pressed', 'true');
       await expect(filter.locator('span')).toHaveText('1');

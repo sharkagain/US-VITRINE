@@ -231,9 +231,7 @@ test('мобильная админка реально публикует имп
       category: 'Кроссовки',
       stock: { '44.5': 1 },
     });
-    await page
-      .getByRole('button', { name: 'Неопубликованные', exact: true })
-      .click();
+    await page.getByRole('button', { name: 'Черновики', exact: true }).click();
     await card(zero.name)
       .getByRole('button', { name: 'Редактировать', exact: true })
       .click();
@@ -270,9 +268,7 @@ test('мобильная админка реально публикует имп
     });
     await expect(page.getByText('Товар скрыт', { exact: true })).toBeVisible();
     await expect(list).toHaveCount(0);
-    await page
-      .getByRole('button', { name: 'Неопубликованные', exact: true })
-      .click();
+    await page.getByRole('button', { name: 'Черновики', exact: true }).click();
     await expect(list.getByText(/Черновик/)).toBeVisible();
     expect((await fetch(backend + '/api/products/' + ready.id)).status).toBe(
       404,

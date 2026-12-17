@@ -156,9 +156,7 @@ test('publish all photographed matches beyond first page with explicit confirmat
   );
   await page.getByRole('button', { name: 'Отмена', exact: true }).click();
   await expect(cards).toHaveCount(1);
-  await page
-    .getByRole('button', { name: 'Неопубликованные', exact: true })
-    .click();
+  await page.getByRole('button', { name: 'Черновики', exact: true }).click();
   await expect(filter).toHaveAttribute('aria-pressed', 'true');
   await expect(cards).toHaveCount(0);
   await search.clear();

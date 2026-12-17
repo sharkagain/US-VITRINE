@@ -1789,7 +1789,7 @@ export function AdminPanel({
               >
                 {(
                   [
-                    ['unpublished', 'Неопубликованные', drafts.length],
+                    ['unpublished', 'Черновики', drafts.length],
                     ['published', 'Опубликованные', publishedProducts.length],
                   ] as const
                 ).map(([view, label, count]) => (

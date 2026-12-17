@@ -138,7 +138,7 @@ test('админка: категории реальных карточек, дв
     exact: true,
   });
   const unpublished = views.getByRole('button', {
-    name: 'Неопубликованные',
+    name: 'Черновики',
     exact: true,
   });
   await expect(group.getByRole('button')).toHaveCount(3);

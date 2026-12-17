@@ -52,7 +52,7 @@ for (const width of [320, 385, 393]) {
     const views = page.getByRole('group', { name: 'Статус публикации' });
     await expect(views.getByRole('button')).toHaveCount(2);
     await expect(
-      views.getByRole('button', { name: 'Неопубликованные', exact: true }),
+      views.getByRole('button', { name: 'Черновики', exact: true }),
     ).toHaveAttribute('aria-pressed', 'true');
     const [tabs, filters] = await Promise.all([
       views.boundingBox(),

@@ -232,9 +232,7 @@ test('сотрудник добавляет, редактирует товар, 
   await publishedView.click();
   await expect(page.locator('.admin-card')).toHaveCount(8);
   await capture('admin');
-  await page
-    .getByRole('button', { name: 'Неопубликованные', exact: true })
-    .click();
+  await page.getByRole('button', { name: 'Черновики', exact: true }).click();
   await page
     .getByRole('button', { name: 'Добавить товар', exact: true })
     .click();
