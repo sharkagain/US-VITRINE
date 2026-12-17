@@ -40,16 +40,19 @@
   color: #d7c8aa;
   font-size: 11px;
   font-weight: 820;
-  letter-spacing: 0.22em;
+  letter-spacing: 0.18em;
+  margin-bottom: 8px;
 }
 .sale-hero-discount {
-  color: #f5f2e8;
-  font-size: clamp(29px, 8.5vw, 47px);
-  font-weight: 760;
-  line-height: 1.04;
-  letter-spacing: -0.075em;
+  color: #e4d7be;
+  font-size: 11px;
+  font-weight: 720;
+  line-height: 1.15;
   font-variant-numeric: tabular-nums;
-  margin: 1px 0 9px;
+  white-space: nowrap;
+  padding: 3px 6px;
+  border: 1px solid #d5c6a34d;
+  border-radius: 999px;
 }
 .sale-hero-title {
   color: #f0efed;
@@ -65,12 +68,17 @@
   line-height: 1.19;
 }
 .sale-hero-prices {
+  display: grid;
+  gap: 5px;
+  margin-top: 11px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.sale-hero-comparison {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 1px 7px;
-  margin-top: 9px;
-  font-variant-numeric: tabular-nums;
+  gap: 3px 8px;
 }
 .sale-hero-prices del {
   font-size: 12px;
@@ -78,7 +86,10 @@
   white-space: nowrap;
 }
 .sale-hero-prices strong {
-  font-size: clamp(16px, 4.7vw, 22px);
+  font-size: clamp(20px, 6.35vw, 29px);
+  font-weight: 760;
+  line-height: 1.03;
+  letter-spacing: -0.035em;
   color: #fff;
   white-space: nowrap;
 }
@@ -112,12 +123,12 @@
   right: 8px;
   display: grid;
   place-items: center;
-  width: 31px;
-  height: 31px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
   color: #fff;
-  background: #141518d9;
-  border: 1px solid #ffffff30;
+  background: #151515a6;
+  border: 1px solid #ffffff26;
 }
 @media (min-width: 600px) {
   .collection .sale-hero {

@@ -48,15 +48,18 @@ export function SaleHero({
     >
       <span className="sale-hero-copy">
         <span className="sale-hero-label">SALE</span>
-        <span className="sale-hero-discount">
-          {discountLabel(product.oldPrice, product.price)}
-        </span>
         <span className="sale-hero-title">{name}</span>
         <span id={pricingId} className="sale-hero-prices">
-          <span className="sr-only">Старая цена:</span>
-          <del>{money(product.oldPrice)}</del>
           <span className="sr-only">Цена со скидкой:</span>
           <strong>{money(product.price)}</strong>
+          <span className="sale-hero-comparison">
+            <span className="sr-only">Старая цена:</span>
+            <del>{money(product.oldPrice)}</del>
+            <span className="sr-only">Скидка:</span>
+            <span className="sale-hero-discount">
+              {discountLabel(product.oldPrice, product.price)}
+            </span>
+          </span>
         </span>
       </span>
       <span className="sale-hero-image">
