@@ -152,7 +152,7 @@ export function StorefrontShop({
         <h2>О магазине</h2>
         <p>{about}</p>
         <span className="shop-ink-sign" aria-hidden="true">
-          US?
+          <span className="shop-ink-sign-text">US?</span>
         </span>
       </section>
       <section className="shop-ink-services" aria-label="Доставка и оплата">

@@ -191,8 +191,8 @@
   border-radius: 18px;
   border: 1px solid #3b3935;
   background:
-    radial-gradient(ellipse at 87% 22%, #45413a 0%, transparent 62%),
-    linear-gradient(118deg, #1d1c1b, #292725);
+    radial-gradient(ellipse at 87% 22%, #393630 0%, transparent 62%),
+    linear-gradient(118deg, #181716, #23211f);
   color: #f2efe9;
 }
 .shop-ink-about h2 {
@@ -221,7 +221,10 @@
   letter-spacing: -0.08em;
   line-height: 1;
   transform: translateY(-42%) rotate(-12deg);
-  animation: shop-mark-in 400ms ease-out both;
+}
+.shop-ink-sign-text {
+  display: block;
+  animation: shop-mark-slide 1.65s 180ms ease-in-out both;
 }
 .shop-ink-sign::before {
   content: '';
@@ -320,16 +323,18 @@
     transform: translateY(0);
   }
 }
-@keyframes shop-mark-in {
-  from {
-    transform: translateY(-42%) rotate(-18deg);
+@keyframes shop-mark-slide {
+  0%,
+  100% {
+    transform: translate(0, 0);
   }
-  to {
-    transform: translateY(-42%) rotate(-12deg);
+  46%,
+  55% {
+    transform: translate(10px, -2px);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .shop-ink-sign,
+  .shop-ink-sign-text,
   .shop-map-providers:not([hidden]) {
     animation: none;
   }
