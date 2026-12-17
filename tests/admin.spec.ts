@@ -104,15 +104,9 @@ test('локальное наличие из редактора и массов�
   await page.getByLabel('Количество', { exact: true }).fill('1');
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
   await expect(page.getByText('Товар сохранён', { exact: true })).toBeVisible();
-  await page
-    .getByRole('button', { name: 'Опубликовать все', exact: true })
-    .click();
+  await page.getByRole('button', { name: /Опубликовать по фильтрам/ }).click();
   await expect(page.getByText('Опубликовать 1 товар?')).toBeVisible();
-  await expect(
-    page.getByText(
-      'Все готовые товары, независимо от фильтров. На проверку останется 1.',
-    ),
-  ).toBeVisible();
+  await expect(page.getByText('Готовы: 1 из 1. Пропустим: 0.')).toBeVisible();
   await page
     .getByRole('button', { name: 'Отмена действия', exact: true })
     .click();
@@ -121,14 +115,13 @@ test('локальное наличие из редактора и массов�
   await page
     .getByRole('button', { name: 'Выбрать товары', exact: true })
     .click();
-  await page
-    .getByRole('button', { name: 'Выбрать все показанные', exact: true })
-    .click();
+  await page.getByRole('button', { name: /^Выбрать всё/ }).click();
   await expect(page.getByLabel('Выбрать US-TESTMISSING')).toBeChecked();
   await page
     .getByRole('button', { name: 'Опубликовать выбранные', exact: true })
     .click();
-  await expect(page.getByText('Опубликовать 1 товар?')).toBeVisible();
+  await expect(page.getByText(/Нет готовых товаров/)).toBeVisible();
+  await expect(page.getByText('без фото — 1')).toBeVisible();
   await page
     .getByRole('button', { name: 'Отмена действия', exact: true })
     .click();
@@ -228,8 +221,15 @@ test('сотрудник добавляет, редактирует товар, 
   await expect(
     page.getByRole('heading', { name: 'Управление', exact: true }),
   ).toBeVisible();
+  await expect(page.locator('.admin-card')).toHaveCount(0);
+  const publishedView = page.getByRole('button', {
+    name: 'Опубликованные',
+    exact: true,
+  });
+  await publishedView.click();
   await expect(page.locator('.admin-card')).toHaveCount(8);
   await capture('admin');
+  await publishedView.click();
   await page
     .getByRole('button', { name: 'Добавить товар', exact: true })
     .click();
@@ -274,6 +274,9 @@ test('сотрудник добавляет, редактирует товар, 
   const sku = created.sku;
   expect(sku).toMatch(/^US-\d{6,}$/);
   expect(created.images).toEqual(uploaded);
+  await page
+    .getByRole('button', { name: 'Опубликованные', exact: true })
+    .click();
   await page.getByLabel('Поиск в админ-панели').fill(sku);
   await expect(page.locator('.admin-card')).toHaveCount(1);
   await page.getByText('Цена и скидка', { exact: true }).click();
@@ -369,6 +372,9 @@ test('сотрудник добавляет, редактирует товар, 
     .getByRole('button', { name: 'Магазин', exact: true })
     .click();
   await page.getByRole('button', { name: 'Управление магазином' }).click();
+  await page
+    .getByRole('button', { name: 'Опубликованные', exact: true })
+    .click();
   await page.getByLabel('Поиск в админ-панели').fill(sku);
   // Telegram may suppress native confirmation. The in-app prompt must still work.
   await page.evaluate(() => (window.confirm = () => false));

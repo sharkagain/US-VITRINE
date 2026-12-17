@@ -66,8 +66,8 @@ for (const width of [320, 393]) {
         name: 'Не указан остаток',
         exact: true,
       });
-      await expect(cards).toHaveCount(3);
-      await expect(filter.locator('span')).toHaveText('2');
+      await expect(cards).toHaveCount(2);
+      await expect(filter.locator('span')).toHaveText('1');
       const bounds = await group.locator('button').evaluateAll((nodes) =>
         nodes.map((el) => {
           const b = el.getBoundingClientRect();
@@ -94,7 +94,7 @@ for (const width of [320, 393]) {
       }
       await filter.click();
       await expect(filter).toHaveAttribute('aria-pressed', 'true');
-      await expect(cards).toHaveCount(2);
+      await expect(cards).toHaveCount(1);
       await expect(cards.filter({ hasText: 'С РАЗМЕРОМ НОЛЬ' })).toHaveCount(0);
       await group
         .getByRole('button', { name: 'Опубликованные', exact: true })
@@ -102,8 +102,11 @@ for (const width of [320, 393]) {
       await expect(cards).toHaveCount(1);
       await expect(cards).toContainText('БЕЗ РАЗМЕРА В НАЛИЧИИ');
       await expect(filter.locator('span')).toHaveText('1');
-      await filter.click();
       await expect(filter).toHaveAttribute('aria-pressed', 'false');
+      await filter.click();
+      await expect(filter).toHaveAttribute('aria-pressed', 'true');
+      await expect(cards).toHaveCount(1);
+      await expect(cards).toContainText('БЕЗ РАЗМЕРА НОЛЬ');
     },
   );
 }

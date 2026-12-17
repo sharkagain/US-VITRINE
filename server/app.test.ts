@@ -2121,6 +2121,73 @@ describe('Подготовка каталога', () => {
   });
 });
 
+it('publishes over 60 ready photographed drafts and identifies each blocked item without starting photo work', async () => {
+  const t = await setup();
+  const image = (await upload(t.agent, t.csrf)).body.url as string;
+  const review = (await upload(t.agent, t.csrf, 'black')).body.url as string;
+  t.store.setSetting('gap-review:' + review, '1');
+  const fixture = { ...input(image), published: false, stockConfirmed: true };
+  const ready = Array.from({ length: 68 }, (_, index) =>
+    t.store.write({ ...fixture, name: `КУРТКА ${index + 10}` }),
+  );
+  const unsized = t.store.write({
+    ...fixture,
+    hasSizes: false,
+    stock: { [NO_SIZE]: 3 },
+  });
+  const unconfirmed = t.store.write({ ...fixture, stockConfirmed: false });
+  const needsReview = t.store.write({ ...fixture, images: [review] });
+  const stale = t.store.write(fixture);
+  const already = t.store.write({ ...fixture, published: true });
+  const noPhoto = t.store.write({ ...fixture, images: [] });
+  const selected = [
+    ...ready,
+    unsized,
+    unconfirmed,
+    needsReview,
+    { ...stale, version: stale.version + 1 },
+    already,
+  ];
+  const result = await t.agent
+    .post('/api/admin/products/bulk')
+    .set('X-CSRF-Token', t.csrf)
+    .send({
+      action: 'publish',
+      readyOnly: true,
+      items: selected.map(({ id, version }) => ({ id, version })),
+    })
+    .expect(200);
+  expect(result.body).toEqual({
+    done: 68,
+    skipped: {
+      'указать размеры': 1,
+      'наличие не подтверждено': 1,
+      'проверить фото': 1,
+      'товар изменён': 1,
+      'уже опубликован': 1,
+    },
+    skippedItems: [
+      { id: unsized.id, reason: 'указать размеры' },
+      { id: unconfirmed.id, reason: 'наличие не подтверждено' },
+      { id: needsReview.id, reason: 'проверить фото' },
+      { id: stale.id, reason: 'товар изменён' },
+      { id: already.id, reason: 'уже опубликован' },
+    ],
+  });
+  expect(t.store.get(ready[67].id)).toMatchObject({
+    published: true,
+    images: [image],
+    stock: fixture.stock,
+  });
+  for (const p of [unsized, unconfirmed, needsReview, stale, noPhoto])
+    expect(t.store.get(p.id)).toMatchObject({
+      published: false,
+      version: p.version,
+      images: p.images,
+      stock: p.stock,
+    });
+});
+
 it('renames a local variant inline without merging stock or changing the Saby product identity', async () => {
   const t = await setup();
   const photo = (await upload(t.agent, t.csrf)).body.url as string;

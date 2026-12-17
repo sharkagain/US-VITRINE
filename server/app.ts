@@ -1299,8 +1299,10 @@ export function createApp(config: Config) {
       .strict()
       .parse(req.body);
     const skipped: Record<string, number> = {};
-    const skip = (reason: string) => {
+    const skippedItems: { id: string; reason: string }[] = [];
+    const skip = (id: string, reason: string) => {
       skipped[reason] = (skipped[reason] ?? 0) + 1;
+      if (readyOnly && action === 'publish') skippedItems.push({ id, reason });
     };
     if ((action === 'brand' || action === 'category') && !value)
       return res.status(400).json({ error: 'Укажите новое значение.' });
@@ -1342,7 +1344,7 @@ export function createApp(config: Config) {
               ),
               { status: 409 },
             );
-          skip('товар изменён');
+          skip(id, 'товар изменён');
           continue;
         }
         if (action === 'delete') {
@@ -1356,7 +1358,7 @@ export function createApp(config: Config) {
             value === 'Без категории' &&
             p.published
           ) {
-            skip('категория обязательна');
+            skip(id, 'категория обязательна');
             continue;
           }
           const next = store.write({ ...p, [action]: value! }, p.id, version);
@@ -1368,16 +1370,16 @@ export function createApp(config: Config) {
           continue;
         }
         if (p.published) {
-          skip('уже опубликован');
+          skip(id, 'уже опубликован');
           continue;
         }
         if (p.images.some((image) => marked.has(image))) {
-          skip('проверить фото');
+          skip(id, 'проверить фото');
           continue;
         }
         const issue = readyOnly ? readyIssue(p, source) : publicationIssue(p);
         if (issue || source?.archived) {
-          skip(issue ?? 'исключён из СБИС');
+          skip(id, issue ?? 'исключён из СБИС');
           continue;
         }
         // A stored catalogue card has already passed its editor/import schema.
@@ -1393,7 +1395,7 @@ export function createApp(config: Config) {
             'status' in error &&
             (error.status === 400 || error.status === 409)
           ) {
-            skip('требуется проверка карточки');
+            skip(id, 'требуется проверка карточки');
             continue;
           }
           throw error;
@@ -1404,7 +1406,11 @@ export function createApp(config: Config) {
         done++;
       }
       store.db.exec('COMMIT');
-      res.json({ done, skipped });
+      res.json({
+        done,
+        skipped,
+        ...(readyOnly && action === 'publish' ? { skippedItems } : {}),
+      });
     } catch (error) {
       store.db.exec('ROLLBACK');
       throw error;

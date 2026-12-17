@@ -144,7 +144,7 @@ for (const width of [320, 393]) {
       );
       await fit();
       await admin
-        .getByRole('button', { name: 'Обработать', exact: true })
+        .getByRole('button', { name: 'Обработать фото', exact: true })
         .click();
       await expect(admin.getByText(/Готово · обновлено фото 1/)).toBeVisible();
       expect(selection).toEqual({
@@ -195,12 +195,14 @@ for (const width of [320, 393]) {
         'Кеды',
       );
       await admin.getByRole('button', { name: 'Отмена', exact: true }).click();
-      await admin.getByRole('button', { name: 'Опубликовать все' }).click();
+      await admin
+        .getByRole('button', { name: /^Опубликовать из списка/ })
+        .click();
       await admin
         .getByRole('button', { name: 'Подтвердить публикацию' })
         .click();
       await expect(
-        admin.getByText('Опубликовано: 1 · На проверку: 1'),
+        admin.getByText('Опубликовано: 1 · Пропущено: 1 (без фото — 1)'),
       ).toBeVisible();
       expect(body).toMatchObject({
         action: 'publish',
@@ -208,9 +210,9 @@ for (const width of [320, 393]) {
         items: [{ id: 'quick-1', version: 2 }],
       });
       await expect(admin.locator('.product-admin-card')).toHaveCount(1);
-      await expect(admin.locator('.product-admin-card')).toContainText(
-        'КУРТКА',
-      );
+      await expect(
+        admin.locator('.product-admin-card').filter({ hasText: 'КУРТКА' }),
+      ).toContainText('КУРТКА');
     },
   );
 }

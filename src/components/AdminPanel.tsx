@@ -69,7 +69,9 @@ type AdminData = {
 };
 type BulkAction = 'publish' | 'delete' | 'brand' | 'category';
 type BulkTarget = {
-  readyOnly?: boolean;
+  found: number;
+  excluded: Record<string, number>;
+  rows: { id: string; sku: string; name: string; reason?: string }[];
   action: BulkAction;
   scope: 'selected' | 'catalogue';
   label: string;
@@ -127,6 +129,9 @@ export function AdminPanel({
   const [unresolvedSale, setUnresolvedSale] = useState<PendingSale | null>(
     () => (actor ? readPendingSale(actor) : null),
   );
+  const [publishReport, setPublishReport] = useState<
+    { sku: string; name: string; reason: string }[]
+  >([]);
   const [saleStatus, setSaleStatus] = useState('');
   useEffect(() => {
     const update = () =>
@@ -140,6 +145,7 @@ export function AdminPanel({
     return () => window.removeEventListener('storage', onStorage);
   }, [actor]);
   const busy = useRef(false);
+  const bulkConfirmation = useRef<HTMLDivElement>(null);
   const galleryInput = useRef<HTMLInputElement>(null);
   const editorGeneration = useRef(0);
   const jobKey = 'vitrina-picked-photos-' + actor;
@@ -191,6 +197,10 @@ export function AdminPanel({
     [kind, setKind] = useState('brands'),
     [tag, setTag] = useState(''),
     [newTag, setNewTag] = useState('');
+  useEffect(() => {
+    if (bulkTarget)
+      bulkConfirmation.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [bulkTarget]);
   const uploading = uploadProgress !== null;
   const returnPoint = useRef<
     { id?: string; y: number; top?: number } | undefined
@@ -929,28 +939,47 @@ export function AdminPanel({
       ) ||
       (search.trim() !== '' && matchesCategory(p, search.trim())),
   );
-  const matchesPublication = (p: Product) =>
-    !publication || (publication === 'published' ? p.published : !p.published);
+  const publishedView = publication === 'published';
+  const drafts = searched.filter((p) => !p.published);
+  const publishedProducts = searched.filter((p) => p.published);
   const candidates = unspecifiedStockOnly
-    ? searched.filter((p) => !p.hasSizes)
-    : searched;
+    ? drafts.filter((p) => !p.hasSizes)
+    : drafts;
   const matchesPhotos = (p: Product) =>
     photoFilter === 'all' ||
     (photoFilter === 'with' ? p.images.length > 0 : p.images.length === 0);
-  const publicationScope = candidates.filter(matchesPublication);
-  const withPhotos = publicationScope.filter((p) => p.images.length > 0).length;
+  const withPhotos = candidates.filter((p) => p.images.length > 0).length;
   const photoScope = candidates.filter(matchesPhotos);
-  const publishedCount = photoScope.filter((p) => p.published).length;
-  const list = publicationScope.filter(matchesPhotos);
-  const unspecifiedStockCount = searched.filter(
-    (p) => !p.hasSizes && matchesPublication(p) && matchesPhotos(p),
+  const list = publishedView ? publishedProducts : photoScope;
+  const unspecifiedStockCount = drafts.filter(
+    (p) => !p.hasSizes && matchesPhotos(p),
   ).length;
   const visible = list.slice(0, visibleCount);
-  const picked = list.filter((p) => selected.includes(p.id));
+  const selectedIds = new Set(selected);
+  const picked = list.filter((p) => selectedIds.has(p.id));
+  const publishReason = (p: Product) =>
+    p.published ? 'уже на витрине' : problem(p);
+  const filterScope = [
+    photoFilter === 'with'
+      ? 'с фото'
+      : photoFilter === 'without'
+        ? 'без фото'
+        : '',
+    publication === 'published'
+      ? 'на витрине'
+      : publication === 'hidden'
+        ? 'черновики'
+        : '',
+    unspecifiedStockOnly ? 'не указан остаток' : '',
+    search.trim() ? `поиск «${search.trim()}»` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+  const primaryPublishLabel = filterScope
+    ? 'Опубликовать по фильтрам'
+    : 'Опубликовать из списка';
+  const filterReady = list.filter((p) => !publishReason(p)).length;
   const active = data.products.filter((p) => !p.archivedAt);
-  const unpublished = active.filter((p) => !p.published && !p.isDemo);
-  const eligible = unpublished.filter((p) => !problem(p));
-  const needsCount = active.filter(needs).length;
   const toggleProductPublication = (p: Product) => {
     const issue =
       !p.published &&
@@ -1010,20 +1039,35 @@ export function AdminPanel({
     label = 'выбранные товары',
     scope: BulkTarget['scope'] = 'selected',
     value?: string,
-    readyOnly = false,
   ) => {
     if (!products.length) return;
+    setPublishReport([]);
+    const excluded: Record<string, number> = {};
+    const rows = products.map(({ id, sku, name, ...rest }) => {
+      const reason =
+        action === 'publish'
+          ? publishReason({ id, sku, name, ...rest }) || undefined
+          : undefined;
+      if (reason) excluded[reason] = (excluded[reason] ?? 0) + 1;
+      return { id, sku, name, reason };
+    });
+    const blocked = new Set(
+      rows.filter((row) => row.reason).map((row) => row.id),
+    );
+    const accepted = products.filter((p) => !blocked.has(p.id));
     setBulkTarget({
       action,
       label,
       scope,
       value,
-      readyOnly,
-      items: products.map(({ id, version }) => ({ id, version })),
+      found: products.length,
+      rows,
+      excluded,
+      items: accepted.map(({ id, version }) => ({ id, version })),
     });
   };
   const applyBulk = async () => {
-    if (!bulkTarget || loading) return;
+    if (!bulkTarget || loading || !bulkTarget.items.length) return;
     const target = bulkTarget;
     if (target.items.length > 2000) {
       setError('Выберите не более 2000 товаров за одну операцию.');
@@ -1034,6 +1078,7 @@ export function AdminPanel({
       const result = await api<{
         done: number;
         skipped: Record<string, number>;
+        skippedItems?: { id: string; reason: string }[];
       }>('/api/admin/products/bulk', {
         method: 'POST',
         body: JSON.stringify({
@@ -1041,27 +1086,38 @@ export function AdminPanel({
           items: target.items,
           scope: target.scope,
           value: target.value,
-          ...(target.readyOnly ? { readyOnly: true } : {}),
+          ...(target.action === 'publish' ? { readyOnly: true } : {}),
         }),
       });
+      if (target.action === 'publish') {
+        const denied = new Map(
+          result.skippedItems?.map(({ id, reason }) => [id, reason]),
+        );
+        setPublishReport(
+          target.rows.flatMap(({ id, sku, name, reason }) => {
+            const why = reason ?? denied.get(id);
+            return why ? [{ sku, name, reason: why }] : [];
+          }),
+        );
+      }
       message = `${target.action === 'publish' ? 'Опубликовано' : target.action === 'delete' ? 'Перенесено в архив' : 'Обновлено'}: ${result.done}`;
-      const skipped = Object.entries(result.skipped);
-      if (target.readyOnly && needsCount)
-        message += ' · На проверку: ' + needsCount;
+      const totals = { ...target.excluded };
+      for (const [reason, count] of Object.entries(result.skipped))
+        totals[reason] = (totals[reason] ?? 0) + count;
+      const skipped = Object.entries(totals);
+      if (target.action === 'publish' || skipped.length)
+        message +=
+          ' · Пропущено: ' + skipped.reduce((sum, [, count]) => sum + count, 0);
       if (skipped.length)
         message +=
-          '. Пропущено: ' +
-          skipped.map(([reason, count]) => `${reason} — ${count}`).join(', ');
+          ' (' +
+          skipped.map(([reason, count]) => reason + ' — ' + count).join(', ') +
+          ')';
     });
     if (ok) {
       setNotice(message);
       resetSelection();
       setSelecting(false);
-      if (target.readyOnly && needsCount) {
-        setSearch('');
-        setPhotoFilter('all');
-        setPublication('hidden');
-      }
     } else {
       setBulkTarget(null);
     }
@@ -1703,57 +1759,47 @@ export function AdminPanel({
         <>
           {tab === 'Товары' && (
             <>
+              {publishReport.length > 0 && (
+                <details className="notice">
+                  <summary>
+                    Какие товары пропущены ({publishReport.length})
+                  </summary>
+                  <ul>
+                    {publishReport.map(({ sku, name, reason }) => (
+                      <li key={sku}>
+                        {sku} · {name}: {reason}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
               {!selecting && (
                 <div className="admin-quick-actions">
                   <button className="primary" onClick={() => open()}>
                     Добавить товар
                   </button>
-                  <button
-                    aria-label="Опубликовать все"
-                    disabled={loading || !eligible.length}
-                    onClick={() =>
-                      prepareBulk(
-                        'publish',
-                        eligible,
-                        'все готовые черновики',
-                        'selected',
-                        undefined,
-                        true,
-                      )
-                    }
-                  >
-                    Опубликовать все <span>· {eligible.length}</span>
-                  </button>
+                  {!publishedView && (
+                    <button
+                      disabled={loading || !list.length}
+                      onClick={() =>
+                        prepareBulk(
+                          'publish',
+                          list,
+                          filterScope
+                            ? 'текущие фильтры: ' + filterScope
+                            : 'текущий список без фильтров',
+                        )
+                      }
+                    >
+                      {primaryPublishLabel}{' '}
+                      <span>
+                        · готовы: {filterReady} из {list.length}
+                      </span>
+                    </button>
+                  )}
                 </div>
               )}
-              {bulkTarget?.readyOnly && (
-                <div
-                  className="admin-bulk-confirm"
-                  role="group"
-                  aria-label="Подтверждение массового действия"
-                >
-                  <strong>
-                    Опубликовать {productCount(bulkTarget.items.length)}?
-                  </strong>
-                  <p>
-                    Все готовые товары, независимо от фильтров. На проверку
-                    останется {needsCount}.
-                  </p>
-                  <button
-                    className="primary"
-                    disabled={loading}
-                    onClick={() => void applyBulk()}
-                  >
-                    Подтвердить публикацию
-                  </button>
-                  <button
-                    disabled={loading}
-                    onClick={() => setBulkTarget(null)}
-                  >
-                    Отмена действия
-                  </button>
-                </div>
-              )}
+
               <div className="admin-search">
                 <input
                   aria-label="Поиск в админ-панели"
@@ -1781,11 +1827,7 @@ export function AdminPanel({
                 {(
                   [
                     ['with', 'С фото', withPhotos],
-                    [
-                      'without',
-                      'Без фото',
-                      publicationScope.length - withPhotos,
-                    ],
+                    ['without', 'Без фото', candidates.length - withPhotos],
                   ] as const
                 ).map(([value, name, count]) => (
                   <button
@@ -1793,6 +1835,7 @@ export function AdminPanel({
                     key={value}
                     aria-pressed={photoFilter === value}
                     onClick={() => {
+                      if (publishedView) setPublication('');
                       setPhotoFilter((current) =>
                         current === value ? 'all' : value,
                       );
@@ -1805,12 +1848,8 @@ export function AdminPanel({
                 ))}
                 {(
                   [
-                    ['published', 'Опубликованные', publishedCount],
-                    [
-                      'hidden',
-                      'Неопубликованные',
-                      photoScope.length - publishedCount,
-                    ],
+                    ['published', 'Опубликованные', publishedProducts.length],
+                    ['hidden', 'Неопубликованные', photoScope.length],
                   ] as const
                 ).map(([value, name, count]) => (
                   <button
@@ -1819,13 +1858,18 @@ export function AdminPanel({
                     aria-label={name}
                     aria-pressed={publication === value}
                     onClick={() => {
+                      if (value === 'published') {
+                        setPhotoFilter('all');
+                        setUnspecifiedStockOnly(false);
+                        setSelecting(false);
+                      }
                       setPublication((current) =>
                         current === value ? '' : value,
                       );
                       resetSelection();
                     }}
                   >
-                    {value === 'published' ? 'На витрине' : 'Черновики'}
+                    {value === 'published' ? 'Опубликованные' : 'Черновики'}
                     <span aria-hidden="true">{count}</span>
                   </button>
                 ))}
@@ -1834,6 +1878,7 @@ export function AdminPanel({
                   type="button"
                   aria-pressed={unspecifiedStockOnly}
                   onClick={() => {
+                    if (publishedView) setPublication('');
                     setUnspecifiedStockOnly((current) => !current);
                     resetSelection();
                   }}
@@ -1871,44 +1916,31 @@ export function AdminPanel({
                             }
                             onClick={() => void processPicked()}
                           >
-                            Обработать
+                            Обработать фото
                           </button>
                         )}
-                        {!visible.every((p) => selected.includes(p.id)) && (
-                          <button
-                            disabled={loading || !list.length}
-                            onClick={() => {
-                              setBulkTarget(null);
-                              setSelected([
-                                ...new Set([
-                                  ...selected,
-                                  ...visible.map((p) => p.id),
-                                ]),
-                              ]);
-                            }}
-                          >
-                            Выбрать все показанные
-                          </button>
-                        )}
-                        {visible.length < list.length &&
-                          picked.length < list.length && (
-                            <button
-                              type="button"
-                              disabled={loading}
-                              onClick={() => {
-                                setBulkTarget(null);
-                                setSelected(list.map((p) => p.id));
-                              }}
-                            >
-                              Выбрать все найденные ({list.length})
-                            </button>
-                          )}
                         <button
-                          disabled={loading || !picked.length}
-                          onClick={() => prepareBulk('publish', picked)}
+                          type="button"
+                          disabled={
+                            loading ||
+                            !list.length ||
+                            picked.length === list.length
+                          }
+                          onClick={() => {
+                            setBulkTarget(null);
+                            setSelected(list.map((p) => p.id));
+                          }}
                         >
-                          Опубликовать выбранные
+                          Выбрать всё <span>· {list.length}</span>
                         </button>
+                        {!publishedView && (
+                          <button
+                            disabled={loading || !picked.length}
+                            onClick={() => prepareBulk('publish', picked)}
+                          >
+                            Опубликовать выбранные
+                          </button>
+                        )}
                         {owner && (
                           <button
                             className="admin-danger"
@@ -1964,9 +1996,10 @@ export function AdminPanel({
                       </div>
                     </>
                   )}
-                  {bulkTarget && !bulkTarget.readyOnly && (
+                  {bulkTarget && (
                     <div
                       className="admin-bulk-confirm"
+                      ref={bulkConfirmation}
                       role="group"
                       aria-label="Подтверждение массового действия"
                     >
@@ -1974,24 +2007,38 @@ export function AdminPanel({
                         {bulkTarget.action === 'delete'
                           ? 'Удалить'
                           : bulkTarget.action === 'publish'
-                            ? 'Опубликовать'
+                            ? bulkTarget.items.length
+                              ? 'Опубликовать'
+                              : 'Нет готовых товаров'
                             : 'Обновить'}{' '}
-                        {productCount(bulkTarget.items.length)}? ·{' '}
+                        {bulkTarget.action !== 'publish' ||
+                        bulkTarget.items.length > 0
+                          ? productCount(bulkTarget.items.length) + '? · '
+                          : ' · '}
                         {bulkTarget.label}
                       </strong>
                       <p>
                         {bulkTarget.action === 'delete'
                           ? 'Товары уйдут в архив. В СБИС данные останутся.'
-                          : (bulkTarget.value ??
-                            'Без категории или подтверждённого наличия товары останутся скрытыми.')}
+                          : bulkTarget.action === 'publish'
+                            ? `Готовы: ${bulkTarget.items.length} из ${bulkTarget.found}. Пропустим: ${bulkTarget.found - bulkTarget.items.length}.`
+                            : bulkTarget.value}
                       </p>
+                      {bulkTarget.action === 'publish' &&
+                        Object.keys(bulkTarget.excluded).length > 0 && (
+                          <p>
+                            {Object.entries(bulkTarget.excluded)
+                              .map(([reason, n]) => reason + ' — ' + n)
+                              .join(', ')}
+                          </p>
+                        )}
                       <button
                         className={
                           bulkTarget.action === 'delete'
                             ? 'admin-danger'
                             : 'primary'
                         }
-                        disabled={loading}
+                        disabled={loading || !bulkTarget.items.length}
                         onClick={() => void applyBulk()}
                       >
                         {bulkTarget.action === 'delete'

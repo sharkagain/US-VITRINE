@@ -192,6 +192,12 @@ test('мобильная админка реально публикует имп
     await expect(
       page.getByText('Товар опубликован', { exact: true }),
     ).toBeVisible();
+    const publishedView = page.getByRole('button', {
+      name: 'Опубликованные',
+      exact: true,
+    });
+    await expect(card('НОВЫЕ КРОССОВКИ')).toHaveCount(0);
+    await publishedView.click();
     await expect(card('НОВЫЕ КРОССОВКИ')).toBeVisible();
     expect(
       store.list().find((p) => p.name === 'НОВЫЕ КРОССОВКИ'),
@@ -225,6 +231,7 @@ test('мобильная админка реально публикует имп
       category: 'Кроссовки',
       stock: { '44.5': 1 },
     });
+    await publishedView.click();
     await card(zero.name)
       .getByRole('button', { name: 'Редактировать', exact: true })
       .click();
@@ -234,6 +241,7 @@ test('мобильная админка реально публикует имп
     await expect(page.getByRole('alert')).toHaveText(/нет в наличии/);
     expect(store.get(zero.id)?.published).toBe(false);
     await page.getByRole('button', { name: 'Отмена', exact: true }).click();
+    await publishedView.click();
     await list.locator('.admin-more > summary').click();
     const menu = list.locator('.admin-more-menu');
     const unpublish = menu.getByRole('button', {
@@ -259,6 +267,8 @@ test('мобильная админка реально публикует имп
       published: false,
     });
     await expect(page.getByText('Товар скрыт', { exact: true })).toBeVisible();
+    await expect(list).toHaveCount(0);
+    await publishedView.click();
     await expect(list.getByText(/Черновик/)).toBeVisible();
     expect((await fetch(backend + '/api/products/' + ready.id)).status).toBe(
       404,
@@ -270,7 +280,7 @@ test('мобильная админка реально публикует имп
       price: 24990.75,
     });
     await page
-      .getByRole('button', { name: 'Опубликовать все', exact: true })
+      .getByRole('button', { name: /^Опубликовать (из списка|по фильтрам)/ })
       .click();
     await page
       .getByRole('button', { name: 'Подтвердить публикацию', exact: true })

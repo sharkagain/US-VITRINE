@@ -1,5 +1,5 @@
 import { publicationIssue } from './publication';
-import { reviewName } from './merchandise';
+import { categoryRequiresSizes, reviewName } from './merchandise';
 import type { Product } from './types';
 export function readyIssue(
   p: Product,
@@ -32,6 +32,8 @@ export function readyIssue(
     (!Number.isFinite(p.oldPrice) || p.oldPrice <= p.price)
   )
     return 'проверить скидку';
+  if (categoryRequiresSizes(p.category) && !p.hasSizes)
+    return 'указать размеры';
   if (p.hasSizes && !p.sizes.some((s) => s.trim() && p.stock[s] > 0))
     return 'нет размера в наличии';
   return publicationIssue(p);

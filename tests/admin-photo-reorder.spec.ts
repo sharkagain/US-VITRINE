@@ -86,6 +86,9 @@ test('галерея СБИС: смена первого фото и перен�
       });
     });
     await page.goto('/#admin');
+    await page
+      .getByRole('button', { name: 'Опубликованные', exact: true })
+      .click();
     const edit = page
       .locator('.admin-card')
       .filter({ hasText: item.name })
