@@ -348,3 +348,29 @@
     transform: none;
   }
 }
+
+/* Keep the owner-only entry away from customer CTAs and Telegram's tab bar. */
+.shop-staff-entry {
+  display: flow-root;
+  min-inline-size: 0;
+  padding-block: 4px 12px;
+}
+.shop-staff-entry .staff-link {
+  min-inline-size: 0;
+  min-block-size: 52px;
+  margin: 0;
+  gap: 12px;
+  background: #22211f;
+  text-align: start;
+  scroll-margin-block: calc(var(--safe-top) + 72px) 96px;
+}
+.shop-staff-entry .staff-link span {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.shop-staff-entry .staff-link svg {
+  flex: none;
+}
+.storefront-info > .shop-ink + :is(.demo-switch, .copy-order) {
+  margin-block-start: 12px;
+}

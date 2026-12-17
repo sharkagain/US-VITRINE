@@ -904,6 +904,18 @@ function App() {
         )}
         {view === 'Магазин' && (
           <section className="collection profile storefront-info">
+            {session.isAdmin && (
+              <div className="shop-staff-entry">
+                <button
+                  type="button"
+                  className="staff-link"
+                  onClick={() => navigate('Управление')}
+                >
+                  <span>Управление магазином</span>
+                  <ArrowRight size={16} aria-hidden="true" />
+                </button>
+              </div>
+            )}
             <StorefrontShop
               store={store}
               onAddress={() => {
@@ -913,14 +925,6 @@ function App() {
               disabled={checking || !managerConfigured}
               onContact={() => void customOrder('')}
             />
-            {session.isAdmin && (
-              <button
-                className="staff-link"
-                onClick={() => navigate('Управление')}
-              >
-                Управление магазином <ArrowRight size={16} />
-              </button>
-            )}
             {(session.isAdmin || mode === 'demo') && settings.allowDemo && (
               <div className="demo-switch">
                 <button
