@@ -266,3 +266,70 @@ test('empty image galleries save/publish and six new photos are rejected without
     await t.close();
   }
 }, 20000);
+
+test('older centered studio photo is only replaced when the worker confirms its new mask', async () => {
+  const subject = Buffer.from(
+    '<svg width="640" height="420" xmlns="http://www.w3.org/2000/svg"><rect x="85" y="95" width="460" height="230" rx="35" fill="#204b3a"/><path d="M92 256h447v36H92z" fill="#e2dfd9"/></svg>',
+  );
+  const image = await sharp(subject)
+    .flatten({ background: 'white' })
+    .jpeg()
+    .toBuffer();
+  const mask = await sharp(subject).webp().toBuffer();
+  let studio = false;
+  let calls = 0;
+  const mockAI = createServer(async (req, res) => {
+    for await (const _chunk of req) {
+      // Drain the request before returning the fixture matte.
+    }
+    calls++;
+    res.writeHead(200, {
+      'Content-Type': 'image/webp',
+      ...(studio ? { 'X-Mask-Method': 'white_studio_v1' } : {}),
+    });
+    res.end(mask);
+  });
+  mockAI.listen(0, '127.0.0.1');
+  await once(mockAI, 'listening');
+  const address = mockAI.address();
+  if (!address || typeof address === 'string') throw new Error('no port');
+  const t = await setup('http://127.0.0.1:' + address.port);
+  try {
+    const original = await t.upload(image);
+    const process = async (url: string) =>
+      (
+        await t.api
+          .post('/api/admin/images/editor-batch')
+          .set(t.headers)
+          .send({ images: [url] })
+          .expect(201)
+      ).body.results[0];
+    const first = await process(original);
+    expect(first.url).toMatch(/-a5\.webp$/);
+    expect(await process(first.url)).toEqual({ image: first.url });
+    expect(calls).toBe(2);
+
+    studio = true;
+    const refreshed = await process(first.url);
+    expect(refreshed.url).toMatch(/-a5\.webp$/);
+    expect(refreshed.url).not.toBe(first.url);
+    expect(await process(refreshed.url)).toEqual({
+      image: refreshed.url,
+      url: refreshed.url,
+    });
+    expect(calls).toBe(3);
+    const source = await t.api
+      .get('/api/admin/images/source')
+      .set(t.headers)
+      .query({ image: refreshed.url })
+      .expect(200);
+    expect(source.body).toMatchObject({ source: original, warnings: [] });
+    expect(await readFile(path.join(t.dataDir, first.url.slice(1)))).toEqual(
+      await readFile(path.join(t.dataDir, refreshed.url.slice(1))),
+    );
+  } finally {
+    await t.close();
+    mockAI.closeAllConnections();
+    await new Promise<void>((resolve) => mockAI.close(() => resolve()));
+  }
+}, 20000);

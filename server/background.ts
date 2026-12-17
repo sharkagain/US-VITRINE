@@ -23,6 +23,43 @@ import {
 import { registerPhotoBatch, type PhotoBatchOptions } from './photo-batch';
 import { registerSabyPhotoRuns } from './saby-photo-runs';
 const imagePath = z.string().regex(/^\/uploads\/[a-f0-9-]+\.webp$/);
+const whiteStudioMethod = 'white_studio_v1';
+async function mayHaveStudioBackdrop(file: string) {
+  try {
+    const input = sharp(file, { limitInputPixels: 10_240_000 });
+    const { width, height, hasAlpha } = await input.metadata();
+    if (!width || !height || Math.min(width, height) < 320 || hasAlpha)
+      return false;
+    const { data, info } = await input
+      .resize(96, 96, { fit: 'inside' })
+      .toColourspace('srgb')
+      .removeAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const w = info.width,
+      h = info.height,
+      n = info.channels;
+    let pale = 0,
+      border = 0;
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        if (x && y && x !== w - 1 && y !== h - 1) continue;
+        const i = (y * w + x) * n;
+        const a = data[i],
+          b = data[i + 1],
+          c = data[i + 2];
+        if (
+          Math.min(a, b, c) >= 222 &&
+          Math.max(a, b, c) - Math.min(a, b, c) <= 16
+        )
+          pale++;
+        border++;
+      }
+    return pale >= border * 0.96;
+  } catch {
+    return false;
+  }
+}
 const backgroundSchema = z.enum(['stone', 'white', 'transparent']);
 const maskReviewWarnings = new Set([
   'mask_review_required',
@@ -79,6 +116,7 @@ export function registerBackground(
     warnings: string[],
     req: Request,
     centered = false,
+    method?: string,
   ) {
     const meta = await sharp(output, { limitInputPixels: 16000000 }).metadata();
     if (meta.format !== 'webp') throw new Error('Маска должна сохранять alpha');
@@ -98,7 +136,13 @@ export function registerBackground(
         .prepare(
           'INSERT INTO photo_processing(path,cleanup,warnings) VALUES(?,?,?)',
         )
-        .run(target, cleanup, JSON.stringify(warnings));
+        .run(
+          target,
+          cleanup,
+          JSON.stringify(
+            method === whiteStudioMethod ? [...warnings, method] : warnings,
+          ),
+        );
       store.audit(actor(req), 'image-process', target);
       store.db.exec('COMMIT');
     } catch (e) {
@@ -127,7 +171,11 @@ export function registerBackground(
       usageMode: 'local',
       hasAlpha: (await sharp(filename(image)).metadata()).hasAlpha === true,
       hasMask: /-a[234]\.webp$/.test(image) && image !== original,
-      warnings: metadata ? JSON.parse(metadata.warnings) : [],
+      warnings: metadata
+        ? (JSON.parse(metadata.warnings) as string[]).filter(
+            (w) => w !== whiteStudioMethod,
+          )
+        : [],
     });
   });
   const limiter = rateLimit({
@@ -181,7 +229,11 @@ export function registerBackground(
       .filter((v) => /^[a-z_]{1,60}$/.test(v))
       .slice(0, 8);
     const output = await checkedMask(Buffer.concat(chunks), warnings);
-    return { output, warnings };
+    const method =
+      result.headers.get('X-Mask-Method') === whiteStudioMethod
+        ? whiteStudioMethod
+        : undefined;
+    return { output, warnings, method };
   }
   if (batch)
     registerPhotoBatch(
@@ -263,11 +315,25 @@ export function registerBackground(
         if (!imagePath.safeParse(image).success)
           throw new Error('Unsupported source');
         const original = source(image);
+        let refreshStudioCache = false;
         if (original !== image && /-a5\.webp$/.test(image)) {
           const meta = await sharp(filename(image)).metadata();
           if (meta.hasAlpha && meta.width === 1200 && meta.height === 1200) {
             const check = await inspectCutout(await readFile(filename(image)));
-            if (!check.review) {
+            const previous = store.db
+              .prepare('SELECT warnings FROM photo_processing WHERE path=?')
+              .get(image) as { warnings: string } | undefined;
+            const cachedWarnings: string[] = previous
+              ? JSON.parse(previous.warnings)
+              : [];
+            refreshStudioCache =
+              !check.changed &&
+              !check.review &&
+              !cachedWarnings.some(
+                (w) => w === whiteStudioMethod || w === 'mask_manually_refined',
+              ) &&
+              (await mayHaveStudioBackdrop(filename(original)));
+            if (!check.review && !refreshStudioCache) {
               const url = check.changed
                 ? (
                     await save(
@@ -289,7 +355,18 @@ export function registerBackground(
         // Keep the segmentation conservative: the photo should not lose
         // fine parts simply to remove a faint edge or shadow.
         const cleanup = 0.2;
-        const { output, warnings } = await infer(original, cleanup, signal);
+        const { output, warnings, method } = await infer(
+          original,
+          cleanup,
+          signal,
+        );
+        // Keep the existing photo if this narrower method could not confirm
+        // the studio backdrop. Never fall back to a different automatic crop
+        // for an already-centered photo just because the user retried.
+        if (refreshStudioCache && method !== whiteStudioMethod) {
+          results.push({ image });
+          continue;
+        }
         if (warnings.some((warning) => maskReviewWarnings.has(warning))) {
           if (original === image) store.setSetting('gap-review:' + image, '1');
           throw new Error('Uncertain foreground');
@@ -307,6 +384,7 @@ export function registerBackground(
           warnings,
           req,
           true,
+          method,
         );
         results.push({ image, url: variant.url });
       } catch {

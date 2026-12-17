@@ -12,6 +12,7 @@ import numpy as np
 import onnxruntime as ort
 from PIL import Image, ImageOps, ImageChops
 from matte import letterbox, refine, supports_normalized_size
+from white_studio import WHITE_STUDIO_METHOD, white_studio_mask
 
 MODEL_SHA256 = '309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8'
 MAX_BYTES = 16 * 1024 * 1024
@@ -31,7 +32,7 @@ def load_model():
     options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
     return ort.InferenceSession(str(model), sess_options=options, providers=['CPUExecutionProvider'])
 
-def process(data, background, cleanup=.4, with_warnings=False):
+def process(data, background, cleanup=.4, with_warnings=False, with_method=False):
     gc.collect();ctypes.CDLL(None).malloc_trim(0)
     with Image.open(io.BytesIO(data)) as original:
         # Check headers before EXIF transpose or full-resolution decode. Never
@@ -47,14 +48,19 @@ def process(data, background, cleanup=.4, with_warnings=False):
             rgba=guide.convert('RGBA');guide=Image.new('RGBA',rgba.size,'white');guide.alpha_composite(rgba);rgba.close()
         guide=guide.convert('RGB')
         original.close()
-    thumbnail,box=letterbox(guide)
-    scaled=np.asarray(thumbnail,dtype=np.float32);thumbnail.close()
-    maximum=scaled.max();scaled=scaled/maximum if maximum>0 else scaled
-    scaled=(scaled-np.array([.485,.456,.406],dtype=np.float32))/np.array([.229,.224,.225],dtype=np.float32)
-    tensor=scaled.transpose(2,0,1)[None].astype(np.float32)
-    prediction=session.run(None,{session.get_inputs()[0].name:tensor})[0][0,0]
-    mask,warnings=refine(guide,prediction,box,cleanup)
-    guide.close();del prediction,scaled,tensor
+    mask = white_studio_mask(guide)
+    method = WHITE_STUDIO_METHOD if mask is not None else None
+    warnings = []
+    if mask is None:
+        thumbnail,box=letterbox(guide)
+        scaled=np.asarray(thumbnail,dtype=np.float32);thumbnail.close()
+        maximum=scaled.max();scaled=scaled/maximum if maximum>0 else scaled
+        scaled=(scaled-np.array([.485,.456,.406],dtype=np.float32))/np.array([.229,.224,.225],dtype=np.float32)
+        tensor=scaled.transpose(2,0,1)[None].astype(np.float32)
+        prediction=session.run(None,{session.get_inputs()[0].name:tensor})[0][0,0]
+        mask,warnings=refine(guide,prediction,box,cleanup)
+        del prediction,scaled,tensor
+    guide.close()
     gc.collect();ctypes.CDLL(None).malloc_trim(0)
     with Image.open(io.BytesIO(data)) as original:
         image=ImageOps.exif_transpose(original).convert('RGBA')
@@ -66,6 +72,8 @@ def process(data, background, cleanup=.4, with_warnings=False):
     alpha.close();gc.collect();ctypes.CDLL(None).malloc_trim(0)
     output=io.BytesIO();image.save(output,'WEBP',quality=92,method=4);image.close()
     result=output.getvalue()
+    if with_method:
+        return result, warnings, method
     return (result,warnings) if with_warnings else result
 
 class Handler(BaseHTTPRequestHandler):
@@ -92,9 +100,12 @@ class Handler(BaseHTTPRequestHandler):
             if len(data) != length: raise ValueError('Incomplete body')
             cleanup=float(self.headers.get('X-Edge-Cleanup','.4'))
             if not 0<=cleanup<=1:raise ValueError('Invalid cleanup')
-            body,warnings = process(data, self.path.rsplit('/',1)[1],cleanup,True)
+            body,warnings,method = process(data, self.path.rsplit('/',1)[1],cleanup,with_method=True)
             if len(body) > MAX_BYTES: raise ValueError('Output too large')
-            self.send_response(200); self.send_header('X-Mask-Warnings',','.join(warnings)); self.send_header('Content-Type', 'image/webp'); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)
+            self.send_response(200)
+            if method:
+                self.send_header('X-Mask-Method', method)
+            self.send_header('X-Mask-Warnings',','.join(warnings)); self.send_header('Content-Type', 'image/webp'); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)
         except Exception:
             self.reply(422, {'error':'Photo processing failed'})
         finally:
