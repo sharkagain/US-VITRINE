@@ -1,0 +1,29 @@
+.admin .photo-list:has(.admin-photo-tile:nth-child(2)) .admin-photo-preview,
+.admin .admin-photo-preview img {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.admin .photo-list:has(.admin-photo-tile:nth-child(2)) .admin-photo-preview {
+  cursor: grab;
+  transition: none;
+}
+.admin .admin-photo-tile.photo-lifted {
+  position: relative;
+  z-index: 4;
+}
+.admin .admin-photo-tile.photo-lifted .admin-photo-preview {
+  z-index: 1;
+  cursor: grabbing;
+  opacity: 0.88;
+  box-shadow: 0 8px 22px #0009;
+  transition: none;
+}
+.admin .photo-lifted .admin-photo-remove {
+  visibility: hidden;
+}
+.admin .photo-list .admin-photo-tile.photo-drop-target {
+  outline: 2px solid #d5d0c8;
+  outline-offset: -2px;
+}

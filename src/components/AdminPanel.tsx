@@ -24,6 +24,7 @@ import {
   type PendingSale,
 } from '../sale-recovery';
 import { ProductImage } from './ProductImage';
+import { usePhotoReorder } from './usePhotoReorder';
 import { StoreAdmin } from './StoreAdmin';
 import AnalyticsPanel from './AnalyticsPanel';
 import { SabyPanel } from './SabyPanel';
@@ -161,11 +162,15 @@ export function AdminPanel({
     [draft, setDraft] = useState<Draft>(initial),
     [stockTouched, setStockTouched] = useState(false),
     [publicationFeedback, setPublicationFeedback] = useState(false),
-    [uploading, setUploading] = useState(false),
+    [uploadProgress, setUploadProgress] = useState<{
+      current: number;
+      total: number;
+    } | null>(null),
     [manager, setManager] = useState(''),
     [kind, setKind] = useState('brands'),
     [tag, setTag] = useState(''),
     [newTag, setNewTag] = useState('');
+  const uploading = uploadProgress !== null;
   const load = async () => {
     try {
       setLoading(true);
@@ -355,6 +360,21 @@ export function AdminPanel({
       window.clearTimeout(timer);
     };
   }, [job?.id, jobKey, session.isAdmin]);
+  const localSource = editing ? data.sources?.[editing.id] : undefined;
+  const photoGrid = usePhotoReorder(
+    draft.images,
+    editing === undefined || uploading || loading || photoProcessing,
+    (images) => {
+      if (localSource && modelPhotos.current.has(images[0])) {
+        setError('Первым оставьте фото продаваемой вещи.');
+        return;
+      }
+      setError((message) =>
+        message === 'Первым оставьте фото продаваемой вещи.' ? '' : message,
+      );
+      setDraft((current) => ({ ...current, images }));
+    },
+  );
   if (!session.isAdmin)
     return (
       <section className="admin">
@@ -418,7 +438,6 @@ export function AdminPanel({
         : { ...initial, images: [], sizes: [{ size: '', quantity: '1' }] },
     );
   };
-  const localSource = editing ? data.sources?.[editing.id] : undefined;
   const localStock = Boolean(localSource?.localStock);
   const stockLocked = Boolean(localSource && !localStock);
   const draftStock = draft.hasSizes
@@ -541,31 +560,33 @@ export function AdminPanel({
     )
       return [];
     const generation = editorGeneration.current;
-    setUploading(true);
     setError('');
     const selected = Array.from(files);
+    setUploadProgress({ current: 1, total: selected.length });
     const added: string[] = [];
     try {
       if (draft.images.length + selected.length > galleryPhotoLimit)
         throw new Error(
           `В карточку можно добавить до ${galleryPhotoLimit} фотографий.`,
         );
-      for (const file of selected) {
+      for (const [index, file] of selected.entries()) {
+        if (generation !== editorGeneration.current) break;
+        setUploadProgress({ current: index + 1, total: selected.length });
         const form = new FormData();
         form.append('image', file);
         const result = await api<{ url: string }>('/api/admin/images', {
           method: 'POST',
           body: form,
         });
+        if (generation !== editorGeneration.current) break;
         added.push(result.url);
+        setDraft((d) => ({ ...d, images: [...d.images, result.url] }));
       }
     } catch (e) {
       if (generation === editorGeneration.current)
         setError((e as Error).message);
     } finally {
-      if (generation === editorGeneration.current)
-        setDraft((d) => ({ ...d, images: [...d.images, ...added] }));
-      setUploading(false);
+      setUploadProgress(null);
     }
     if (
       data.autoPhotos &&
@@ -1205,8 +1226,12 @@ export function AdminPanel({
               {photoProcessing ? 'Обрабатываем…' : 'Обработать'}
             </button>
           </div>
-          {uploading && <p role="status">Загружаем фотографии…</p>}
-          <div className="photo-list">
+          {uploadProgress && (
+            <p role="status">
+              Загружаем фото {uploadProgress.current} из {uploadProgress.total}
+            </p>
+          )}
+          <div className="photo-list" ref={photoGrid}>
             {draft.images.map((image, index) => (
               <div className="admin-photo-tile" key={image}>
                 <div className="admin-photo-frame">
@@ -1216,7 +1241,11 @@ export function AdminPanel({
                     onClick={() => setPreviewPhoto({ image, index })}
                     aria-label={`Увеличить фото ${index + 1}`}
                   >
-                    <ProductImage src={image} alt={`Фото ${index + 1}`} />
+                    <ProductImage
+                      draggable={false}
+                      src={image}
+                      alt={`Фото ${index + 1}`}
+                    />
                   </button>
                   <button
                     className="admin-photo-remove"
@@ -1873,25 +1902,20 @@ export function AdminPanel({
                           ⋯
                         </summary>
                         <div className="admin-more-menu">
-                          <button
-                            type="button"
-                            aria-expanded={stockProductId === p.id}
-                            aria-controls={
-                              stockProductId === p.id
-                                ? 'admin-stock-' + p.id
-                                : undefined
-                            }
-                            onClick={(event) => {
-                              const menu =
-                                event.currentTarget.closest('details');
-                              if (menu) menu.open = false;
-                              setStockProductId((id) =>
-                                id === p.id ? undefined : p.id,
-                              );
-                            }}
-                          >
-                            Остатки и продажа
-                          </button>
+                          {p.published && (
+                            <button
+                              type="button"
+                              disabled={loading}
+                              onClick={(event) => {
+                                const menu =
+                                  event.currentTarget.closest('details');
+                                if (menu) menu.open = false;
+                                toggleProductPublication(p);
+                              }}
+                            >
+                              Снять с публикации
+                            </button>
+                          )}
                           {p.published && !p.isDemo && (
                             <button
                               onClick={async () => {
@@ -1908,12 +1932,12 @@ export function AdminPanel({
                               Скопировать ссылку
                             </button>
                           )}
-                          {(p.published || problem(p)) && (
+                          {!p.published && problem(p) && (
                             <button
                               disabled={loading}
                               onClick={() => toggleProductPublication(p)}
                             >
-                              {p.published ? 'Скрыть' : 'Опубликовать'}
+                              Опубликовать
                             </button>
                           )}
                           <button
@@ -1941,6 +1965,26 @@ export function AdminPanel({
                     </div>
                   )}
                   {!selecting && !p.archivedAt && priceControl(p)}
+                  {!selecting &&
+                    !p.archivedAt &&
+                    data.sources?.[p.id]?.localStock !== false && (
+                      <button
+                        type="button"
+                        aria-expanded={stockProductId === p.id}
+                        aria-controls={
+                          stockProductId === p.id
+                            ? 'admin-stock-' + p.id
+                            : undefined
+                        }
+                        onClick={() =>
+                          setStockProductId((id) =>
+                            id === p.id ? undefined : p.id,
+                          )
+                        }
+                      >
+                        Остатки и продажа
+                      </button>
+                    )}
                   {!selecting && !p.archivedAt && stockProductId === p.id && (
                     <section
                       id={'admin-stock-' + p.id}

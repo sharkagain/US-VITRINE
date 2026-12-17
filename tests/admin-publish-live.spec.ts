@@ -235,8 +235,39 @@ test('мобильная админка реально публикует имп
     expect(store.get(zero.id)?.published).toBe(false);
     await page.getByRole('button', { name: 'Отмена', exact: true }).click();
     await list.locator('.admin-more > summary').click();
-    await list.getByRole('button', { name: 'Скрыть', exact: true }).click();
+    const menu = list.locator('.admin-more-menu');
+    const unpublish = menu.getByRole('button', {
+      name: 'Снять с публикации',
+      exact: true,
+    });
+    await expect(menu.locator('button').first()).toHaveText(
+      'Снять с публикации',
+    );
+    await expect(
+      menu.getByText('Остатки и продажа', { exact: true }),
+    ).toHaveCount(0);
+    await expect(menu.getByText('Скрыть', { exact: true })).toHaveCount(0);
+    const beforeUnpublish = store.get(ready.id)!;
+    expect((await fetch(backend + '/api/products/' + ready.id)).ok).toBe(true);
+    const patch = page.waitForRequest((req) =>
+      req.url().endsWith('/' + ready.id + '/publication'),
+    );
+    await unpublish.click();
+    expect((await patch).postDataJSON()).toEqual({
+      version: beforeUnpublish.version,
+      published: false,
+    });
     await expect(page.getByText('Товар скрыт', { exact: true })).toBeVisible();
+    await expect(list.getByText(/Черновик/)).toBeVisible();
+    expect((await fetch(backend + '/api/products/' + ready.id)).status).toBe(
+      404,
+    );
+    expect(store.get(ready.id)).toMatchObject({
+      published: false,
+      images: [image],
+      stock: { L: 1 },
+      price: 24990.75,
+    });
     await page
       .getByRole('button', { name: 'Опубликовать все', exact: true })
       .click();
