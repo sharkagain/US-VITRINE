@@ -1015,6 +1015,9 @@ export function createApp(config: Config) {
       createdAt,
       updatedAt,
       version: oldVersion,
+      // Stored illustration media is server-managed; the product input neither
+      // accepts nor alters it. Store.write keeps it for unchanged photos/identity.
+      illustration360: _illustration,
       ...input
     } = p;
     const next = productInput.parse({

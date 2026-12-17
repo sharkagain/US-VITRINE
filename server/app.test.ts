@@ -2346,3 +2346,53 @@ it('allows an explicit revised apparel total and adds variants without overwriti
     stock: { [NO_SIZE]: 3 },
   });
 });
+
+it('saves a sized Saby draft stock without re-submitting stored illustration metadata', async () => {
+  const t = await setup();
+  t.saby.saveConfig({
+    ...t.saby.config(),
+    inventoryMode: 'catalogue',
+    autoPublish: false,
+  });
+  const photo = (await upload(t.agent, t.csrf)).body.url as string;
+  const p = t.store.write({
+    ...input(photo),
+    stock: { S: 0 },
+    hasSizes: true,
+    published: false,
+    stockConfirmed: false,
+  });
+  t.store.db
+    .prepare('INSERT INTO saby_groups(key,product_id,hidden) VALUES(?,?,1)')
+    .run('source:illustration-stock', p.id);
+  const illustration360 = {
+    kind: 'illustration',
+    approved: true,
+    frames: ['/api/illustrations/internal-fixture/0.webp'],
+  };
+  t.store.db
+    .prepare('UPDATE products SET data=? WHERE id=?')
+    .run(JSON.stringify({ ...p, illustration360 }), p.id);
+  const saved = await t.agent
+    .patch('/api/admin/products/' + p.id + '/stock')
+    .set('X-CSRF-Token', t.csrf)
+    .send({ version: p.version, stock: { S: 1 } })
+    .expect(200);
+  expect(saved.body).toMatchObject({
+    stock: { S: 1 },
+    stockConfirmed: true,
+    published: false,
+    images: [photo],
+  });
+  expect(t.store.get(p.id)).toMatchObject({
+    stock: { S: 1 },
+    stockConfirmed: true,
+    published: false,
+    images: [photo],
+    illustration360,
+  });
+  expect(JSON.parse(t.store.setting('saby_local_' + p.id))).toMatchObject({
+    stock: { S: 1 },
+    stockConfirmed: true,
+  });
+});
