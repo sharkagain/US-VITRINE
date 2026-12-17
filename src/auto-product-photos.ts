@@ -1,4 +1,5 @@
 import { ApiError, api } from './api';
+import { maskCorrections } from '../shared/photo';
 import { downloadApprovedPhoto } from './admin-photo-import';
 
 const uploads = /^\/uploads\/[a-f0-9-]+\.webp$/;
@@ -129,7 +130,9 @@ async function processSeries(
       if (
         !uploads.test(converted.url) ||
         !converted.url.endsWith('-a3.webp') ||
-        converted.warnings?.some((w) => strictWarnings || ambiguous.has(w))
+        converted.warnings?.some((w) =>
+          strictWarnings ? !maskCorrections.has(w) : ambiguous.has(w),
+        )
       ) {
         fail('Сомнительная маска не заменила исходник.');
       } else {

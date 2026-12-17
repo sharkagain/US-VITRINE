@@ -1,5 +1,5 @@
 """Offline integration check. Run with the pinned weights and repository photos."""
-import logging
+import os
 from pathlib import Path
 from io import BytesIO
 from PIL import Image
@@ -10,7 +10,12 @@ def check(name, points):
     source = (Path('public/images') / name).read_bytes()
     with Image.open(BytesIO(source)) as im:
         size = im.size
-    output, warnings = service.process(source, 'transparent', .2, True)
+    for cleanup in (.2, .4):
+        output, warnings = service.process(source, 'transparent', cleanup, True)
+        verify(name, points, size, output, warnings, cleanup)
+
+
+def verify(name, points, size, output, warnings, cleanup):
     with Image.open(BytesIO(output)) as image:
         if image.size != size or 'A' not in image.getbands():
             raise AssertionError(name + ': invalid alpha or dimensions')
@@ -24,13 +29,13 @@ def check(name, points):
             errors.append(f'{name} {x},{y}: keep={keep}, alpha={mean:.3f}')
     if 'mask_review_required' in warnings:
         raise AssertionError(name + ': rejected mask')
-    print(name, 'alpha at reference points', samples, 'warnings', warnings, flush=True)
+    print(name, cleanup, 'alpha at reference points', samples, 'warnings', warnings, flush=True)
     if errors:
         raise AssertionError(', '.join(errors))
+    if os.environ.get('MASK_CHECK_DIR'):
+        (Path(os.environ['MASK_CHECK_DIR']) / f'{name}-{cleanup}.webp').write_bytes(output)
 
 if __name__ == '__main__':
-    logging.basicConfig(level=logging.INFO)
-    logging.getLogger('matte').setLevel(logging.DEBUG)
     service.session = service.load_model()
     # Real cuff, torso and open background on each side, in source pixels.
     check('shirt.jpg', [(130,705,False),(564,730,False),(64,684,True),

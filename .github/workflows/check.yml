@@ -42,8 +42,25 @@ jobs:
       - name: Verify the pinned model on sleeve gaps in shop fixtures
         run: |
           python3 ai/download-model.py
+          samples="$(mktemp -d)"
+          trap 'rm -rf "$samples"' EXIT
+          chmod 0770 "$samples"
           docker run --rm --network none --read-only --memory=512m --memory-swap=512m --cpus=0.5 \
             --tmpfs /tmp:size=32m -v "$PWD/ai/models:/models:ro" \
+            -e MASK_CHECK_DIR=/checks --group-add "$(id -g)" -v "$samples:/checks" \
             -v "$PWD/public/images:/service/public/images:ro" \
             -v "$PWD/ai/verify_garments.py:/service/verify_garments.py:ro" \
             vitrina-ai:ci python verify_garments.py
+          docker run --rm --network none --read-only --memory=512m --tmpfs /tmp:size=32m \
+            --group-add "$(id -g)" -v "$samples:/checks:ro" vitrina-us:ci \
+            node --import tsx --input-type=module -e '
+              import { readdir, readFile } from "node:fs/promises";
+              import { scanGallery } from "./scripts/audit-gallery.mjs";
+              import { inspectCutout } from "./server/cutout.ts";
+              const files = await readdir("/checks");
+              if (files.length !== 6 || typeof scanGallery !== "function") throw Error("missing inputs");
+              for (const file of files) {
+                const check = await inspectCutout(await readFile("/checks/" + file));
+                console.log(file, { review: check.review, repaired: check.changed });
+                if (check.review) throw Error("Unexpected review " + file);
+              }'

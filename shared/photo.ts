@@ -1,5 +1,13 @@
 export const galleryPhotoLimit = 5;
 
+// Successful alpha adjustments are distinct from uncertain masks. Keep
+// unknown warning codes subject to the normal strict import review.
+export const maskCorrections = new Set([
+  'open_backdrop_cleared',
+  'sleeve_haze_cleared',
+  'sleeve_gap_cleared',
+]);
+
 export type PhotoBackground = 'stone' | 'white' | 'transparent' | 'original';
 export type BrushStroke = {
   mode: 'restore' | 'erase';

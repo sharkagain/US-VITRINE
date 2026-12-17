@@ -4,17 +4,11 @@ import path from 'node:path';
 import type { Express, Request, RequestHandler } from 'express';
 import { z } from 'zod';
 import type { Product, User } from '../shared/types';
+import { maskCorrections } from '../shared/photo';
 import type { Store } from './database';
 
 const base = '/api/admin/saby-photo-runs';
 const maxProducts = 500;
-// These record successful alpha corrections. Unknown warnings still block
-// automatic substitution, as do missing metadata and unrelated originals.
-const maskCorrections = new Set([
-  'open_backdrop_cleared',
-  'sleeve_haze_cleared',
-  'sleeve_gap_cleared',
-]);
 const mediaPath = /^\/uploads\/[a-f0-9-]{1,70}\.webp$/;
 const photos = z.array(z.string().regex(mediaPath)).min(1).max(8);
 const idSchema = z.string().min(1).max(128);

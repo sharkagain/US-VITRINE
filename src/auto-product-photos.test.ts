@@ -6,6 +6,32 @@ import {
 } from './auto-product-photos';
 afterEach(() => vi.unstubAllGlobals());
 
+it('пакет СБИС принимает очистку просвета и блокирует неизвестные предупреждения', async () => {
+  const clean = '/uploads/aaa-a3.webp';
+  const centered = '/uploads/aaa-a5.webp';
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      if (url.endsWith('process')) {
+        const first = body.image === '/uploads/aaa.webp';
+        return Response.json({
+          url: first ? clean : '/uploads/bbb-a3.webp',
+          warnings: first ? ['open_backdrop_cleared'] : ['unknown_warning'],
+        });
+      }
+      expect(body.images).toEqual([clean]);
+      return Response.json({ results: [{ image: clean, url: centered }] });
+    }),
+  );
+  const input = ['/uploads/aaa.webp', '/uploads/bbb.webp'];
+  const result = await prepareExistingProductPhotos(input, {
+    strictWarnings: true,
+  });
+  expect(result.images).toEqual([centered, input[1]]);
+  expect(result.failed).toBe(1);
+});
+
 it('не перезаписывает готовые фото и не угадывает пару при обработке существующих', async () => {
   const calls: string[] = [];
   vi.stubGlobal(

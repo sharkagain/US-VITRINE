@@ -267,10 +267,8 @@ export async function scanGallery(directory, { apply = false, ml } = {}) {
         cache.set(path, result);
         if (result.target) stats.changed++;
         if (result.state === 'review') stats.review++;
-        if (result.state !== 'ok' || sku === 'US-000392') {
-          report.push({ sku, photo: index + 1, state: result.state });
-          console.log('Фото', sku, index + 1, result.state);
-        }
+        report.push({ sku, photo: index + 1, state: result.state });
+        console.log('Фото', sku, index + 1, result.state);
       }
       if (stats.products % 25 === 0)
         console.log('Проверено карточек', stats.products, 'фото', stats.photos);

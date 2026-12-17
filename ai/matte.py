@@ -1,6 +1,5 @@
 """Bounded-resolution, non-generative alpha refinement. Foreground RGB is never synthesized."""
 from collections import deque
-import logging
 import numpy as np
 from PIL import Image, ImageOps
 
@@ -318,9 +317,6 @@ def trim_gap_haze(alpha, gray, neutral=None):
                 tracks.append(match)
             match.append((y,l,r))
         paths.append(max(tracks,key=len,default=[]))
-    if logging.getLogger(__name__).isEnabledFor(logging.DEBUG):
-        logging.getLogger(__name__).debug('sleeve channels %s, tracks %s',
-            list(map(len,channels)), [(len(p),p[0],p[-1]) for p in paths if p])
     if min(map(len, paths)) >= h*.07:
         for rows in paths:
             if len(rows) < h*.135 or rows[0][0] < h*.62:
