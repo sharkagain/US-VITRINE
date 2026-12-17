@@ -2339,13 +2339,7 @@ html[data-keyboard-open='true'] .bottom-nav {
   padding-right: 13px;
 }
 
-/* US STONE is a reusable surface; the foreground remains an independent alpha WebP. */
-img.surface-stone {
-  background-color: #e2e0da !important;
-  background-image: url('/us-stone.svg') !important;
-  background-size: cover !important;
-  background-position: center !important;
-}
+/* Photo surfaces keep the original proportions. */
 img.surface-white {
   background-color: #fff !important;
   background-image: none !important;
@@ -3085,7 +3079,7 @@ header {
 }
 
 /* Ink storefront: keep the current controls; only the buyer canvas and
- * alpha-backed photos use the new palette. Staff screens remain unchanged. */
+ * alpha-backed photos use the new palette. */
 :root:has(#root > header) {
   background: #070707;
 }
@@ -3130,17 +3124,6 @@ body:has(#root > header) {
 }
 #collection .product-visual:has(.stone-photo) {
   isolation: isolate;
-}
-#collection .product-visual .image-button > .stone-photo {
-  background: radial-gradient(
-    ellipse at 50% 52%,
-    #8a888080 0%,
-    #55534e6b 36%,
-    #1a191900 72%
-  );
-}
-#collection .product-visual .stone-photo .surface-stone {
-  filter: drop-shadow(0 3px 4px #0005);
 }
 #collection .product-visual .favorite::before {
   background: #f2efe9de;

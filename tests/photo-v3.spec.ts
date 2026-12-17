@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('US STONE сравнивает ту же вещь без прямоугольной тени', async ({
+test('Графитовый фон показывает ту же вещь без прямоугольной тени', async ({
   page,
 }, testInfo) => {
   test.skip(testInfo.project.name !== 'mobile');
@@ -12,7 +12,7 @@ test('US STONE сравнивает ту же вещь без прямоугол
     const data = await response.json();
     data.products = data.products.slice(0, 2).map((p: any, i: number) => ({
       ...p,
-      name: i ? 'Демо: пальто US STONE' : 'Демо: оригинал пальто',
+      name: i ? 'Демо: пальто с обработкой' : 'Демо: оригинал пальто',
       images: [
         `/docs/screenshots/v2.2/quality/coat-${i ? 'after-a3' : 'original'}.webp`,
       ],
@@ -42,16 +42,25 @@ test('US STONE сравнивает ту же вещь без прямоугол
     'none',
     'rgba(0, 0, 0, 0)',
     expect.stringContaining('drop-shadow'),
-    expect.stringContaining('us-stone.svg'),
+    expect.stringContaining('radial-gradient'),
   ]);
   await page.screenshot({ path: testInfo.outputPath('photo-grid.png') });
   await page
-    .getByRole('button', { name: /Открыть Демо: пальто US STONE/ })
+    .getByRole('button', { name: /Открыть Демо: пальто с обработкой/ })
     .click();
   const large = page.locator('.gallery .stone-photo img');
   await expect(large).toBeVisible();
   expect(await large.evaluate((img) => getComputedStyle(img).objectFit)).toBe(
     'contain',
+  );
+  expect(
+    await large.evaluate(
+      (img) => getComputedStyle(img.parentElement!).backgroundImage,
+    ),
+  ).toBe(
+    await processed.evaluate(
+      (img) => getComputedStyle(img.parentElement!).backgroundImage,
+    ),
   );
   await page.screenshot({ path: testInfo.outputPath('photo-large.png') });
 });

@@ -253,3 +253,58 @@ html[data-keyboard-open='true']
   opacity: 0.6;
   cursor: wait;
 }
+
+/* Ink surfaces for owner tools only. Do not recolor the product photograph. */
+.admin :is(.admin-store-sale, .analytics-table-card, .analytics-more) {
+  min-inline-size: 0;
+  border: 1px solid #35322e;
+  border-radius: 14px;
+  background: #161514;
+}
+.admin .admin-store-sale {
+  display: block;
+  padding-inline: 12px;
+}
+.admin .admin-store-sale > summary {
+  line-height: 1.35;
+  min-block-size: 44px;
+  overflow-wrap: anywhere;
+}
+.admin .admin-store-sale form {
+  grid-template-columns: minmax(0, 1fr);
+  padding-block-end: 12px;
+}
+.admin .admin-store-sale :is(input, select) {
+  background: #211f1d;
+  border-color: #43403a;
+  text-overflow: ellipsis;
+}
+.admin .admin-store-sale :is(label, p, button) {
+  overflow-wrap: anywhere;
+}
+.admin .admin-store-sale-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr));
+  gap: 8px;
+}
+.admin .admin-store-sale-actions > button {
+  min-inline-size: 0;
+  margin: 0;
+  white-space: normal;
+}
+.admin .analytics-table :is(th, td) {
+  border-block-start-color: #302e2a;
+}
+.admin .analytics-ranks {
+  grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr));
+}
+.admin :is(.admin-photo-tile, .admin-photo-dialog) {
+  border-color: #35322e;
+  background-color: #161514;
+}
+.admin .admin-photo-dialog {
+  overflow: auto;
+}
+.admin :is(.admin-store-sale, .analytics-table-card, .analytics-more) {
+  scroll-margin-block-start: calc(var(--safe-top) + 128px);
+}

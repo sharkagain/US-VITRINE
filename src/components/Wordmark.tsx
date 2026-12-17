@@ -1,7 +1,6 @@
 export function Wordmark() {
   return (
     <>
-      <span className="logo-name">ВИТРИНА</span>
       <span className="logo-emblem">
         <span className="logo-us">US?</span>
         <svg className="logo-star" viewBox="0 0 16 16" aria-hidden="true">
@@ -11,6 +10,7 @@ export function Wordmark() {
           />
         </svg>
       </span>
+      <span className="logo-name">Витрина</span>
     </>
   );
 }

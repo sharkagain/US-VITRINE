@@ -18,7 +18,7 @@ test('у тапа нет рамки, а клавиатура видит фоку
   await close.click();
   await expect(close).not.toBeVisible();
   await search.fill('');
-  await page.getByRole('button', { name: 'ВИТРИНА US?', exact: true }).focus();
+  await page.getByRole('button', { name: 'US? Витрина', exact: true }).focus();
   await page.keyboard.press('Tab');
   await expect(
     page.getByRole('button', { name: 'АДРЕС', exact: true }),

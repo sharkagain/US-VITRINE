@@ -93,6 +93,7 @@ export function StoreSaleAdmin() {
   );
   return (
     <details
+      className="admin-store-sale"
       onToggle={(e) => {
         if (e.currentTarget.open && !state && !busy) void load();
       }}
@@ -177,22 +178,24 @@ export function StoreSaleAdmin() {
               )}
             </>
           )}
-          <button
-            type="submit"
-            className="primary"
-            disabled={!selected || !valid || busy}
-          >
-            Сохранить SALE
-          </button>
-          {state.productId && (
+          <div className="admin-store-sale-actions">
             <button
-              type="button"
-              disabled={busy}
-              onClick={() => void save(true)}
+              type="submit"
+              className="primary"
+              disabled={!selected || !valid || busy}
             >
-              Скрыть блок SALE
+              Сохранить SALE
             </button>
-          )}
+            {state.productId && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void save(true)}
+              >
+                Скрыть блок SALE
+              </button>
+            )}
+          </div>
         </form>
       )}
     </details>

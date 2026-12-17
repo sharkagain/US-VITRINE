@@ -233,8 +233,8 @@ export function registerBackground(
       },
     );
   // One editor operation: segment each upload, find safe bounds, and save
-  // only the final transparent square. ProductImage applies the existing
-  // US STONE backdrop to the centered variant in admin and storefront.
+  // only the final transparent square. ProductImage applies the graphite
+  // backdrop to the centered variant in admin and storefront.
   app.post('/api/admin/images/editor-batch', limiter, async (req, res) => {
     const { images } = z
       .object({

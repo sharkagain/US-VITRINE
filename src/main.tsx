@@ -598,7 +598,7 @@ function App() {
         <header>
           <button
             className="wordmark"
-            aria-label="ВИТРИНА US?"
+            aria-label="US? Витрина"
             onClick={() => navigate('Каталог')}
           >
             <Wordmark />

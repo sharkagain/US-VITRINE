@@ -1,10 +1,18 @@
-/* Backdrop and foreground are separate layers. A CSS drop-shadow uses only
- * the WebP's alpha, never the stone rectangle or a repainted product. */
+/* The transparent cutout stays unchanged; every processed photo uses the
+ * same graphite lighting as the approved catalog. */
+:root {
+  --product-photo-backdrop: radial-gradient(
+    ellipse at 50% 52%,
+    #8a888080 0%,
+    #55534e6b 36%,
+    #1a191900 72%
+  );
+}
 .stone-photo {
   display: block;
   max-width: 100%;
   border-radius: inherit;
-  background: #e2e0da url('/us-stone.svg') center / cover;
+  background: var(--product-photo-backdrop);
   overflow: hidden;
   isolation: isolate;
 }
@@ -14,7 +22,7 @@
   object-fit: contain;
   mix-blend-mode: normal;
   background: none !important;
-  filter: drop-shadow(0 2px 3px rgb(52 47 39 / 16%));
+  filter: drop-shadow(0 2px 3px #0005);
 }
 
 .product-visual .image-button > .stone-photo,

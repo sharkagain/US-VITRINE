@@ -90,5 +90,10 @@ test('галерея: карточка без фото, затем одна об
     originals[0].replace('.webp', '-a5.webp'),
   );
   await expect(pictures.nth(4)).toHaveAttribute('src', originals[4]);
+  await expect(page.locator('.photo-list .stone-photo')).toHaveCount(4);
+  await expect(page.locator('.photo-list .stone-photo').first()).toHaveCSS(
+    'background-image',
+    /radial-gradient/,
+  );
   expect(batches).toBe(1);
 });

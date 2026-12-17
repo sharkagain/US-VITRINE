@@ -12,8 +12,9 @@ test('US V2: подписи навигации и геометрия на вос
   await page.goto('/');
   await expect(page.locator('.product-card')).toHaveCount(8);
   await expect(page.locator('.logo-us')).toHaveText('US?');
+  await expect(page.locator('.wordmark > span')).toHaveText(['US?', 'Витрина']);
   await expect(
-    page.getByRole('button', { name: 'ВИТРИНА US?', exact: true }),
+    page.getByRole('button', { name: 'US? Витрина', exact: true }),
   ).toBeVisible();
   await mkdir('docs/screenshots/v2', { recursive: true });
   for (const width of [320, 360, 375, 390, 393, 402, 414, 430]) {
