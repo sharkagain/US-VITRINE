@@ -1913,7 +1913,7 @@ export function AdminPanel({
                                 toggleProductPublication(p);
                               }}
                             >
-                              Снять с публикации
+                              Скрыть
                             </button>
                           )}
                           {p.published && !p.isDemo && (
