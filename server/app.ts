@@ -565,7 +565,10 @@ export function createApp(config: Config) {
     {
       ownerOnly,
       update: (previous, images) => {
-        const input = { ...previous, images };
+        const modelImages = images.filter((_, index) =>
+          previous.modelImages?.includes(previous.images[index]),
+        );
+        const input = { ...previous, images, modelImages };
         validateImages(input);
         saby.guardEdit(previous, input);
         const next = store.write(input, previous.id, previous.version);

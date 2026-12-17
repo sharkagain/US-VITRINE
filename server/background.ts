@@ -247,6 +247,206 @@ export function registerBackground(
         }
       },
     );
+  async function processImages(
+    images: string[],
+    req: Request,
+    signal: AbortSignal,
+  ) {
+    const results: { image: string; url?: string }[] = [];
+    for (const image of images) {
+      if (signal.aborted) break;
+      try {
+        if (!imagePath.safeParse(image).success)
+          throw new Error('Unsupported source');
+        const original = source(image);
+        if (original !== image && /-a5\.webp$/.test(image)) {
+          const meta = await sharp(filename(image)).metadata();
+          if (meta.hasAlpha && meta.width === 1200 && meta.height === 1200) {
+            const check = await inspectCutout(await readFile(filename(image)));
+            if (!check.review) {
+              const url = check.changed
+                ? (
+                    await save(
+                      check.bytes,
+                      original,
+                      'stone',
+                      0.2,
+                      ['sleeve_gap_cleared'],
+                      req,
+                      true,
+                    )
+                  ).url
+                : image;
+              results.push({ image, url });
+              continue;
+            }
+          }
+        }
+        // Keep the segmentation conservative: the photo should not lose
+        // fine parts simply to remove a faint edge or shadow.
+        const cleanup = 0.2;
+        const { output, warnings } = await infer(original, cleanup, signal);
+        if (warnings.some((warning) => maskReviewWarnings.has(warning))) {
+          if (original === image) store.setSetting('gap-review:' + image, '1');
+          throw new Error('Uncertain foreground');
+        }
+        const bounds = await detectForeground(output);
+        const height = targetHeights([bounds], false)[0];
+        if (!bounds || !height) throw new Error('Missing safe bounds');
+        const centered = await renderCentered(output, bounds, height);
+        if (signal.aborted) break;
+        const variant = await save(
+          centered,
+          original,
+          'stone',
+          cleanup,
+          warnings,
+          req,
+          true,
+        );
+        results.push({ image, url: variant.url });
+      } catch {
+        // A questionable crop or failed inference never replaces the upload.
+        results.push({ image });
+      }
+    }
+
+    return results;
+  }
+  if (batch) {
+    const selection = '/api/admin/images/selected';
+    type Progress = {
+      id: string;
+      total: number;
+      done: number;
+      updated: number;
+      skipped: number;
+      failed: number;
+      finished: boolean;
+    };
+    const latest = new Map<number, Progress>();
+    app.get(selection + '/:id', (req, res) => {
+      const job = latest.get(actor(req).id);
+      if (!job || job.id !== req.params.id)
+        return res.status(404).json({ error: 'Задание не найдено.' });
+      res.set('Cache-Control', 'no-store').json(job);
+    });
+    app.post(selection, limiter, (req, res) => {
+      const { items } = z
+        .object({
+          items: z
+            .array(
+              z
+                .object({
+                  id: z.string().min(1).max(128),
+                  version: z.number().int().positive(),
+                })
+                .strict(),
+            )
+            .min(1)
+            .max(2000)
+            .refine(
+              (rows) => new Set(rows.map((r) => r.id)).size === rows.length,
+            ),
+        })
+        .strict()
+        .parse(req.body);
+      const user = actor(req);
+      const active = latest.get(user.id);
+      if (active && !active.finished)
+        return res.status(409).json({ error: 'Обработка уже запущена.' });
+      if (busy)
+        return res
+          .status(429)
+          .json({ error: 'Сейчас обрабатывается другое фото.' });
+      if (!enabled())
+        return res
+          .status(503)
+          .json({ error: 'Обработка фото выключена. Исходники сохранены.' });
+      const job: Progress = {
+        id: randomUUID(),
+        total: items.length,
+        done: 0,
+        updated: 0,
+        skipped: 0,
+        failed: 0,
+        finished: false,
+      };
+      const signal = new AbortController().signal;
+      // The response can close immediately. Keep one serial worker to bound RAM.
+      const run = async () => {
+        for (const { id, version } of items) {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          if (!store.db.isOpen) return;
+          try {
+            const previous = store.get(id);
+            if (
+              !previous ||
+              previous.archivedAt ||
+              previous.isDemo ||
+              previous.version !== version ||
+              !previous.images.length ||
+              !enabled()
+            ) {
+              job.skipped++;
+              continue;
+            }
+            const result = await processImages(
+              [...new Set(previous.images)],
+              req,
+              signal,
+            );
+            if (!store.db.isOpen) return;
+            const replacements = new Map(
+              result.flatMap((r) =>
+                r.url && r.url !== r.image ? [[r.image, r.url] as const] : [],
+              ),
+            );
+            if (!replacements.size) {
+              if (result.some((r) => !r.url)) job.failed++;
+              else job.skipped++;
+              continue;
+            }
+            if (store.get(id)?.version !== version || !enabled()) {
+              job.skipped++;
+              continue;
+            }
+            const images = previous.images.map(
+              (path) => replacements.get(path) ?? path,
+            );
+            store.db.exec('BEGIN IMMEDIATE');
+            try {
+              batch.update(previous, images);
+              store.audit(user, 'process-selected-photos', id, previous);
+              store.db.exec('COMMIT');
+            } catch (e) {
+              store.db.exec('ROLLBACK');
+              throw e;
+            }
+            job.updated += previous.images.filter((path) =>
+              replacements.has(path),
+            ).length;
+            if (result.some((r) => !r.url)) job.failed++;
+          } catch {
+            job.failed++;
+          } finally {
+            job.done++;
+          }
+        }
+      };
+      latest.set(user.id, job);
+      busy = true;
+      res.status(202).json(job);
+      void run()
+        .catch(() => {
+          job.failed += job.total - job.done;
+        })
+        .finally(() => {
+          job.finished = true;
+          busy = false;
+        });
+    });
+  }
   // One editor operation: segment each upload, find safe bounds, and save
   // only the final transparent square. ProductImage applies the graphite
   // backdrop to the centered variant in admin and storefront.
@@ -273,71 +473,7 @@ export function registerBackground(
     };
     res.on('close', cancel);
     try {
-      const results: { image: string; url?: string }[] = [];
-      for (const image of images) {
-        if (controller.signal.aborted) return;
-        try {
-          if (!imagePath.safeParse(image).success)
-            throw new Error('Unsupported source');
-          const original = source(image);
-          if (original !== image && /-a5\.webp$/.test(image)) {
-            const meta = await sharp(filename(image)).metadata();
-            if (meta.hasAlpha && meta.width === 1200 && meta.height === 1200) {
-              const check = await inspectCutout(
-                await readFile(filename(image)),
-              );
-              if (!check.review) {
-                const url = check.changed
-                  ? (
-                      await save(
-                        check.bytes,
-                        original,
-                        'stone',
-                        0.2,
-                        ['sleeve_gap_cleared'],
-                        req,
-                        true,
-                      )
-                    ).url
-                  : image;
-                results.push({ image, url });
-                continue;
-              }
-            }
-          }
-          // Keep the segmentation conservative: the photo should not lose
-          // fine parts simply to remove a faint edge or shadow.
-          const cleanup = 0.2;
-          const { output, warnings } = await infer(
-            original,
-            cleanup,
-            controller.signal,
-          );
-          if (warnings.some((warning) => maskReviewWarnings.has(warning))) {
-            if (original === image)
-              store.setSetting('gap-review:' + image, '1');
-            throw new Error('Uncertain foreground');
-          }
-          const bounds = await detectForeground(output);
-          const height = targetHeights([bounds], false)[0];
-          if (!bounds || !height) throw new Error('Missing safe bounds');
-          const centered = await renderCentered(output, bounds, height);
-          if (controller.signal.aborted) return;
-          const variant = await save(
-            centered,
-            original,
-            'stone',
-            cleanup,
-            warnings,
-            req,
-            true,
-          );
-          results.push({ image, url: variant.url });
-        } catch {
-          // A questionable crop or failed inference never replaces the upload.
-          results.push({ image });
-        }
-      }
+      const results = await processImages(images, req, controller.signal);
       if (!res.destroyed) res.status(201).json({ results });
     } finally {
       busy = false;

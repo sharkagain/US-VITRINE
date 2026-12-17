@@ -121,13 +121,10 @@ test('админка: категории реальных карточек, дв
   await page.goto('/#admin');
   const cards = page.locator('.product-admin-card');
   await expect(cards).toHaveCount(3);
-  const category = page.getByRole('combobox', {
-    name: 'Категория в админ-панели',
-  });
-  await expect(category.getByRole('option', { name: 'Свитшоты' })).toHaveCount(
-    1,
-  );
-  await category.selectOption('Одежда');
+  const search = page.getByLabel('Поиск в админ-панели');
+  await search.fill('Свитшоты');
+  await expect(cards).toHaveCount(1);
+  await search.fill('Одежда');
   await expect(cards).toHaveCount(2);
   const group = page.getByRole('group', { name: 'Фотографии и публикация' });
   const [withPhotos, withoutPhotos, published, unpublished] = [
@@ -178,9 +175,11 @@ test('админка: категории реальных карточек, дв
   await published.click();
   await expect(cards).toHaveCount(1);
   await expect(cards.first()).toContainText('Свитшот с фото');
-  await page.getByRole('button', { name: 'Открыть архив' }).click();
-  await expect(cards).toHaveCount(1);
-  await expect(cards.first()).toContainText('Брюки архив');
-  await page.getByRole('button', { name: 'Назад к товарам' }).click();
+  await expect(page.getByRole('button', { name: 'Открыть архив' })).toHaveCount(
+    0,
+  );
+  await published.click();
+  await search.fill('');
+  await expect(page.getByText('Брюки архив')).toHaveCount(0);
   await expect(cards).toHaveCount(3);
 });

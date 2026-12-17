@@ -42,6 +42,26 @@ for (const viewport of [
     expect(box.height).toBeGreaterThanOrEqual(44);
     expect(shop.y - (box.y + box.height)).toBeGreaterThanOrEqual(10);
     expect(tabs.y).toBeGreaterThan(box.y + box.height);
+    const logo = page.locator('.shop-ink-sign-text');
+    await expect(logo).toHaveCSS('animation-name', 'none');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await expect(logo).toHaveCSS('animation-name', 'shop-mark-slide');
+    const movement = await logo.evaluate((el) => {
+      const motion = el.getAnimations()[0];
+      motion.pause();
+      const bounds = (time: number) => {
+        motion.currentTime = time;
+        const text = el.getBoundingClientRect();
+        const mark = el.parentElement!.getBoundingClientRect();
+        const card = el.closest('.shop-ink-about')!.getBoundingClientRect();
+        return { y: text.y, ring: mark.y, clearance: text.top - card.top };
+      };
+      return [bounds(180), bounds(2080), bounds(3980)];
+    });
+    expect(movement[0].ring).toBeCloseTo(movement[1].ring, 1);
+    expect(movement[0].y - movement[1].y).toBeGreaterThan(8);
+    expect(movement[0].y).toBeCloseTo(movement[2].y, 1);
+    expect(movement[1].clearance).toBeGreaterThan(-2);
     await entry.click({ trial: true });
     await page.screenshot({ path: info.outputPath('shop-owner-entry.png') });
     await entry.click();

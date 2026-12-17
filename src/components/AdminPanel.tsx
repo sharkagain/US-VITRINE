@@ -30,7 +30,6 @@ import { SabyPanel } from './SabyPanel';
 import { SabyPhotoRuns } from './SabyPhotoRuns';
 import { WinterSettings } from './WinterSettings';
 import { skuFromName, validManufacturerSku } from '../../shared/media-identity';
-
 type AdminData = {
   autoPhotos?: boolean;
   photoReview?: string[];
@@ -126,10 +125,17 @@ export function AdminPanel({
   const busy = useRef(false);
   const galleryInput = useRef<HTMLInputElement>(null);
   const editorGeneration = useRef(0);
-  const [queue, setQueue] = useState<string[]>([]);
-  const [queueIndex, setQueueIndex] = useState(0);
-  const [reviewActive, setReviewActive] = useState(false);
-  const [reviewSummary, setReviewSummary] = useState(false);
+  type Job = {
+    id: string;
+    total: number;
+    done: number;
+    updated: number;
+    skipped: number;
+    failed: number;
+    finished: boolean;
+  };
+  const jobKey = 'vitrina-picked-photos-' + actor;
+  const [job, setJob] = useState<Job | null>(null);
   const [visibleCount, setVisibleCount] = useState(60);
   const [stockProductId, setStockProductId] = useState<string>();
   const [serverVersion, setServerVersion] = useState<Product | null>(null);
@@ -142,7 +148,6 @@ export function AdminPanel({
   const [photoProcessing, setPhotoProcessing] = useState(false);
   const processingRequest = useRef<AbortController | null>(null);
   const pinned = useRef({ brand: false, category: false });
-  const [needsReview, setNeedsReview] = useState(false);
   const categoryInput = useRef<HTMLInputElement>(null);
   useEffect(() => () => processingRequest.current?.abort(), []);
   const [data, setData] = useState<AdminData>({
@@ -153,9 +158,7 @@ export function AdminPanel({
     }),
     [tab, setTab] = useState('Товары'),
     [search, setSearch] = useState(''),
-    [category, setCategory] = useState(''),
     [publication, setPublication] = useState(''),
-    [archive, setArchive] = useState(false),
     [photoFilter, setPhotoFilter] = useState('all'),
     [selecting, setSelecting] = useState(false),
     [selected, setSelected] = useState<string[]>([]),
@@ -390,57 +393,6 @@ export function AdminPanel({
             stock: draftStock,
             stockConfirmed: stockLocked ? editing?.stockConfirmed : true,
           });
-  const queueKey = 'vitrina-review-v3:' + String(session.user?.id ?? 'staff');
-  const saveQueue = (ids: string[], index: number) => {
-    try {
-      localStorage.setItem(queueKey, JSON.stringify({ ids, index }));
-    } catch {}
-  };
-  const advance = (ids: string[], index: number) => {
-    let cursor = index;
-    while (
-      cursor < ids.length &&
-      !data.products.some((p) => p.id === ids[cursor] && !p.archivedAt)
-    )
-      cursor++;
-    saveQueue(ids, cursor);
-    setQueue(ids);
-    setQueueIndex(cursor);
-    const p = data.products.find((p) => p.id === ids[cursor]);
-    if (p) {
-      open(p);
-      setReviewActive(true);
-    } else {
-      setEditing(undefined);
-      setReviewActive(false);
-      setNotice('Очередь проверки завершена.');
-    }
-  };
-  const startReview = (products: Product[], firstId: string) => {
-    const ids = products.map(({ id }) => id);
-    const index = ids.indexOf(firstId);
-    if (index >= 0) advance(ids, index);
-  };
-  const savedReviewId = (products: Product[]) => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(queueKey) ?? 'null') as {
-        ids?: unknown;
-        index?: unknown;
-      } | null;
-      if (
-        !Array.isArray(saved?.ids) ||
-        typeof saved.index !== 'number' ||
-        !Number.isInteger(saved.index) ||
-        saved.index < 0
-      )
-        return undefined;
-      const id: unknown = saved.ids[saved.index];
-      if (typeof id === 'string' && products.some((p) => p.id === id))
-        return id;
-    } catch {
-      /* An optional local queue must not block opening items. */
-    }
-  };
   const exactSku = manufacturerSku ?? skuFromName(draft.name);
   const modelImages = draft.images.filter((image) =>
     modelPhotos.current.has(image),
@@ -519,8 +471,7 @@ export function AdminPanel({
         desired === true ? 'Товар опубликован' : 'Товар сохранён',
       )
     ) {
-      if (reviewActive) advance(queue, queueIndex + 1);
-      else setEditing(undefined);
+      setEditing(undefined);
     } else if (editing) {
       try {
         const latest = (
@@ -703,30 +654,7 @@ export function AdminPanel({
         }
       />
     );
-  const archiveOnly = tab === 'Товары' && archive;
-  const scoped = data.products.filter(
-    (p) => Boolean(p.archivedAt) === archiveOnly,
-  );
-  const grouping = ['Одежда', 'Обувь', 'Аксессуары'];
-  // Saby cards can carry a category not registered in the local tag dictionary.
-  const listCategories = Array.from(
-    new Map(
-      [
-        ...scoped.map((p) => p.category.trim()).filter(Boolean),
-        ...grouping.filter((value) =>
-          scoped.some((p) => matchesCategory(p, value)),
-        ),
-      ].map((value) => [normalizeSearch(value), value]),
-    ).values(),
-  ).sort((a, b) => a.localeCompare(b, 'ru'));
-  const categoryFilter =
-    listCategories.find(
-      (value) => normalizeSearch(value) === normalizeSearch(category),
-    ) ?? '';
-  const categoryMatch = (p: Product) =>
-    !categoryFilter ||
-    normalizeSearch(p.category) === normalizeSearch(categoryFilter) ||
-    (grouping.includes(categoryFilter) && matchesCategory(p, categoryFilter));
+  const scoped = data.products.filter((p) => !p.archivedAt);
   const photoReview = new Set(data.photoReview);
   const photoProblem = (p: Product) => {
     const indices = p.images.flatMap((image, i) =>
@@ -744,16 +672,13 @@ export function AdminPanel({
     (p.published ? Boolean(photoProblem(p)) : Boolean(problem(p)));
   const candidates = scoped.filter(
     (p) =>
-      normalizeSearch(`${p.name} ${p.sku} ${p.brand}`).includes(
+      normalizeSearch(`${p.name} ${p.sku} ${p.brand} ${p.category}`).includes(
         normalizeSearch(search),
-      ) &&
-      categoryMatch(p) &&
-      (!needsReview || archiveOnly || needs(p)),
+      ) ||
+      (search.trim() !== '' && matchesCategory(p, search.trim())),
   );
   const matchesPublication = (p: Product) =>
-    archiveOnly ||
-    !publication ||
-    (publication === 'published' ? p.published : !p.published);
+    !publication || (publication === 'published' ? p.published : !p.published);
   const matchesPhotos = (p: Product) =>
     photoFilter === 'all' ||
     (photoFilter === 'with' ? p.images.length > 0 : p.images.length === 0);
@@ -768,21 +693,12 @@ export function AdminPanel({
   const unpublished = active.filter((p) => !p.published && !p.isDemo);
   const eligible = unpublished.filter((p) => !problem(p));
   const needsCount = active.filter(needs).length;
-  const reviewSet = list.filter(
-    (p) => !p.archivedAt && !p.isDemo && !p.published,
-  );
-  const reviewProblem = problem;
-  const reviewReady = reviewSet.filter(
-    (p) => !p.published && !reviewProblem(p),
-  ).length;
-  const reviewNeedsWork = reviewSet.length - reviewReady;
-  const reviewResume = reviewSummary ? savedReviewId(reviewSet) : undefined;
   const toggleProductPublication = (p: Product) => {
     const issue =
       !p.published &&
       (unresolvedSale?.id === p.id
         ? 'сначала проверьте незавершённую продажу'
-        : reviewProblem(p));
+        : problem(p));
     if (issue) {
       setError(
         'Нельзя опубликовать: ' + issue + '. Откройте карточку для проверки.',
@@ -803,6 +719,91 @@ export function AdminPanel({
     setSelected([]);
     setBulkTarget(null);
   };
+  const processPicked = async () => {
+    if (busy.current || job || !picked.length) return;
+    busy.current = true;
+    setLoading(true);
+    setNotice('');
+    setError('');
+    setBulkTarget(null);
+    try {
+      const current = await api<Job>('/api/admin/images/selected', {
+        method: 'POST',
+        body: JSON.stringify({
+          items: picked.map(({ id, version }) => ({ id, version })),
+        }),
+      });
+      setJob(current);
+      try {
+        localStorage.setItem(jobKey, current.id);
+      } catch {}
+      resetSelection();
+      setSelecting(false);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      busy.current = false;
+      setLoading(false);
+    }
+  };
+  useEffect(() => {
+    if (!session.isAdmin) return;
+    let id = job?.id;
+    if (!id) {
+      try {
+        id = localStorage.getItem(jobKey) || undefined;
+      } catch {}
+    }
+    if (!id) return;
+    const url = '/api/admin/images/selected/' + encodeURIComponent(id);
+    let stopped = false;
+    let timer: number;
+    let retries = 0;
+    const poll = async () => {
+      try {
+        const current = await api<Job>(url);
+        if (stopped) return;
+        retries = 0;
+        if (current.finished) {
+          try {
+            localStorage.removeItem(jobKey);
+          } catch {}
+          setJob(null);
+          setNotice(
+            'Готово · обновлено фото ' +
+              current.updated +
+              ' · без изменений ' +
+              current.skipped +
+              ' · ошибок ' +
+              current.failed,
+          );
+          void load();
+          window.dispatchEvent(new Event('catalog-updated'));
+          return;
+        }
+        setJob(current);
+        timer = window.setTimeout(poll, 1500);
+      } catch (e) {
+        if (stopped) return;
+        if (++retries < 4) {
+          timer = window.setTimeout(poll, 3000);
+          return;
+        }
+        try {
+          localStorage.removeItem(jobKey);
+        } catch {}
+        setJob(null);
+        setError(
+          'Не удалось получить статус обработки. Обновите список товаров.',
+        );
+      }
+    };
+    void poll();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [job?.id, jobKey, session.isAdmin]);
   const prepareBulk = (
     action: BulkAction,
     products: Product[],
@@ -857,11 +858,9 @@ export function AdminPanel({
       resetSelection();
       setSelecting(false);
       if (target.readyOnly && needsCount) {
-        setCategory('');
         setSearch('');
         setPhotoFilter('all');
-        setPublication('');
-        setNeedsReview(true);
+        setPublication('hidden');
       }
     } else {
       setBulkTarget(null);
@@ -880,18 +879,14 @@ export function AdminPanel({
           <h2>
             {editing !== undefined
               ? editing
-                ? reviewActive
-                  ? 'Проверка ассортимента'
-                  : 'Редактирование'
+                ? 'Редактирование'
                 : 'Новый товар'
               : 'Управление'}
           </h2>
           <button
             disabled={uploading || loading || photoProcessing}
             onClick={() =>
-              editing !== undefined
-                ? (setEditing(undefined), setReviewActive(false))
-                : onClose()
+              editing !== undefined ? setEditing(undefined) : onClose()
             }
           >
             {editing !== undefined ? 'Отмена' : 'В каталог'}
@@ -947,10 +942,7 @@ export function AdminPanel({
                   aria-pressed={tab === t}
                   onClick={() => {
                     setTab(t);
-                    setReviewSummary(false);
-                    setNeedsReview(false);
                     setStockProductId(undefined);
-                    setArchive(false);
                     setSelecting(false);
                     resetSelection();
                     setError('');
@@ -980,6 +972,11 @@ export function AdminPanel({
       {error && (
         <p role="alert" className="notice error">
           {error}
+        </p>
+      )}
+      {job && (
+        <p className="notice" role="status">
+          Обработка фото · {job.done} из {job.total} товаров
         </p>
       )}
       {notice && (
@@ -1015,11 +1012,6 @@ export function AdminPanel({
             );
           }}
         >
-          {reviewActive && (
-            <p role="status">
-              Карточка {queueIndex + 1} из {queue.length} · {editing?.sku}
-            </p>
-          )}
           {serverVersion && (
             <section className="notice">
               <p>
@@ -1211,7 +1203,6 @@ export function AdminPanel({
                 }}
               />
             </div>
-
             <button
               type="button"
               className="admin-process-gallery"
@@ -1481,60 +1472,31 @@ export function AdminPanel({
               Демонстрационный товар
             </label>
           )}
-          {reviewActive && (
-            <div className="row admin-editor-save-actions">
+          <div className="row admin-editor-save-actions">
+            <button
+              type="submit"
+              className={editing?.published ? 'primary' : undefined}
+              disabled={loading || uploading || photoProcessing}
+            >
+              Сохранить
+            </button>
+            {!editing?.published && (
               <button
                 type="submit"
                 className="primary"
                 data-publish="yes"
                 formNoValidate
+                aria-describedby={
+                  publicationFeedback
+                    ? 'editor-publication-feedback'
+                    : undefined
+                }
                 disabled={loading || uploading || photoProcessing}
               >
-                Опубликовать и дальше
+                Опубликовать
               </button>
-              <button
-                type="button"
-                disabled={loading || uploading || photoProcessing}
-                onClick={() => advance(queue, queueIndex + 1)}
-              >
-                Пропустить
-              </button>
-              <button
-                type="submit"
-                data-publish="no"
-                disabled={loading || uploading || photoProcessing}
-              >
-                Оставить в черновиках
-              </button>
-            </div>
-          )}
-          {!reviewActive && (
-            <div className="row admin-editor-save-actions">
-              <button
-                type="submit"
-                className={editing?.published ? 'primary' : undefined}
-                disabled={loading || uploading || photoProcessing}
-              >
-                Сохранить
-              </button>
-              {!editing?.published && (
-                <button
-                  type="submit"
-                  className="primary"
-                  data-publish="yes"
-                  formNoValidate
-                  aria-describedby={
-                    publicationFeedback
-                      ? 'editor-publication-feedback'
-                      : undefined
-                  }
-                  disabled={loading || uploading || photoProcessing}
-                >
-                  Опубликовать
-                </button>
-              )}
-            </div>
-          )}
+            )}
+          </div>
           {publicationFeedback && newPublicationIssue && (
             <p
               id="editor-publication-feedback"
@@ -1549,7 +1511,7 @@ export function AdminPanel({
         <>
           {tab === 'Товары' && (
             <>
-              {!selecting && !archiveOnly && (
+              {!selecting && (
                 <div className="admin-quick-actions">
                   <button className="primary" onClick={() => open()}>
                     Добавить товар
@@ -1619,39 +1581,6 @@ export function AdminPanel({
                   ↻
                 </button>
               </div>
-              <div className="quick-filters">
-                {!archiveOnly && (
-                  <button
-                    type="button"
-                    aria-pressed={needsReview}
-                    onClick={() => {
-                      setNeedsReview(!needsReview);
-                      setPublication('');
-                      setPhotoFilter('all');
-                      setSearch('');
-                      setCategory('');
-                      resetSelection();
-                    }}
-                  >
-                    На проверку · {needsCount}
-                  </button>
-                )}
-                <select
-                  aria-label="Категория в админ-панели"
-                  value={categoryFilter}
-                  onChange={(e) => {
-                    setCategory(e.target.value);
-                    resetSelection();
-                  }}
-                >
-                  <option value="">Все категории</option>
-                  {listCategories.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
               <div
                 className="admin-catalog-filter-grid"
                 aria-label="Фотографии и публикация"
@@ -1682,194 +1611,94 @@ export function AdminPanel({
                     <span aria-hidden="true">{count}</span>
                   </button>
                 ))}
-                {!archiveOnly &&
-                  (
+                {(
+                  [
+                    ['published', 'Опубликованные', publishedCount],
                     [
-                      ['published', 'Опубликованные', publishedCount],
-                      [
-                        'hidden',
-                        'Неопубликованные',
-                        photoScope.length - publishedCount,
-                      ],
-                    ] as const
-                  ).map(([value, name, count]) => (
-                    <button
-                      type="button"
-                      key={value}
-                      aria-label={name}
-                      aria-pressed={publication === value}
-                      onClick={() => {
-                        setPublication((current) =>
-                          current === value ? '' : value,
-                        );
-                        resetSelection();
-                      }}
-                    >
-                      {value === 'published' ? 'На витрине' : 'Черновики'}
-                      <span aria-hidden="true">{count}</span>
-                    </button>
-                  ))}
-              </div>
-              {tab === 'Товары' && (
-                <div
-                  className={
-                    'admin-bulk' +
-                    (!selecting && !archiveOnly ? ' is-compact' : '')
-                  }
-                >
+                      'hidden',
+                      'Неопубликованные',
+                      photoScope.length - publishedCount,
+                    ],
+                  ] as const
+                ).map(([value, name, count]) => (
                   <button
                     type="button"
-                    aria-label={
-                      archiveOnly ? 'Назад к товарам' : 'Открыть архив'
-                    }
-                    aria-pressed={archiveOnly}
+                    key={value}
+                    aria-label={name}
+                    aria-pressed={publication === value}
                     onClick={() => {
-                      setArchive(!archiveOnly);
-                      setReviewSummary(false);
-                      setNeedsReview(false);
-                      setCategory('');
-                      setPublication('');
-                      setPhotoFilter('all');
-                      setSelecting(false);
+                      setPublication((current) =>
+                        current === value ? '' : value,
+                      );
                       resetSelection();
                     }}
                   >
-                    {archiveOnly ? 'Назад к товарам' : 'Архив'}
+                    {value === 'published' ? 'На витрине' : 'Черновики'}
+                    <span aria-hidden="true">{count}</span>
                   </button>
+                ))}
+              </div>
+              {tab === 'Товары' && (
+                <div
+                  className={'admin-bulk' + (!selecting ? ' is-compact' : '')}
+                >
                   {!selecting ? (
-                    <>
-                      {archiveOnly ? (
-                        owner &&
-                        visible.length > 0 && (
-                          <button
-                            type="button"
-                            className="admin-danger"
-                            disabled={loading}
-                            onClick={() => {
-                              const confirm = window.prompt(
-                                'Удаление из витрины необратимо. Введите количество показанных карточек: ' +
-                                  visible.length,
-                              );
-                              if (confirm !== String(visible.length)) return;
-                              void run(
-                                () =>
-                                  api('/api/admin/products/purge', {
-                                    method: 'POST',
-                                    body: JSON.stringify({
-                                      confirm: Number(confirm),
-                                      items: visible.map(({ id, version }) => ({
-                                        id,
-                                        version,
-                                      })),
-                                    }),
-                                  }),
-                                'Архивные карточки удалены',
-                              );
-                            }}
-                          >
-                            Удалить показанные из архива навсегда
-                          </button>
-                        )
-                      ) : (
-                        <button
-                          disabled={
-                            loading || (!reviewSummary && !reviewSet.length)
-                          }
-                          aria-label={
-                            reviewSummary
-                              ? 'Закрыть проверку'
-                              : 'Проверить ассортимент'
-                          }
-                          aria-expanded={reviewSummary}
-                          aria-controls="admin-review-summary"
-                          onClick={() => setReviewSummary((value) => !value)}
-                        >
-                          {reviewSummary ? 'Закрыть' : 'Проверить'}
-                        </button>
-                      )}
-                      {reviewSummary && !archiveOnly && (
-                        <section
-                          id="admin-review-summary"
-                          className="admin-card"
-                          aria-label="Сводка проверки ассортимента"
-                        >
-                          <p>
-                            В списке: {reviewSet.length}. Готовы к публикации:{' '}
-                            {reviewReady}. Требуют проверки: {reviewNeedsWork}.
-                          </p>
-                          {!reviewResume && reviewSet.length > 0 && (
-                            <button
-                              className="primary"
-                              onClick={() =>
-                                startReview(reviewSet, reviewSet[0].id)
-                              }
-                            >
-                              Начать проверку
-                            </button>
-                          )}
-                          {reviewResume && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                startReview(reviewSet, reviewResume)
-                              }
-                            >
-                              Продолжить проверку
-                            </button>
-                          )}
-                        </section>
-                      )}
-                      <div className="admin-bulk-grid">
-                        <button
-                          aria-label="Выбрать товары"
-                          disabled={loading || !list.length || archiveOnly}
-                          onClick={() => {
-                            resetSelection();
-                            setSelecting(true);
-                          }}
-                        >
-                          Выбрать
-                        </button>
-                      </div>
-                    </>
+                    <button
+                      type="button"
+                      aria-label="Выбрать товары"
+                      disabled={loading || !list.length}
+                      onClick={() => {
+                        resetSelection();
+                        setSelecting(true);
+                      }}
+                    >
+                      Выбрать
+                    </button>
                   ) : (
                     <>
                       <div className="admin-bulk-grid">
-                        <button
-                          disabled={loading || !list.length}
-                          onClick={() => {
-                            setBulkTarget(null);
-                            setSelected(
-                              visible.every((p) => selected.includes(p.id))
-                                ? selected.filter(
-                                    (id) => !visible.some((p) => p.id === id),
-                                  )
-                                : [
-                                    ...new Set([
-                                      ...selected,
-                                      ...visible.map((p) => p.id),
-                                    ]),
-                                  ],
-                            );
-                          }}
-                        >
-                          {visible.length > 0 &&
-                          visible.every((p) => selected.includes(p.id))
-                            ? 'Снять выделение с показанных'
-                            : 'Выбрать все показанные'}
-                        </button>
-                        {visible.length < list.length && (
+                        {picked.length > 0 && (
                           <button
-                            type="button"
-                            disabled={loading}
-                            onClick={() => {
-                              setBulkTarget(null);
-                              setSelected(list.map((p) => p.id));
-                            }}
+                            className="primary process-picked"
+                            disabled={
+                              loading ||
+                              !!job ||
+                              !picked.some((p) => p.images.length && !p.isDemo)
+                            }
+                            onClick={() => void processPicked()}
                           >
-                            Выбрать все найденные ({list.length})
+                            Обработать
                           </button>
                         )}
+                        {!visible.every((p) => selected.includes(p.id)) && (
+                          <button
+                            disabled={loading || !list.length}
+                            onClick={() => {
+                              setBulkTarget(null);
+                              setSelected([
+                                ...new Set([
+                                  ...selected,
+                                  ...visible.map((p) => p.id),
+                                ]),
+                              ]);
+                            }}
+                          >
+                            Выбрать все показанные
+                          </button>
+                        )}
+                        {visible.length < list.length &&
+                          picked.length < list.length && (
+                            <button
+                              type="button"
+                              disabled={loading}
+                              onClick={() => {
+                                setBulkTarget(null);
+                                setSelected(list.map((p) => p.id));
+                              }}
+                            >
+                              Выбрать все найденные ({list.length})
+                            </button>
+                          )}
                         <button
                           disabled={loading || !picked.length}
                           onClick={() => prepareBulk('publish', picked)}
@@ -2033,36 +1862,9 @@ export function AdminPanel({
                       </p>
                     </div>
                   </div>
-                  {!selecting && p.archivedAt && (
-                    <button
-                      disabled={loading}
-                      onClick={() =>
-                        void run(
-                          () =>
-                            api('/api/admin/products/' + p.id + '/restore', {
-                              method: 'POST',
-                              body: JSON.stringify({ version: p.version }),
-                            }),
-                          'Восстановлено в черновики',
-                        )
-                      }
-                    >
-                      Восстановить
-                    </button>
-                  )}
                   {!selecting && !p.archivedAt && (
                     <div className="row">
-                      <button
-                        onClick={() =>
-                          reviewSummary && !p.published && !p.isDemo
-                            ? startReview(reviewSet, p.id)
-                            : open(p)
-                        }
-                      >
-                        {reviewSummary && !p.published && !p.isDemo
-                          ? 'Проверить'
-                          : 'Редактировать'}
-                      </button>
+                      <button onClick={() => open(p)}>Редактировать</button>
                       {!p.published && !problem(p) && (
                         <button
                           type="button"
@@ -2376,7 +2178,6 @@ function EditorPhotoPreview({
     </dialog>
   );
 }
-
 function SaleForm({
   product,
   submit,
@@ -2545,7 +2346,6 @@ function StockControls({
     </form>
   );
 }
-
 function QuickPrice({
   product: p,
   disabled,

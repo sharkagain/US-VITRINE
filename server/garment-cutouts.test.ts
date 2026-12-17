@@ -5,11 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import request from 'supertest';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { testBotToken, testInitData } from '../tests/telegram-fixture';
 import { createApp } from './app';
 
-async function setup() {
+async function setup(aiServiceUrl?: string) {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'us-editor-gallery-'));
   const { app, store } = createApp({
     dataDir,
@@ -20,6 +20,7 @@ async function setup() {
     allowDemo: false,
     production: false,
     aiUsageMode: 'internal-test',
+    aiServiceUrl,
   });
   const api = request(app);
   const auth = await api
@@ -235,3 +236,81 @@ test('release scans every slot, keeps order, refreshes Saby and safely retries',
     await t.close();
   }
 }, 20000);
+
+test('selected items process every photo once and ignore unrelated, empty or stale cards', async () => {
+  const t = await setup('http://ai.test');
+  try {
+    const bytes = await garment(true).webp({ lossless: true }).toBuffer();
+    const first = await t.upload(await garment().jpeg().toBuffer());
+    const second = await t.upload(await garment(true).jpeg().toBuffer());
+    const photo = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(
+        async () =>
+          new Response(new Uint8Array(bytes), {
+            headers: { 'Content-Type': 'image/webp' },
+          }),
+      );
+    const a = t.store.write({
+      ...product,
+      images: [first, second],
+      modelImages: [second],
+      published: true,
+    });
+    const b = t.store.write({ ...product, images: [second] });
+    const c = t.store.write({ ...product, images: [] });
+    const stale = t.store.write({ ...product, images: [first] });
+    const path = '/api/admin/images/selected';
+    const items = [
+      { id: a.id, version: a.version },
+      { id: c.id, version: c.version },
+      { id: stale.id, version: stale.version + 1 },
+    ];
+    await t.api.post(path).send({ items }).expect(401);
+    const { body } = await t.api
+      .post(path)
+      .set(t.headers)
+      .send({ items })
+      .expect(202);
+    let status = body;
+    for (let i = 0; i < 120 && !status.finished; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      status = (
+        await t.api
+          .get(path + '/' + body.id)
+          .set(t.headers)
+          .expect(200)
+      ).body;
+    }
+    expect(status).toMatchObject({
+      finished: true,
+      total: 3,
+      done: 3,
+      updated: 2,
+      failed: 0,
+      skipped: 2,
+    });
+    const saved = t.store.get(a.id)!;
+    expect(saved).toMatchObject({
+      stock: a.stock,
+      price: a.price,
+      published: true,
+      version: a.version + 1,
+      modelImages: [saved.images[1]],
+    });
+    for (const [i, url] of saved.images.entries()) {
+      expect(url).toMatch(/-a5\.webp$/);
+      expect(
+        t.store.db
+          .prepare('select source from image_variants where path=?')
+          .get(url)?.source,
+      ).toBe(a.images[i]);
+    }
+    for (const other of [b, c, stale])
+      expect(t.store.get(other.id)).toEqual(other);
+    expect(photo).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.restoreAllMocks();
+    await t.close();
+  }
+}, 15000);

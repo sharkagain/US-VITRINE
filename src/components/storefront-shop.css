@@ -224,7 +224,7 @@
 }
 .shop-ink-sign-text {
   display: block;
-  animation: shop-mark-slide 1.65s 180ms ease-in-out both;
+  animation: shop-mark-slide 3.8s 180ms ease-in-out infinite;
 }
 .shop-ink-sign::before {
   content: '';
@@ -332,9 +332,8 @@
   100% {
     transform: translate(0, 0);
   }
-  46%,
-  55% {
-    transform: translate(10px, -2px);
+  50% {
+    transform: translate(0.048em, -0.225em);
   }
 }
 @media (prefers-reduced-motion: reduce) {

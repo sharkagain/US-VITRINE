@@ -172,7 +172,7 @@ test('скрыты настройки подборок, существующая
       page.getByRole('heading', { name: 'Управление', exact: true }),
     ).toBeVisible();
     await expect(
-      page.getByRole('button', { name: 'Проверить ассортимент' }),
+      page.getByRole('button', { name: 'Выбрать товары' }),
     ).toBeEnabled();
     await page.getByLabel('Поиск в админ-панели').fill(product.sku);
     const save = async (name: string) =>
@@ -189,15 +189,9 @@ test('скрыты настройки подборок, существующая
     ).toBeVisible();
     await save('admin-bulk');
     await page.getByRole('button', { name: 'Товары', exact: true }).click();
-    await page
-      .getByRole('button', { name: 'Проверить ассортимент', exact: true })
-      .click();
-    await page.getByRole('button', { name: 'Проверить', exact: true }).click();
     await expect(
-      page.getByRole('heading', { name: 'Проверка ассортимента', exact: true }),
-    ).toBeVisible();
-    await save('admin-review');
-    await page.getByRole('button', { name: 'Отмена', exact: true }).click();
+      page.getByRole('button', { name: 'Проверить ассортимент' }),
+    ).toHaveCount(0);
     await page.getByRole('button', { name: 'Аналитика', exact: true }).click();
     await expect(
       page.getByRole('heading', { name: 'Аналитика магазина', exact: true }),

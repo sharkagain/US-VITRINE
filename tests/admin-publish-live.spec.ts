@@ -101,31 +101,12 @@ test('мобильная админка реально публикует имп
     const card = (name: string) =>
       page.locator('.admin-card').filter({ hasText: name });
     await expect(card(pending.name)).toBeVisible();
-    await page
-      .getByRole('button', { name: 'Проверить ассортимент', exact: true })
-      .click();
     await expect(
-      page.getByRole('region', { name: 'Сводка проверки ассортимента' }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole('heading', { name: 'Редактирование', exact: true }),
+      page.getByRole('button', { name: 'Проверить ассортимент' }),
     ).toHaveCount(0);
-    if (process.env.VITRINA_CAPTURE_PUBLISH === '1')
-      await page.screenshot({
-        path: '/tmp/vitrina-admin-review-overview-393.png',
-        animations: 'disabled',
-      });
-    await card(pending.name)
-      .getByRole('button', { name: 'Проверить', exact: true })
-      .click();
     await expect(
-      page.getByRole('heading', { name: 'Проверка ассортимента', exact: true }),
-    ).toBeVisible();
-    await page.getByRole('button', { name: 'Отмена', exact: true }).click();
-    await page
-      .getByRole('button', { name: 'Закрыть проверку', exact: true })
-      .click();
-
+      page.getByRole('button', { name: 'Выбрать товары' }),
+    ).toBeEnabled();
     await card(pending.name)
       .getByRole('button', { name: 'Редактировать', exact: true })
       .click();

@@ -168,15 +168,6 @@ export default function AnalyticsPanel() {
             <p className="analytics-note">
               Для уникальных просмотров указываем последний источник.
             </p>
-            {report.legacyViews?.catalog_view ||
-            report.legacyViews?.product_view ? (
-              <p className="analytics-note">
-                Старый счётчик (неуникальные события): каталог{' '}
-                {format.format(report.legacyViews.catalog_view ?? 0)}, товары{' '}
-                {format.format(report.legacyViews.product_view ?? 0)}. В сводку
-                не входят.
-              </p>
-            ) : null}
           </details>
         </>
       )}

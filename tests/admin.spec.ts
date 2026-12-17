@@ -490,7 +490,7 @@ test('сводка показывает реальные значения отв
   });
   await panel.getByText('Товары и источники').click();
   await expect(panel.getByRole('row', { name: 'US-000182 55' })).toBeVisible();
-  await expect(panel.getByText(/Старый счётчик.*33/)).toBeVisible();
+  await expect(panel.getByText(/Старый счётчик/)).toHaveCount(0);
 });
 
 for (const width of [320, 393]) {

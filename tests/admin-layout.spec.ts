@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { testInitData } from './telegram-fixture';
 
 for (const width of [320, 385, 393]) {
-  test(`админка ${width}px: фильтры, архив и размеры не слипаются`, async ({
+  test(`админка ${width}px: фильтры, выбор и размеры не слипаются`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 852 });
@@ -43,26 +43,33 @@ for (const width of [320, 385, 393]) {
     const galleryFilters = page.getByRole('group', {
       name: 'Фотографии и публикация',
     });
-    const archive = page.getByRole('button', {
-      name: 'Открыть архив',
+    const select = page.getByRole('button', {
+      name: 'Выбрать товары',
       exact: true,
     });
     await expect(galleryFilters).toBeVisible();
-    await expect(archive).toBeVisible();
-    const [filtersBox, archiveBox] = await Promise.all([
+    await expect(galleryFilters.getByRole('button')).toHaveCount(4);
+    await expect(
+      page.getByRole('button', {
+        name: /Открыть архив|На проверку|Проверить ассортимент/,
+      }),
+    ).toHaveCount(0);
+    await expect(select).toBeVisible();
+    const [filtersBox, selectBox] = await Promise.all([
       galleryFilters.boundingBox(),
-      archive.boundingBox(),
+      select.boundingBox(),
     ]);
     expect(
-      archiveBox!.y - filtersBox!.y - filtersBox!.height,
+      selectBox!.y - filtersBox!.y - filtersBox!.height,
     ).toBeGreaterThanOrEqual(10);
-    await archive.click();
-    await expect(
-      page.getByRole('button', { name: 'Назад к товарам', exact: true }),
-    ).toBeVisible();
-    await page
-      .getByRole('button', { name: 'Назад к товарам', exact: true })
-      .click();
+    expect(
+      Math.abs(
+        selectBox!.x +
+          selectBox!.width / 2 -
+          filtersBox!.x -
+          filtersBox!.width / 2,
+      ),
+    ).toBeLessThan(2);
     await page
       .getByRole('button', { name: 'Добавить товар', exact: true })
       .click();

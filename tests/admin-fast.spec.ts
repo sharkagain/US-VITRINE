@@ -78,7 +78,7 @@ for (const width of [320, 393]) {
         ).toBe(width);
         for (const group of await admin
           .locator(
-            '.tabs,.admin-quick-actions,.quick-filters,.editor-photos,.admin-editor-save-actions',
+            '.tabs,.admin-quick-actions,.admin-bulk-grid,.editor-photos,.admin-editor-save-actions',
           )
           .all()) {
           const boxes = await group
@@ -120,6 +120,36 @@ for (const width of [320, 393]) {
       await expect(admin.locator('.tabs button')).toHaveCount(6);
       await fit();
       await admin.getByRole('button', { name: 'Товары', exact: true }).click();
+      let selection: unknown;
+      const job = {
+        id: 'check-picked',
+        total: 1,
+        done: 0,
+        updated: 0,
+        skipped: 0,
+        failed: 0,
+        finished: false,
+      };
+      await page.route('**/api/admin/images/selected', (r) => {
+        selection = r.request().postDataJSON();
+        return r.fulfill({ status: 202, json: job });
+      });
+      await page.route('**/api/admin/images/selected/check-picked', (r) =>
+        r.fulfill({ json: { ...job, done: 1, updated: 1, finished: true } }),
+      );
+      await admin.getByRole('button', { name: 'Выбрать товары' }).click();
+      await admin.getByLabel('Выбрать ' + sample.sku).check();
+      await expect(admin.getByText('Снять выделение с показанных')).toHaveCount(
+        0,
+      );
+      await fit();
+      await admin
+        .getByRole('button', { name: 'Обработать', exact: true })
+        .click();
+      await expect(admin.getByText(/Готово · обновлено фото 1/)).toBeVisible();
+      expect(selection).toEqual({
+        items: [{ id: sample.id, version: sample.version }],
+      });
       await admin.getByRole('button', { name: 'Добавить товар' }).click();
       const title = admin.getByLabel('Название', { exact: true });
       await title.evaluate((el) => {
