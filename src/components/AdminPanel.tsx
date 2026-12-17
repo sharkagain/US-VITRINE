@@ -1,5 +1,6 @@
 import { rebaseEditor, type EditRequest } from '../admin-editor-rebase';
 import {
+  appendStockSizes,
   renameStockSizes,
   splitStockTotal,
   type SizeRename,
@@ -7,6 +8,7 @@ import {
 import './admin-inline-sizes.css';
 import {
   categories as knownTypes,
+  categoryRequiresSizes,
   findBrand,
   detectCategory,
   reviewName,
@@ -179,6 +181,7 @@ export function AdminPanel({
     [editing, setEditing] = useState<Product | null | undefined>(undefined),
     [draft, setDraft] = useState<Draft>(initial),
     [stockTouched, setStockTouched] = useState(false),
+    [sizeInputTouched, setSizeInputTouched] = useState(false),
     [publicationFeedback, setPublicationFeedback] = useState(false),
     [uploadProgress, setUploadProgress] = useState<{
       current: number;
@@ -467,6 +470,7 @@ export function AdminPanel({
     setEditing(p ?? null);
     window.scrollTo(0, 0);
     setStockTouched(false);
+    setSizeInputTouched(false);
     setPublicationFeedback(false);
     setError('');
     setNotice('');
@@ -489,7 +493,7 @@ export function AdminPanel({
             images: p.images,
             sizes: (p.hasSizes
               ? Object.entries(p.stock)
-              : [['', locallyManaged ? 0 : 1] as [string, number]]
+              : [['', ''] as const]
             ).map(([size, n]) => ({
               size,
               quantity: String(n),
@@ -501,11 +505,26 @@ export function AdminPanel({
   };
   const localStock = Boolean(localSource?.localStock);
   const stockLocked = Boolean(localSource && !localStock);
-  const draftStock = draft.hasSizes
+  const requireSizes = categoryRequiresSizes(draft.category);
+  const legacyUnsized = Boolean(editing && !editing.hasSizes);
+  const editableSizes = requireSizes && !stockLocked;
+  const showSizeRows = draft.hasSizes || editableSizes;
+  const hasSavedSizes =
+    draft.hasSizes ||
+    (editableSizes &&
+      (!legacyUnsized ||
+        sizeInputTouched ||
+        draft.sizes.some((s) => s.size.trim())));
+  const draftStock = hasSavedSizes
     ? Object.fromEntries(
         draft.sizes.map((s) => [s.size.trim(), Number(s.quantity)]),
       )
     : { [NO_SIZE]: Number(draft.quantity) };
+  const legacyStockTotal = editing?.stock[NO_SIZE] ?? 0;
+  const enteredSizedTotal = Object.values(draftStock).reduce(
+    (sum, n) => sum + n,
+    0,
+  );
   const pendingSaleForCard = unresolvedSale?.id === editing?.id && !!editing;
   const categoryMissing =
     !draft.category.trim() || draft.category.trim() === 'Без категории';
@@ -542,6 +561,15 @@ export function AdminPanel({
       setError('Исправьте или очистите поле «Артикул производителя».');
       return;
     }
+    if (
+      desired === true &&
+      !editing?.published &&
+      editableSizes &&
+      !hasSavedSizes
+    ) {
+      setError('Укажите размер и остаток перед публикацией.');
+      return;
+    }
     if (desired === true && !editing?.published && newPublicationIssue) {
       setError('');
       setPublicationFeedback(true);
@@ -559,7 +587,7 @@ export function AdminPanel({
     setPublicationFeedback(false);
     if (
       !withoutStock &&
-      draft.hasSizes &&
+      hasSavedSizes &&
       new Set(draft.sizes.map((s) => s.size.trim())).size !== draft.sizes.length
     ) {
       setError('Размеры не должны повторяться');
@@ -567,8 +595,35 @@ export function AdminPanel({
     }
     const { price, oldPrice, sizes, quantity, color, ...rest } = draft;
     const publishing = desired ?? editing?.published ?? false;
+    if (
+      !withoutStock &&
+      hasSavedSizes &&
+      draft.sizes.some((s) => !s.size.trim() || !String(s.quantity).trim())
+    ) {
+      setError('Укажите размер и остаток для каждой строки.');
+      return;
+    }
+    if (
+      !withoutStock &&
+      editableSizes &&
+      legacyUnsized &&
+      hasSavedSizes &&
+      !splitStockTotal(
+        false,
+        editing!.stock,
+        draft.sizes.map((s) => ({
+          size: s.size.trim(),
+          quantity: Number(s.quantity),
+        })),
+        true,
+      )
+    ) {
+      setError('Проверьте размеры и остатки: размеры не должны повторяться.');
+      return;
+    }
     const input: EditRequest = {
       ...rest,
+      hasSizes: hasSavedSizes,
       name: titleCaseUS(rest.name),
       ...(pinned.current.category ? { manualCategory: true } : {}),
       category: rest.category.trim() || 'Без категории',
@@ -1452,19 +1507,24 @@ export function AdminPanel({
               </div>
             ))}
           </div>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={draft.hasSizes}
-              disabled={stockLocked}
-              onChange={(e) => {
-                if (localStock) setStockTouched(true);
-                setDraft({ ...draft, hasSizes: e.target.checked });
-              }}
-            />
-            У товара есть размеры
-          </label>
-          {!draft.hasSizes && (
+          {!requireSizes && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={draft.hasSizes}
+                disabled={stockLocked}
+                onChange={(e) => {
+                  if (localStock) setStockTouched(true);
+                  setDraft({ ...draft, hasSizes: e.target.checked });
+                }}
+              />
+              У товара есть размеры
+            </label>
+          )}
+          {requireSizes && stockLocked && !draft.hasSizes && (
+            <p>Размеры и остатки обновляются в СБИС.</p>
+          )}
+          {!requireSizes && !showSizeRows && (
             <label>
               Количество
               <input
@@ -1481,7 +1541,16 @@ export function AdminPanel({
               />
             </label>
           )}
-          {draft.hasSizes && (
+          {editableSizes &&
+            legacyUnsized &&
+            (legacyStockTotal > 0 || hasSavedSizes) && (
+              <p role="status">
+                {hasSavedSizes
+                  ? `Остаток: было ${legacyStockTotal} шт., по размерам ${enteredSizedTotal} шт.`
+                  : `Текущий остаток: ${legacyStockTotal} шт. Заполните размеры, чтобы заменить его.`}
+              </p>
+            )}
+          {showSizeRows && (
             <>
               {draft.sizes.length > 1 && <h3>Размеры и остатки</h3>}
               {draft.sizes.map((s, index) => (
@@ -1489,30 +1558,32 @@ export function AdminPanel({
                   <label>
                     Размер
                     <input
-                      required
+                      required={hasSavedSizes}
                       maxLength={24}
                       value={s.size}
                       readOnly={stockLocked}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        setSizeInputTouched(true);
                         setDraft((d) => ({
                           ...d,
                           sizes: d.sizes.map((x, i) =>
                             i === index ? { ...x, size: e.target.value } : x,
                           ),
-                        }))
-                      }
+                        }));
+                      }}
                     />
                   </label>
                   <label>
                     Количество
                     <input
-                      required
+                      required={hasSavedSizes}
                       type="number"
                       min="0"
                       max="99999"
                       value={s.quantity}
                       readOnly={stockLocked}
                       onChange={(e) => {
+                        setSizeInputTouched(true);
                         if (localStock) setStockTouched(true);
                         setDraft((d) => ({
                           ...d,
@@ -1544,15 +1615,16 @@ export function AdminPanel({
                 className="quick-add-size"
                 type="button"
                 disabled={stockLocked || draft.sizes.length >= 30}
-                onClick={() =>
+                onClick={() => {
+                  setSizeInputTouched(true);
                   setDraft((d) => ({
                     ...d,
                     sizes: [
                       ...d.sizes,
                       { size: '', quantity: localStock ? '0' : '1' },
                     ],
-                  }))
-                }
+                  }));
+                }}
               >
                 Добавить размер
               </button>
@@ -2086,14 +2158,24 @@ export function AdminPanel({
                           unresolvedSale?.id === p.id ||
                           data.sources?.[p.id]?.localStock === false
                         }
-                        onSave={(stock, sizeRenames, splitSizes) =>
+                        onSave={(
+                          stock,
+                          sizeRenames,
+                          splitSizes,
+                          replaceTotal,
+                          addSizes,
+                        ) =>
                           run(
                             () =>
                               api('/api/admin/products/' + p.id + '/stock', {
                                 method: 'PATCH',
                                 body: JSON.stringify({
                                   stock,
+                                  ...(addSizes ? { addSizes } : {}),
                                   ...(splitSizes ? { splitSizes } : {}),
+                                  ...(replaceTotal
+                                    ? { replaceTotal: true }
+                                    : {}),
                                   ...(sizeRenames.length
                                     ? { sizeRenames }
                                     : {}),
@@ -2416,6 +2498,8 @@ function StockControls({
     stock: Record<string, number>,
     sizeRenames: SizeRename[],
     splitSizes?: { size: string; quantity: number }[],
+    replaceTotal?: boolean,
+    addSizes?: { size: string; quantity: number }[],
   ) => Promise<boolean>;
 }) {
   const [stock, setStock] = useState(() =>
@@ -2428,13 +2512,72 @@ function StockControls({
     .map(([from, to]) => ({ from, to: to.trim() }))
     .filter(({ from, to }) => from !== to);
   const [error, setError] = useState('');
+  const directSizes = !p.hasSizes && categoryRequiresSizes(p.category);
   const [split, setSplit] = useState<
     { id: number; size: string; quantity: string }[] | null
-  >(null);
+  >(directSizes ? [{ id: 0, size: '', quantity: '' }] : null);
   const nextRow = useRef(0);
   const total = p.stock[NO_SIZE] ?? 0;
   const remaining =
     total - (split?.reduce((sum, row) => sum + Number(row.quantity), 0) ?? 0);
+  type NewRow = { id: number; size: string; quantity: string };
+  const [add, setAdd] = useState<NewRow[]>([]);
+  const newRows = (
+    rows: NewRow[],
+    update: (rows: NewRow[]) => void,
+    canRemoveLast: boolean,
+  ) =>
+    rows.map((row, index) => (
+      <div className="admin-inline-stock-row" key={row.id}>
+        <label>
+          Размер
+          <input
+            aria-label={`Новый размер ${index + 1}`}
+            required
+            maxLength={24}
+            readOnly={disabled}
+            value={row.size}
+            onChange={(e) =>
+              update(
+                rows.map((r) =>
+                  r.id === row.id ? { ...r, size: e.target.value } : r,
+                ),
+              )
+            }
+          />
+        </label>
+        <label>
+          Остаток
+          <input
+            aria-label={`Остаток размера ${index + 1}`}
+            required
+            type="number"
+            min={0}
+            max={99999}
+            readOnly={disabled}
+            value={row.quantity}
+            onChange={(e) =>
+              update(
+                rows.map((r) =>
+                  r.id === row.id ? { ...r, quantity: e.target.value } : r,
+                ),
+              )
+            }
+          />
+        </label>
+        {(canRemoveLast || rows.length > 1) && (
+          <button
+            type="button"
+            disabled={disabled}
+            className="inline-size-remove"
+            aria-label={`Убрать размер ${index + 1}`}
+            onClick={() => update(rows.filter((r) => r.id !== row.id))}
+          >
+            ×
+          </button>
+        )}
+      </div>
+    ));
   if (split)
     return (
       <form
@@ -2446,69 +2589,31 @@ function StockControls({
             size: size.trim(),
             quantity: Number(quantity),
           }));
-          if (!splitStockTotal(p.hasSizes, p.stock, rows)) {
+          if (!splitStockTotal(p.hasSizes, p.stock, rows, directSizes)) {
             setError(
-              'Проверьте размеры и распределите весь остаток без повторов.',
+              directSizes
+                ? 'Укажите размеры без повторов и остаток по каждому.'
+                : 'Проверьте размеры и распределите весь остаток без повторов.',
             );
             return;
           }
           setError('');
-          void onSave({ [NO_SIZE]: total }, [], rows);
+          void onSave({ [NO_SIZE]: total }, [], rows, directSizes);
         }}
       >
-        <p>
-          Распределите {total} шт. по размерам. Осталось распределить:{' '}
-          {remaining}.
-        </p>
-        {split.map((row, index) => (
-          <div className="admin-inline-stock-row" key={row.id}>
-            <label>
-              Размер
-              <input
-                aria-label={`Новый размер ${index + 1}`}
-                required
-                maxLength={24}
-                readOnly={disabled}
-                value={row.size}
-                onChange={(e) =>
-                  setSplit(
-                    split.map((r) =>
-                      r.id === row.id ? { ...r, size: e.target.value } : r,
-                    ),
-                  )
-                }
-              />
-            </label>
-            <label>
-              Остаток
-              <input
-                aria-label={`Остаток размера ${index + 1}`}
-                required
-                type="number"
-                min={0}
-                max={99999}
-                readOnly={disabled}
-                value={row.quantity}
-                onChange={(e) =>
-                  setSplit(
-                    split.map((r) =>
-                      r.id === row.id ? { ...r, quantity: e.target.value } : r,
-                    ),
-                  )
-                }
-              />
-            </label>
-            {split.length > 1 && (
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={() => setSplit(split.filter((r) => r.id !== row.id))}
-              >
-                Убрать размер {index + 1}
-              </button>
-            )}
-          </div>
-        ))}
+        {directSizes ? (
+          (total > 0 || remaining !== 0) && (
+            <p role="status">
+              Остаток: было {total} шт., по размерам {total - remaining} шт.
+            </p>
+          )
+        ) : (
+          <p>
+            Распределите {total} шт. по размерам. Осталось распределить:{' '}
+            {remaining}.
+          </p>
+        )}
+        {newRows(split, (rows) => setSplit(rows), false)}
         {error && <p role="alert">{error}</p>}
         <button
           type="button"
@@ -2516,23 +2621,29 @@ function StockControls({
           onClick={() =>
             setSplit([
               ...split,
-              { id: ++nextRow.current, size: '', quantity: '0' },
+              {
+                id: ++nextRow.current,
+                size: '',
+                quantity: directSizes ? '' : '0',
+              },
             ])
           }
         >
           Добавить размер
         </button>
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={() => {
-            setSplit(null);
-            setError('');
-          }}
-        >
-          Отменить распределение
-        </button>
-        <button disabled={disabled || remaining !== 0}>
+        {!directSizes && (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => {
+              setSplit(null);
+              setError('');
+            }}
+          >
+            Отменить распределение
+          </button>
+        )}
+        <button disabled={disabled || (!directSizes && remaining !== 0)}>
           Сохранить размеры и остатки
         </button>
       </form>
@@ -2547,12 +2658,31 @@ function StockControls({
         const quantities = Object.fromEntries(
           Object.entries(stock).map(([size, n]) => [size, Number(n)]),
         );
-        if (!renameStockSizes(p.stock, quantities, p.hasSizes, sizeEdits)) {
+        const appended = add.map(({ size, quantity }) => ({
+          size: size.trim(),
+          quantity: Number(quantity),
+        }));
+        const updated = renameStockSizes(
+          p.stock,
+          quantities,
+          p.hasSizes,
+          sizeEdits,
+        );
+        if (
+          !updated ||
+          (appended.length && !appendStockSizes(updated, appended))
+        ) {
           setError('Укажи новый размер без повторов. Остатки не изменены.');
           return;
         }
         setError('');
-        void onSave(quantities, sizeEdits);
+        void onSave(
+          quantities,
+          sizeEdits,
+          undefined,
+          false,
+          appended.length ? appended : undefined,
+        );
       }}
     >
       {Object.entries(stock).map(([size, n]) => (
@@ -2586,6 +2716,18 @@ function StockControls({
           </label>
         </div>
       ))}
+      {newRows(add, setAdd, true)}
+      {p.hasSizes && categoryRequiresSizes(p.category) && (
+        <button
+          type="button"
+          disabled={disabled || Object.keys(stock).length + add.length >= 30}
+          onClick={() =>
+            setAdd([...add, { id: ++nextRow.current, size: '', quantity: '' }])
+          }
+        >
+          Добавить размер
+        </button>
+      )}
       {error && <p role="alert">{error}</p>}
       {sizeEdits.length > 0 && (
         <p role="status">
@@ -2595,7 +2737,9 @@ function StockControls({
         </p>
       )}
       <button disabled={disabled}>
-        {sizeEdits.length ? 'Сохранить размеры и остатки' : 'Сохранить остатки'}
+        {sizeEdits.length || add.length
+          ? 'Сохранить размеры и остатки'
+          : 'Сохранить остатки'}
       </button>
       {!p.hasSizes && (
         <button

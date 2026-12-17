@@ -22,6 +22,7 @@ export function splitStockTotal(
   hasSizes: boolean,
   current: Record<string, number>,
   rows: readonly { size: string; quantity: number }[],
+  allowChangedTotal = false,
 ): Record<string, number> | null {
   if (
     hasSizes ||
@@ -46,7 +47,7 @@ export function splitStockTotal(
     keys.add(key);
     total += quantity;
   }
-  return total === current[NO_SIZE]
+  return allowChangedTotal || total === current[NO_SIZE]
     ? Object.fromEntries(rows.map(({ size, quantity }) => [size, quantity]))
     : null;
 }
@@ -83,4 +84,27 @@ export function renameStockSizes(
   return Object.fromEntries(
     Object.entries(input).map(([size, n]) => [seen.get(size) ?? size, n]),
   );
+}
+
+export function appendStockSizes(
+  current: Record<string, number>,
+  rows: readonly { size: string; quantity: number }[],
+) {
+  if (Object.keys(current).length + rows.length > 30) return null;
+  const keys = new Set(Object.keys(current).map(normalize));
+  const result = { ...current };
+  for (const { size, quantity } of rows) {
+    const key = normalize(size);
+    if (
+      !validSizeLabel(size) ||
+      keys.has(key) ||
+      !Number.isInteger(quantity) ||
+      quantity < 0 ||
+      quantity > 99999
+    )
+      return null;
+    keys.add(key);
+    result[size] = quantity;
+  }
+  return result;
 }

@@ -1,4 +1,8 @@
-import { renameStockSizes, splitStockTotal } from '../shared/stock-size-edits';
+import {
+  appendStockSizes,
+  renameStockSizes,
+  splitStockTotal,
+} from '../shared/stock-size-edits';
 import {
   categoryHints,
   importedFields,
@@ -6,7 +10,11 @@ import {
   rememberCategory,
   preparedName,
 } from './catalogue-prep';
-import { cleanedBrand, unknownCategory } from '../shared/merchandise';
+import {
+  categoryRequiresSizes,
+  cleanedBrand,
+  unknownCategory,
+} from '../shared/merchandise';
 import { readyIssue } from '../shared/review';
 import { markedPhotos } from './cutout';
 import { validManufacturerSku } from '../shared/media-identity';
@@ -903,9 +911,24 @@ export function createApp(config: Config) {
       stock,
       sizeRenames = [],
       splitSizes,
+      replaceTotal,
+      addSizes,
     } = z
       .object({
         version: z.number().int().positive(),
+        addSizes: z
+          .array(
+            z
+              .object({
+                size: z.string().min(1).max(24),
+                quantity: z.number().int().min(0).max(99999),
+              })
+              .strict(),
+          )
+          .min(1)
+          .max(30)
+          .optional(),
+        replaceTotal: z.literal(true).optional(),
         splitSizes: z
           .array(
             z
@@ -940,7 +963,10 @@ export function createApp(config: Config) {
     const p = store.get(String(req.params.id));
     if (!p || p.archivedAt) return res.sendStatus(404);
     const source = saby.info(p.id);
-    if ((splitSizes || sizeRenames.length) && source?.localStock === false)
+    if (
+      (addSizes || splitSizes || sizeRenames.length) &&
+      source?.localStock === false
+    )
       return res
         .status(409)
         .json({ error: 'Размеры этого товара меняются в СБИС.' });
@@ -953,9 +979,28 @@ export function createApp(config: Config) {
       return res
         .status(409)
         .json({ error: 'Распределите именно текущий общий остаток.' });
-    const adjusted = splitSizes
-      ? splitStockTotal(p.hasSizes, p.stock, splitSizes)
+    if (replaceTotal && (!splitSizes || !categoryRequiresSizes(p.category)))
+      return res.status(409).json({
+        error:
+          'Изменение общего остатка при назначении размеров доступно только для одежды и обуви.',
+      });
+    if (
+      addSizes &&
+      (splitSizes ||
+        !p.hasSizes ||
+        !categoryRequiresSizes(p.category) ||
+        Object.keys(p.stock).length !== Object.keys(stock).length ||
+        !Object.keys(p.stock).every((key) => Object.hasOwn(stock, key)))
+    )
+      return res.status(409).json({
+        error:
+          'Добавьте размеры к актуальным строкам без удаления существующих.',
+      });
+    const renamed = splitSizes
+      ? splitStockTotal(p.hasSizes, p.stock, splitSizes, replaceTotal)
       : renameStockSizes(p.stock, stock, p.hasSizes, sizeRenames);
+    const adjusted =
+      renamed && addSizes ? appendStockSizes(renamed, addSizes) : renamed;
     if (!adjusted)
       return res.status(409).json({
         error:

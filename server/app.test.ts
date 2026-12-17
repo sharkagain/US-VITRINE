@@ -2210,3 +2210,72 @@ it('splits the original Saby local total into sizes without changing the source 
     stock: { M: 1, L: 2 },
   });
 });
+
+it('allows an explicit revised apparel total and adds variants without overwriting existing stock or external Saby', async () => {
+  const t = await setup();
+  const p = t.store.write({
+    ...input('/images/coat.jpg'),
+    category: 'Кроссовки',
+    hasSizes: false,
+    stock: { [NO_SIZE]: 3 },
+  });
+  const send = (id: string, data: Record<string, unknown>) =>
+    t.agent
+      .patch('/api/admin/products/' + id + '/stock')
+      .set('X-CSRF-Token', t.csrf)
+      .send(data);
+  const first = {
+    stock: { [NO_SIZE]: 3 },
+    splitSizes: [{ size: '44.5', quantity: 1 }],
+    replaceTotal: true,
+  };
+  await send(p.id, { version: p.version, ...first }).expect(200);
+  expect(t.store.get(p.id)).toMatchObject({
+    hasSizes: true,
+    stock: { '44.5': 1 },
+  });
+  const version = t.store.get(p.id)!.version;
+  await send(p.id, {
+    version,
+    stock: {},
+    addSizes: [{ size: '43', quantity: 2 }],
+  }).expect(409);
+  await send(p.id, {
+    version,
+    stock: { '44.5': 1 },
+    addSizes: [{ size: '４４.５', quantity: 2 }],
+  }).expect(409);
+  await send(p.id, {
+    version,
+    stock: { '44.5': 1 },
+    addSizes: [{ size: '43', quantity: 2 }],
+  }).expect(200);
+  expect(t.store.get(p.id)?.stock).toEqual({ '44.5': 1, '43': 2 });
+  const accessory = t.store.write({
+    ...input('/images/coat.jpg'),
+    category: 'Сумки',
+    hasSizes: false,
+    stock: { [NO_SIZE]: 3 },
+  });
+  await send(accessory.id, { version: accessory.version, ...first }).expect(
+    409,
+  );
+  const tied = t.store.write({
+    ...input('/images/coat.jpg'),
+    category: 'Кроссовки',
+    hasSizes: false,
+    stock: { [NO_SIZE]: 3 },
+  });
+  t.saby.saveConfig({ ...t.saby.config(), inventoryMode: 'warehouse' });
+  t.store.db
+    .prepare('INSERT INTO saby_groups(key,product_id) VALUES(?,?)')
+    .run('external:required-size-test', tied.id);
+  await send(tied.id, {
+    version: t.store.get(tied.id)!.version,
+    ...first,
+  }).expect(409);
+  expect(t.store.get(tied.id)).toMatchObject({
+    hasSizes: false,
+    stock: { [NO_SIZE]: 3 },
+  });
+});

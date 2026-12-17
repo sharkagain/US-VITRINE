@@ -81,7 +81,7 @@ test('distribute all units into multiple sizes before saving', async ({
     headers,
     data: {
       name: 'Разбивка остатка',
-      category: 'Футболки',
+      category: 'Сумки',
       brand: 'Фикстура',
       images: [],
       stock: { 'Без размера': 3 },
@@ -127,4 +127,95 @@ test('distribute all units into multiple sizes before saving', async ({
     panel.getByRole('button', { name: 'Разбить по размерам' }),
   ).toHaveCount(0);
   await expect(panel.locator('select')).toHaveCount(0);
+});
+
+test('legacy sneakers immediately show size rows, leave old total intact until explicit save, and allow adding a variant', async ({
+  page,
+}) => {
+  await page.route('https://telegram.org/js/telegram-web-app.js', (r) =>
+    r.abort(),
+  );
+  await page.setViewportSize({ width: 320, height: 680 });
+  const auth = await page.request.post('/api/auth/telegram', {
+    data: { initData: testInitData() },
+  });
+  const headers = { 'X-CSRF-Token': (await auth.json()).csrfToken };
+  const created = await page.request.post('/api/admin/products', {
+    headers,
+    data: {
+      name: 'Пара кед',
+      category: 'Кеды',
+      brand: 'Фикстура',
+      images: [],
+      stock: { 'Без размера': 3 },
+      stockConfirmed: true,
+      hasSizes: false,
+      price: 1500,
+      published: false,
+      isDemo: false,
+    },
+  });
+  expect(created.status()).toBe(201);
+  const { sku, id } = await created.json();
+  const current = async () =>
+    (
+      await (await page.request.get('/api/admin/products')).json()
+    ).products.find((p: { id: string }) => p.id === id);
+  await page.goto('/#admin');
+  await page.getByLabel('Поиск в админ-панели').fill(sku);
+  await page
+    .getByRole('button', { name: 'Редактировать', exact: true })
+    .click();
+  await expect(
+    page.locator('.quick-editor').getByLabel('Размер', { exact: true }),
+  ).toHaveValue('');
+  await expect(
+    page.locator('.quick-editor').getByLabel('Количество', { exact: true }),
+  ).toHaveValue('');
+  await expect(page.getByText('У товара есть размеры')).toHaveCount(0);
+  await page.getByLabel('Название', { exact: true }).fill('Пара новых кед');
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
+  await expect(page.getByText('Товар сохранён', { exact: true })).toBeVisible();
+  expect(await current()).toMatchObject({
+    name: 'ПАРА НОВЫХ КЕД',
+    hasSizes: false,
+    stock: { 'Без размера': 3 },
+  });
+  await page
+    .getByRole('button', { name: 'Размеры и остатки', exact: true })
+    .click();
+  const panel = page.getByRole('region', {
+    name: 'Размеры и остатки: ПАРА НОВЫХ КЕД',
+  });
+  await expect(
+    panel.getByRole('button', { name: 'Разбить по размерам' }),
+  ).toHaveCount(0);
+  await panel.getByLabel('Новый размер 1').fill('44.5');
+  await panel.getByLabel('Остаток размера 1').fill('2');
+  await expect(
+    panel.getByText('Остаток: было 3 шт., по размерам 2 шт.'),
+  ).toBeVisible();
+  expect(await current()).toMatchObject({
+    hasSizes: false,
+    stock: { 'Без размера': 3 },
+  });
+  await panel
+    .getByRole('button', { name: 'Сохранить размеры и остатки' })
+    .click();
+  await expect(
+    panel.getByLabel('Остаток ' + sku + ' 44.5', { exact: true }),
+  ).toHaveValue('2');
+  await panel.getByRole('button', { name: 'Добавить размер' }).click();
+  await panel.getByLabel('Новый размер 1').fill('43');
+  await panel.getByLabel('Остаток размера 1').fill('3');
+  await panel
+    .getByRole('button', { name: 'Сохранить размеры и остатки' })
+    .click();
+  await expect(
+    panel.getByLabel('Остаток ' + sku + ' 43', { exact: true }),
+  ).toHaveValue('3');
+  expect(await current()).toMatchObject({
+    hasSizes: true,
+    stock: { '44.5': 2, '43': 3 },
+  });
 });

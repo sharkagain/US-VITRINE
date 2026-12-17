@@ -129,6 +129,10 @@ export function normalizedFolder(folder: string) {
         compiled.find((r) => r.pattern.exec(key)?.[1] === key)?.category ??
         groupNames.find((c) => plain(c) === key));
 }
+export function categoryRequiresSizes(category: string) {
+  const group = categoryGroup(normalizedFolder(category) ?? category);
+  return group === 'Одежда' || group === 'Обувь';
+}
 const fixes: [RegExp, string][] = [
   [/С(?=\.?\s*P\.\s*COMPANY|AV EMPT|OMME DES)/gu, 'C'],
   [/(?:C\.\s*P\.?\s*|C\s+P\s+|CP\s*)COMPANY\b/g, 'C.P. COMPANY'],
