@@ -146,5 +146,54 @@ class OpenBackdropTests(unittest.TestCase):
         self.assertEqual(corrected[140,98],1.)
 
 
+class GarmentGapTests(unittest.TestCase):
+    def test_stripes_opaque_lower_bridge_and_repeated_cleanup(self):
+        from ai.matte import clear_open_backdrop
+        rgb=np.full((320,320,3),249,np.uint8)
+        a=np.zeros((320,320),np.float32)
+        a[25:308,19:301]=1
+        rgb[25:295,19:301]=35
+        rgb[65:77,19:301]=249
+        rgb[108:118,95:215]=249
+        rgb[244:256,110:208]=249
+        for y in range(165,295):
+            wide = 3 + (y-165)//4
+            rgb[y,85-wide:85]=249
+            rgb[y,235:235+wide]=249
+        rgb[295:308,19:50]=35
+        rgb[295:308,270:301]=35
+        out,n=clear_open_backdrop(a,rgb)
+        self.assertGreater(n,6500)
+        self.assertTrue(np.all(out[300,60:260]==0))
+        self.assertTrue(np.all(out[230,72:84]==0))
+        self.assertEqual(out[273,250],0)
+        for y,x in [(70,25),(110,130),(249,191),(290,152),(301,23),(301,291)]:
+            self.assertEqual(out[y,x],1)
+        repeated,again=clear_open_backdrop(out,rgb)
+        self.assertEqual(again,0)
+        np.testing.assert_array_equal(out,repeated)
+
+    def test_closed_white_panel_is_not_a_gap_even_with_a_side_exit(self):
+        from ai.matte import clear_open_backdrop
+        rgb,a=canvas(bg=250,foreground=39)
+        for y in range(123,226):
+            rgb[y,155-(y-123)//4:158]=250
+        rgb[135:145,85:157]=250
+        result,n=clear_open_backdrop(a,rgb)
+        self.assertEqual(n,0)
+        np.testing.assert_array_equal(result,a)
+
+    def test_long_bent_exterior_channel_stays_open(self):
+        from ai.matte import exterior_low
+        mask=np.zeros((320,320),bool)
+        mask[:270,75]=True
+        mask[269,75:210]=True
+        mask[170:270,209]=True
+        mask[100:120,121:129]=True
+        reached=exterior_low(mask)
+        self.assertTrue(reached[171,209])
+        self.assertFalse(reached[106,123])
+
+
 if __name__ == "__main__":
     unittest.main()

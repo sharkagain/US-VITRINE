@@ -110,8 +110,20 @@ def exterior_low(mask):
         if np.array_equal(following, reached):
             return reached
         reached = following
-    # A long/narrow unresolved route is ambiguous, not a closed patch.
-    return None
+    # Still connected to the outside after a long, curved seam. Continue only
+    # at the frontier instead of abandoning every opening in the photograph.
+    frontier = reached & grew_near(mask & ~reached, 2)
+    queue = deque(zip(*np.nonzero(frontier)))
+    h, w = mask.shape
+    while queue:
+        y, x = queue.popleft()
+        for dy, dx in NEIGHBORS:
+            yy, xx = y + dy, x + dx
+            if (0 <= yy < h and 0 <= xx < w and mask[yy, xx]
+                    and not reached[yy, xx]):
+                reached[yy, xx] = True
+                queue.append((yy, xx))
+    return reached
 
 def enclosed_repairs(alpha, rgb):
     """Repair small enclosed holes only when RGB differs from the observed outer background.
@@ -169,9 +181,19 @@ def clear_open_backdrop(alpha, rgb):
         return alpha, 0
     near = (light >= max(204, reference.min()-33)) & (chroma <= 13)
     near &= np.max(np.abs(values-reference),axis=-1) <= 35
-    outside = exterior_low(near | (alpha <= .06))
-    if outside is None:
-        return alpha, 0
+    # A print may touch the outside at a shoulder. A sleeve opening needs
+    # a path DOWN from the gap. Track a gently curving path and stop at
+    # stitching, cuffs or a drawstring. Use this at the model grid only.
+    passable = near | (alpha <= .06)
+    shadow = (light >= 170) & (chroma <= 10) & (alpha < .65)
+    passable |= shadow
+    outside = np.zeros_like(near)
+    outside[-1] = passable[-1]
+    for y in range(h - 2, -1, -1):
+        reach = outside[y+1].copy()
+        reach[1:] |= outside[y+1, :-1]
+        reach[:-1] |= outside[y+1, 1:]
+        outside[y] = reach & passable[y]
     eligible = near & outside
     dark_edge = (alpha >= .67) & (light <= reference.min()-38)
     hits = np.zeros_like(eligible)
@@ -206,20 +228,40 @@ def clear_open_backdrop(alpha, rgb):
         k=max(2,depth//3)
         if np.mean(widths[-k:]) < np.mean(widths[:k])*1.22:
             continue
+        if np.mean(light[gy,gx] >= reference.min()-16) < .68:
+            continue
+        # Require a long, thin opening at its upper end. A wide white
+        # shoulder stripe or a straight light cuff is not an opening.
+        if np.mean(widths[:k]) > w*.10:
+            continue
         cleared[gy,gx]=True
         openings.append((float(np.median(gx)), bottom))
+    paired = False
     if len(openings) >= 2:
         left, right = min(openings), max(openings)
-        if right[0]-left[0] >= w*.24:
-            # Backdrop under a hem can bridge the two confirmed openings.
-            # Only follow it below the last contrasting textile in each column.
-            for x in range(int(left[0]), int(right[0])+1):
-                fabric=np.flatnonzero(dark_edge[:,x])
-                if len(fabric) and fabric[-1] > h*.66:
-                    start=max(int(fabric[-1])+2,min(left[1],right[1]))
-                    cleared[start:,x] |= eligible[start:,x]
+        paired = (left[0] < w*.42 and right[0] > w*.58
+                  and right[0]-left[0] >= w*.24 and abs(left[1]-right[1]) < h*.18)
+        if paired:
+            # Remove the white bridge only directly below a continuous,
+            # contrasting hem. Follow each opening down to the outside too.
+            for x in range(w):
+                gap = np.flatnonzero(cleared[:,x])
+                if len(gap):
+                    start = int(gap[-1])+1
+                elif left[0] < x < right[0]:
+                    fabric = np.flatnonzero(dark_edge[:,x])
+                    if not len(fabric) or fabric[-1] < h*.67:
+                        continue
+                    start = int(fabric[-1])+1
+                    if start < min(left[1],right[1])-h*.09:
+                        continue
+                else:
+                    continue
+                tail = eligible[start:,x] | (shadow[start:,x] & outside[start:,x])
+                # Never jump across fabric to a second white feature.
+                cleared[start:,x] |= np.logical_and.accumulate(tail)
     count=int(np.count_nonzero(cleared & (alpha > .15)))
-    if not 3 <= count <= intact*.10:
+    if not 3 <= count <= intact*(.18 if paired else .075):
         return alpha, 0
     result=alpha.copy()
     result[cleared]=0

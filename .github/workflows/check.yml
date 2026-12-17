@@ -40,3 +40,11 @@ jobs:
           trap 'rm -rf "$DOCKER_CONFIG"' EXIT
           docker build -t vitrina-us:ci .
           docker build -f ai/Dockerfile -t vitrina-ai:ci .
+      - name: Verify the pinned model on sleeve gaps in shop fixtures
+        run: |
+          python3 ai/download-model.py
+          docker run --rm --network none --read-only --memory=512m --memory-swap=512m --cpus=0.5 \
+            --tmpfs /tmp:size=32m -v "$PWD/ai/models:/models:ro" \
+            -v "$PWD/public/images:/service/public/images:ro" \
+            -v "$PWD/ai/verify_garments.py:/service/verify_garments.py:ro" \
+            vitrina-ai:ci python verify_garments.py
