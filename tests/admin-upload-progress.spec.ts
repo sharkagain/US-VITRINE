@@ -42,15 +42,13 @@ test('photos appear in selection order before the remaining upload finishes', as
     .getByRole('button', { name: 'Добавить товар', exact: true })
     .click();
   try {
-    await page
-      .getByLabel('Фотографии товара')
-      .setInputFiles(
-        urls.map((_, i) => ({
-          name: i + '.png',
-          mimeType: 'image/png',
-          buffer: Buffer.from('test'),
-        })),
-      );
+    await page.getByLabel('Фотографии товара').setInputFiles(
+      urls.map((_, i) => ({
+        name: i + '.png',
+        mimeType: 'image/png',
+        buffer: Buffer.from('test'),
+      })),
+    );
     const gallery = page.locator('.photo-list img');
     await expect(gallery).toHaveCount(1);
     await expect(gallery.first()).toHaveAttribute('src', urls[0]);
