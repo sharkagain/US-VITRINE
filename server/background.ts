@@ -180,7 +180,7 @@ export function registerBackground(
       .split(',')
       .filter((v) => /^[a-z_]{1,60}$/.test(v))
       .slice(0, 8);
-    const output = await checkedMask(Buffer.concat(chunks), warnings);
+    const output = await checkedMask(Buffer.concat(chunks), warnings, input);
     return { output, warnings };
   }
   if (batch)
@@ -211,7 +211,11 @@ export function registerBackground(
               )
               .get(image) as { cleanup: number; warnings: string } | undefined;
             const warnings: string[] = prior ? JSON.parse(prior.warnings) : [];
-            const output = await checkedMask(mask, warnings);
+            const output = await checkedMask(
+              mask,
+              warnings,
+              await readFile(filename(original)),
+            );
             if (warnings.some((warning) => maskReviewWarnings.has(warning)))
               throw new Error('Uncertain foreground');
             return await save(
@@ -228,6 +232,8 @@ export function registerBackground(
             0.4,
             AbortSignal.timeout(45000),
           );
+          if (warnings.some((warning) => maskReviewWarnings.has(warning)))
+            throw new Error('Uncertain foreground');
           return await save(output, original, 'stone', 0.4, warnings, req);
         } finally {
           busy = false;
@@ -502,6 +508,13 @@ export function registerBackground(
         controller.signal,
       );
       if (res.destroyed) return;
+      if (warnings.some((warning) => maskReviewWarnings.has(warning)))
+        return res
+          .status(422)
+          .json({
+            error:
+              'Не удалось надёжно отделить вещь от фона. Исходник сохранён.',
+          });
       res
         .status(201)
         .json(await save(output, original, background, cleanup, warnings, req));

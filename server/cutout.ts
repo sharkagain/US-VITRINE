@@ -1,6 +1,7 @@
 import sharp from 'sharp';
 import { clearGaps, inspectGaps } from './gap-map';
 import type { Store } from './database';
+import { missingPaleSubject } from './pale-cutout';
 
 const limits = { limitInputPixels: 10_240_000 };
 const reviewKey = 'gap-review:';
@@ -55,8 +56,16 @@ export async function inspectCutout(bytes: Buffer) {
   return { bytes: output, changed: true, review: false };
 }
 
-export async function checkedMask(input: Buffer, warnings: string[]) {
+export async function checkedMask(
+  input: Buffer,
+  warnings: string[],
+  original?: Buffer,
+) {
   if (warnings.includes('mask_review_required')) return input;
+  if (original && (await missingPaleSubject(original, input))) {
+    warnings.push('mask_review_required');
+    return input;
+  }
   const result = await inspectCutout(input);
   if (result.review) warnings.push('mask_review_required');
   if (result.changed) warnings.push('sleeve_gap_cleared');

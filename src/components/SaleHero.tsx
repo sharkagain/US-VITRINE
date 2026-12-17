@@ -29,9 +29,11 @@ function discountLabel(oldPrice: number, price: number) {
 
 export function SaleHero({
   product,
+  image,
   onOpen,
 }: {
   product: Product;
+  image?: string;
   onOpen: () => void;
 }) {
   const pricingId = useId();
@@ -63,7 +65,12 @@ export function SaleHero({
         </span>
       </span>
       <span className="sale-hero-image">
-        <ProductImage src={product.images[0]} alt="" />
+        <ProductImage
+          src={
+            image && product.images.includes(image) ? image : product.images[0]
+          }
+          alt=""
+        />
         <span aria-hidden="true" className="sale-hero-arrow">
           <ArrowUpRight size={17} strokeWidth={1.8} />
         </span>

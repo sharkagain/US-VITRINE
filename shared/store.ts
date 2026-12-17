@@ -6,6 +6,7 @@ export type CategoryMapping = {
 
 export type StoreSettings = {
   saleProductId?: string;
+  saleImage?: string;
   city?: string;
   address?: string;
   yandexUrl?: string;

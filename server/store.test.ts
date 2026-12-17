@@ -174,7 +174,11 @@ it('features one available product, updates the actual prices and hides ineligib
     const next = store.get(local.id)!;
     store.write({ ...next, stock: { L: 0 } }, local.id, next.version);
     expect(readStoreSettings(store).saleProductId).toBeUndefined();
-    await save({ productId: null, version: 1 }).expect(200);
+    await request(app)
+      .put('/api/admin/store/sale')
+      .set('x-test-owner', 'true')
+      .send({ productId: null, version: 1 })
+      .expect(200);
     expect(store.get(local.id)?.price).toBe(20000);
   } finally {
     store.db.close();
@@ -183,7 +187,7 @@ it('features one available product, updates the actual prices and hides ineligib
 
 it('does not override Saby pricing but can feature an existing Saby discount', async () => {
   const { app, store, seed } = setup((id) => id === 'saby');
-  const p = seed('saby', { oldPrice: 30000 });
+  const p = seed('saby', { images: ['/front.webp', '/back.webp'] });
   const save = (extra: object) =>
     request(app)
       .put('/api/admin/store/sale')
@@ -198,9 +202,35 @@ it('does not override Saby pricing but can feature an existing Saby discount', a
     await save({ price: 10000, oldPrice: 12500 }).expect(409);
     expect(readStoreSettings(store).saleProductId).toBeUndefined();
     expect(store.get(p.id)?.price).toBe(p.price);
-    await save({}).expect(200);
-    expect(readStoreSettings(store).saleProductId).toBe(p.id);
-    expect(store.get(p.id)?.version).toBe(p.version);
+    await save({ oldPrice: 30000, image: '/foreign.webp' }).expect(400);
+    await save({ price: p.price, oldPrice: 30000, image: '/back.webp' }).expect(
+      200,
+    );
+    expect(readStoreSettings(store)).toMatchObject({
+      saleProductId: p.id,
+      saleImage: '/back.webp',
+    });
+    expect(store.get(p.id)).toMatchObject({
+      price: p.price,
+      oldPrice: 30000,
+      images: p.images,
+      published: true,
+    });
+    const updated = store.get(p.id)!;
+    store.write({ ...updated, images: ['/front.webp'] }, p.id, updated.version);
+    expect(readStoreSettings(store)).toMatchObject({ saleProductId: p.id });
+    expect(readStoreSettings(store).saleImage).toBeUndefined();
+    await request(app)
+      .put('/api/admin/store/sale')
+      .set('x-test-owner', 'true')
+      .send({ productId: null, version: 1 })
+      .expect(200);
+    expect(readStoreSettings(store).saleProductId).toBeUndefined();
+    expect(store.get(p.id)).toMatchObject({
+      price: p.price,
+      oldPrice: 30000,
+      published: true,
+    });
   } finally {
     store.db.close();
   }

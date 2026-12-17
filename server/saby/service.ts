@@ -1755,6 +1755,8 @@ export class SabyService {
       !!group.local_images &&
       !!previous?.published &&
       previous.images.length === 0;
+    const effectivePrice =
+      previous && !c.updatePrices ? previous.price : price!;
     const input = {
       stockConfirmed:
         c.inventoryMode === 'catalogue'
@@ -1772,8 +1774,8 @@ export class SabyService {
         : {}),
       brand,
       category,
-      price: previous && !c.updatePrices ? previous.price : price!,
-      ...(previous?.oldPrice && previous.oldPrice > price!
+      price: effectivePrice,
+      ...(previous?.oldPrice && previous.oldPrice > effectivePrice
         ? { oldPrice: previous.oldPrice }
         : {}),
       hasSizes: local
@@ -1948,7 +1950,7 @@ export class SabyService {
     const warnings = [...(this.ml.qualityWarnings ?? [])];
     let optimized: Buffer;
     try {
-      const result = await checkedMask(output, warnings);
+      const result = await checkedMask(output, warnings, original);
       const meta = await sharp(result, {
         limitInputPixels: 16000000,
       }).metadata();

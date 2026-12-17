@@ -83,11 +83,11 @@ function settingsState(store: Store) {
   );
 }
 function saleState(store: Store) {
-  return jsonValue<{ productId: string | null; version: number }>(
-    store,
-    saleKey,
-    { productId: null, version: 0 },
-  );
+  return jsonValue<{
+    productId: string | null;
+    image?: string;
+    version: number;
+  }>(store, saleKey, { productId: null, version: 0 });
 }
 function canFeature(p: Product | undefined): p is Product {
   return Boolean(
@@ -107,11 +107,15 @@ function hasSalePrice(p: Product) {
   );
 }
 export function readStoreSettings(store: Store) {
-  const { productId } = saleState(store);
+  const { productId, image } = saleState(store);
   const p = productId ? store.get(productId) : undefined;
   return {
     ...normalizeStoreSettings(settingsState(store).value),
     saleProductId: canFeature(p) && hasSalePrice(p) ? p.id : undefined,
+    saleImage:
+      image && canFeature(p) && hasSalePrice(p) && p.images.includes(image)
+        ? image
+        : undefined,
   };
 }
 function getCollections(store: Store) {
@@ -206,6 +210,7 @@ export function mountStoreRoutes(
         price: p.price,
         oldPrice: p.oldPrice,
         version: p.version,
+        images: p.images,
         priceLocked: priceLocked(p.id),
       }));
   const adminSale = '/api/admin/store/sale';
@@ -221,6 +226,7 @@ export function mountStoreRoutes(
         productId: z.string().min(1).max(160),
         version: z.number().int().min(0),
         productVersion: z.number().int().min(1),
+        image: z.string().min(1).max(2048).optional(),
         price: z.number().finite().min(1).max(100000000).optional(),
         oldPrice: z.number().finite().min(1).max(100000000).optional(),
       })
@@ -249,11 +255,13 @@ export function mountStoreRoutes(
             );
           if (p.version !== input.productVersion)
             fail(409, 'Карточка уже изменилась. Откройте настройки заново.');
+          if (input.image && !p.images.includes(input.image))
+            fail(400, 'Выберите фото из галереи товара.');
           const locked = priceLocked(p.id);
           const price = input.price ?? p.price;
           const oldPrice = input.oldPrice ?? p.oldPrice;
           const changed = price !== p.price || oldPrice !== p.oldPrice;
-          if (locked && changed)
+          if (locked && price !== p.price)
             fail(409, 'Цена из СБИС. Сначала измените её в СБИС.');
           if (!hasSalePrice({ ...p, price, oldPrice }))
             fail(400, 'Старая цена должна быть выше актуальной.');
@@ -267,7 +275,13 @@ export function mountStoreRoutes(
             if (actor) store.audit(actor, 'price', p.id, p);
           }
         }
-        const next = { productId: input.productId, version: input.version + 1 };
+        const next = {
+          productId: input.productId,
+          version: input.version + 1,
+          ...(input.productId !== null && input.image
+            ? { image: input.image }
+            : {}),
+        };
         store.setSetting(saleKey, JSON.stringify(next));
         if (actor)
           store.audit(

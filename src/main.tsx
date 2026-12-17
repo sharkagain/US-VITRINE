@@ -433,9 +433,6 @@ function App() {
           (p) => p.id === store.saleProductId && saleHeroEligible(p),
         )
       : undefined;
-  const gridProducts = featuredSale
-    ? filtered.filter((p) => p.id !== featuredSale.id)
-    : filtered;
   useEffect(() => {
     if (
       view === 'Каталог' &&
@@ -756,6 +753,7 @@ function App() {
             {featuredSale && (
               <SaleHero
                 product={featuredSale}
+                image={store.saleImage}
                 onOpen={() => open(featuredSale)}
               />
             )}
@@ -773,7 +771,7 @@ function App() {
                     <div className="skeleton-line short" />
                   </div>
                 ))}
-              {gridProducts.map((p, index) => {
+              {filtered.map((p, index) => {
                 const shownSizes =
                   p.availability === 'sold_out'
                     ? 'Нет в наличии'

@@ -11,9 +11,11 @@ type SaleProduct = {
   oldPrice?: number;
   version: number;
   priceLocked: boolean;
+  images?: string[];
 };
 type SaleState = {
   productId: string | null;
+  image?: string;
   version: number;
   products: SaleProduct[];
 };
@@ -21,6 +23,7 @@ type SaleState = {
 export function StoreSaleAdmin() {
   const [state, setState] = useState<SaleState>();
   const [candidate, setCandidate] = useState('');
+  const [image, setImage] = useState('');
   const [query, setQuery] = useState('');
   const [price, setPrice] = useState('');
   const [oldPrice, setOldPrice] = useState('');
@@ -30,6 +33,13 @@ export function StoreSaleAdmin() {
   const applySelection = (id: string, value: SaleState) => {
     const item = value.products.find((p) => p.id === id);
     setCandidate(item?.id ?? '');
+    setImage(
+      value.productId === id &&
+        value.image &&
+        item?.images?.includes(value.image)
+        ? value.image
+        : '',
+    );
     setPrice(item ? String(item.price) : '');
     setOldPrice(item?.oldPrice === undefined ? '' : String(item.oldPrice));
   };
@@ -66,9 +76,9 @@ export function StoreSaleAdmin() {
                 productId: selected!.id,
                 productVersion: selected!.version,
                 version: state.version,
-                ...(selected!.priceLocked
-                  ? {}
-                  : { price: Number(price), oldPrice: Number(oldPrice) }),
+                ...(image ? { image } : {}),
+                ...(!selected!.priceLocked ? { price: Number(price) } : {}),
+                oldPrice: Number(oldPrice),
               },
         ),
       });
@@ -142,12 +152,36 @@ export function StoreSaleAdmin() {
           </label>
           {selected && (
             <>
+              {!!selected.images?.length && (
+                <label>
+                  Фото блока SALE
+                  <select
+                    value={image}
+                    disabled={busy}
+                    onChange={(e) => setImage(e.target.value)}
+                  >
+                    <option value="">Главное фото товара</option>
+                    {selected.images.map((url, index) => (
+                      <option key={index} value={url}>
+                        Фото {index + 1}
+                      </option>
+                    ))}
+                  </select>
+                  <img
+                    src={image || selected.images[0]}
+                    alt="Предпросмотр фото SALE"
+                    width={80}
+                    height={80}
+                    style={{ objectFit: 'cover' }}
+                  />
+                </label>
+              )}
               <label>
                 Старая цена SALE, ₽
                 <MoneyInput
                   min={1}
                   max={100000000}
-                  disabled={busy || selected.priceLocked}
+                  disabled={busy}
                   value={oldPrice}
                   onChange={(e) => setOldPrice(e.target.value)}
                 />
@@ -165,7 +199,8 @@ export function StoreSaleAdmin() {
               {valid && <p>Скидка {discount > 0 ? discount : '<1'}%</p>}
               {selected.priceLocked ? (
                 <p>
-                  Цены из СБИС. Для блока нужна уже действующая скидка в СБИС.
+                  Актуальная цена берётся из СБИС. Старую цену для скидки можно
+                  указать здесь.
                 </p>
               ) : (
                 <p>Актуальная цена станет ценой товара и в корзине.</p>
