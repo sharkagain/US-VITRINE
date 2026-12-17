@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { wholeSalePercent } from '../../shared/money';
 import { api } from '../api';
 import { MoneyInput } from './MoneyInput';
 
@@ -48,9 +49,7 @@ export function StoreSaleAdmin() {
   const selected = state?.products.find((p) => p.id === candidate);
   const valid = Number(price) > 0 && Number(oldPrice) > Number(price);
   const discount = valid
-    ? Math.floor(
-        ((Number(oldPrice) - Number(price)) / Number(oldPrice)) * 1000,
-      ) / 10
+    ? wholeSalePercent(Number(oldPrice), Number(price))
     : 0;
   const save = async (clear: boolean) => {
     if (!state || busy || (!clear && (!selected || !valid))) return;
@@ -163,12 +162,7 @@ export function StoreSaleAdmin() {
                   onChange={(e) => setPrice(e.target.value)}
                 />
               </label>
-              {valid && (
-                <p>
-                  Скидка{' '}
-                  {discount > 0 ? discount.toLocaleString('ru-RU') : '<0,1'}%
-                </p>
-              )}
+              {valid && <p>Скидка {discount > 0 ? discount : '<1'}%</p>}
               {selected.priceLocked ? (
                 <p>
                   Цены из СБИС. Для блока нужна уже действующая скидка в СБИС.

@@ -18,3 +18,8 @@ export function money(amount: number) {
   const result = wholeRubleFormat.format(amount);
   return hasFractionalRubles(amount) ? `≈ ${result}` : result;
 }
+
+/** Round the displayed discount down without changing either price. */
+export function wholeSalePercent(oldPrice: number, price: number) {
+  return Math.floor(((oldPrice - price) * 100) / oldPrice + 1e-10);
+}

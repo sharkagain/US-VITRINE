@@ -1,5 +1,6 @@
 import { useId } from 'react';
 import { ArrowUpRight } from 'lucide-react';
+import { wholeSalePercent } from '../../shared/money';
 import { displayName, money, type Product } from '../catalog';
 import { ProductImage } from './ProductImage';
 import './sale-hero.css';
@@ -21,10 +22,9 @@ export function saleHeroEligible(
   );
 }
 
-const percent = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
 function discountLabel(oldPrice: number, price: number) {
-  const tenths = Math.floor(((oldPrice - price) / oldPrice) * 1000 + 1e-8);
-  return tenths ? `−${percent.format(tenths / 10)}%` : '<0,1%';
+  const discount = wholeSalePercent(oldPrice, price);
+  return discount ? `−${discount}%` : '<1%';
 }
 
 export function SaleHero({
