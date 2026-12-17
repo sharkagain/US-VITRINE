@@ -2340,10 +2340,6 @@ html[data-keyboard-open='true'] .bottom-nav {
 }
 
 /* Photo surfaces keep the original proportions. */
-img.surface-white {
-  background-color: var(--product-photo-base) !important;
-  background-image: none !important;
-}
 img.surface-transparent {
   background-color: transparent;
 }
@@ -3118,14 +3114,12 @@ body:has(#root > header) {
   background: #e2ded6;
   color: #181715;
 }
-#collection .product-visual:has(.stone-photo),
-#collection .product-visual:has(.stone-photo) .image-button {
-  background: transparent;
+#collection .product-visual:has(.catalog-photo) {
+  background: var(--product-photo-b);
 }
-#collection .product-visual:has(.stone-photo) {
-  isolation: isolate;
-}
-#collection .product-visual .image-button > .stone-photo {
+#collection
+  .product-visual:has(.catalog-photo)
+  :is(.image-button, .stone-photo, .catalog-photo) {
   background: transparent;
 }
 #collection .product-visual .favorite::before {

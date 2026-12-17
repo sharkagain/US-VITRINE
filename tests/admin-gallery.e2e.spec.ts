@@ -92,17 +92,23 @@ test('галерея: карточка без фото, затем одна об
   );
   await expect(pictures.nth(4)).toHaveAttribute('src', originals[4]);
   await expect(page.locator('.photo-list .stone-photo')).toHaveCount(4);
+  const photoBackdrop = /linear-gradient\(157deg, rgb\(219, 215, 206\)/;
+  await expect(page.locator('.admin-photo-preview').first()).toHaveCSS(
+    'background-image',
+    photoBackdrop,
+  );
+  await expect(page.locator('.admin-photo-preview').last()).toHaveCSS(
+    'background-image',
+    photoBackdrop,
+  );
   await expect(page.locator('.photo-list .stone-photo').first()).toHaveCSS(
     'background-image',
     'none',
   );
-  await expect(page.locator('.photo-list .stone-photo').first()).toHaveCSS(
-    'background-color',
-    'rgb(22, 21, 20)',
-  );
-  await expect(page.locator('.admin-photo-preview').first()).toHaveCSS(
-    'background-color',
-    'rgb(22, 21, 20)',
+  await page.getByRole('button', { name: 'Увеличить фото 1' }).click();
+  await expect(page.locator('.admin-photo-dialog .stone-photo')).toHaveCSS(
+    'background-image',
+    photoBackdrop,
   );
   expect(batches).toBe(1);
 });

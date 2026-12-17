@@ -1854,7 +1854,6 @@ export function AdminPanel({
                         width: 64,
                         height: 64,
                         flex: '0 0 64px',
-                        background: 'var(--product-photo-base)',
                         borderRadius: 4,
                       }}
                       src={p.images[0]}

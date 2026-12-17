@@ -98,7 +98,7 @@
   aspect-ratio: 1;
   overflow: hidden;
   border: 0;
-  background: var(--product-photo-base);
+  background: var(--product-photo-b);
 }
 .admin .photo-list .admin-photo-preview img {
   display: block;
@@ -107,8 +107,8 @@
   border-radius: inherit;
   object-fit: contain;
 }
-.admin .admin-photo-preview:has(> .stone-photo) {
-  background: var(--product-photo-base);
+.admin .admin-photo-preview :is(.stone-photo, .catalog-photo) {
+  background: transparent;
 }
 .admin .admin-photo-preview > .stone-photo {
   display: block;

@@ -1,13 +1,20 @@
-/* The transparent cutout stays unchanged; every processed photo uses the
- * same quiet graphite surface. The product color is untouched. */
+/* Variant B: one diffuse backdrop; the alpha cutout remains untouched. */
 :root {
-  --product-photo-base: #161514;
+  --product-photo-b: linear-gradient(
+    157deg,
+    #dbd7ce 0%,
+    #c9c4ba 50%,
+    #b4aea3 100%
+  );
+}
+.stone-photo:not(.sale-hero-image *),
+img.catalog-photo:not(.surface-stone, .sale-hero-image *) {
+  background: var(--product-photo-b);
 }
 .stone-photo {
   display: block;
   max-width: 100%;
   border-radius: inherit;
-  background: var(--product-photo-base);
   overflow: hidden;
   isolation: isolate;
 }

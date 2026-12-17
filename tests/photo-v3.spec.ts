@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('Графитовый фон показывает ту же вещь без прямоугольной тени', async ({
+test('Единый фон B на исходных и обработанных фото, в сетке и галерее', async ({
   page,
 }, testInfo) => {
   test.skip(testInfo.project.name !== 'mobile');
@@ -39,10 +39,11 @@ test('Графитовый фон показывает ту же вещь без
       getComputedStyle(img.parentElement!).backgroundImage,
     ]),
   ).toEqual(['none', 'rgba(0, 0, 0, 0)', 'none', 'none']);
-  await expect(cards.locator('.stone-photo')).toHaveCSS(
-    'background-color',
-    'rgba(0, 0, 0, 0)',
-  );
+  const photoBackdrop = /linear-gradient\(157deg, rgb\(219, 215, 206\)/;
+  for (const tile of await cards.locator('.product-visual').all()) {
+    await expect(tile).toHaveCSS('background-image', photoBackdrop);
+  }
+  await expect(original).toHaveCSS('mix-blend-mode', 'normal');
   await page.screenshot({ path: testInfo.outputPath('photo-grid.png') });
   await page
     .getByRole('button', { name: /Открыть Демо: пальто с обработкой/ })
@@ -52,18 +53,22 @@ test('Графитовый фон показывает ту же вещь без
   expect(await large.evaluate((img) => getComputedStyle(img).objectFit)).toBe(
     'contain',
   );
-  expect(
-    await large.evaluate(
-      (img) => getComputedStyle(img.parentElement!).backgroundImage,
-    ),
-  ).toBe(
-    await processed.evaluate(
-      (img) => getComputedStyle(img.parentElement!).backgroundImage,
-    ),
+  await expect(page.locator('.gallery')).toHaveCSS(
+    'background-image',
+    photoBackdrop,
   );
   await expect(page.locator('.gallery .stone-photo')).toHaveCSS(
-    'background-color',
-    'rgb(22, 21, 20)',
+    'background-image',
+    'none',
   );
   await page.screenshot({ path: testInfo.outputPath('photo-large.png') });
+  await page.getByRole('button', { name: 'Увеличить фотографию' }).click();
+  await expect(page.locator('.gallery-zoom-scroll > div')).toHaveCSS(
+    'background-image',
+    photoBackdrop,
+  );
+  await expect(page.locator('.gallery-zoom-scroll .stone-photo')).toHaveCSS(
+    'background-image',
+    'none',
+  );
 });

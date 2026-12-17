@@ -88,5 +88,18 @@ dialog.gallery-zoom {
 }
 .gallery-zoom:has(> .gallery-model-caption) .gallery-zoom-scroll {
   max-height: calc(72dvh - 56px);
-  background: var(--product-photo-base);
+}
+
+.gallery:has(.catalog-photo) {
+  background: var(--product-photo-b);
+}
+.gallery .gallery-image-button :is(.stone-photo, .catalog-photo) {
+  background: transparent;
+}
+
+.gallery-zoom-scroll > div:has(.catalog-photo) {
+  background: var(--product-photo-b);
+}
+.gallery-zoom-scroll :is(.stone-photo, .catalog-photo) {
+  background: transparent;
 }
