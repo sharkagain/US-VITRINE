@@ -62,7 +62,7 @@ const product = {
   isDemo: false,
 };
 
-function garment(panel = false) {
+function garment(panel = false, shadow = false) {
   const size = 320;
   const pixels = Buffer.alloc(size * size * 4);
   for (let y = 16; y < 308; y++) {
@@ -75,7 +75,8 @@ function garment(panel = false) {
         (y >= 165 &&
           (!panel || y < 280) &&
           ((x >= 85 - gap && x < 85) || (x >= 235 && x < 235 + gap)));
-      const level = bright ? 249 : 35;
+      let level = bright ? 249 : 35;
+      if (shadow && bright && y >= 305) level = 141;
       pixels.set([level, level, level, 255], (y * size + x) * 4);
     }
   }
@@ -112,6 +113,13 @@ test('removes bridged backdrop but never a white stripe above a closed seam', as
   expect((await inspectCutout(closed)).bytes).toBe(closed);
   const ambiguous = await checkedMask(input, ['mask_review_required']);
   expect(ambiguous).toBe(input);
+});
+
+test('a shadow blocking the exit flags the photo without erasing a possible seam', async () => {
+  const input = await garment(false, true).webp({ lossless: true }).toBuffer();
+  const warnings: string[] = [];
+  expect(await checkedMask(input, warnings)).toBe(input);
+  expect(warnings).toContain('mask_review_required');
 });
 
 test('editor checks cached 1200 px photos without regenerating the garment', async () => {

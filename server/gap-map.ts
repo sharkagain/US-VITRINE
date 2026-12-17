@@ -13,6 +13,10 @@ function tone(data: Pixels, i: number) {
 }
 
 export function inspectGaps(data: Pixels, w: number, h: number) {
+  return inspectRows(data, w, h, false);
+}
+
+function inspectRows(data: Pixels, w: number, h: number, shadowPass = false) {
   const start = new Int32Array(w).fill(h);
   const none = { start, review: false, repair: false };
   if (Math.min(w, h) < 70) return none;
@@ -23,10 +27,12 @@ export function inspectGaps(data: Pixels, w: number, h: number) {
   let fabric = 0;
   let opaque = 0;
   let whiteEdge = 0;
+  let shadow = false;
   const reach = new Int32Array(w).fill(h);
   const dark = new Uint8Array(w * h);
   const bright = new Uint8Array(w * h);
   for (let x = 0; x < w; x++) {
+    let base = h;
     for (let y = h - 1; y >= 0; y--) {
       const p = y * w + x;
       const i = 4 * p;
@@ -36,7 +42,14 @@ export function inspectGaps(data: Pixels, w: number, h: number) {
         bright[p] = 1;
         if (!x || !y || x === w - 1 || y === h - 1) whiteEdge++;
       }
-      if (reach[x] === y + 1 && (alpha <= 24 || level >= 178)) reach[x] = y;
+      if (base === h && alpha > 24) base = y;
+      if (reach[x] === y + 1) {
+        if (alpha <= 24 || level >= 178) reach[x] = y;
+        else if (level >= 110 && base - y < h * 0.045) {
+          shadow = true;
+          if (shadowPass) reach[x] = y;
+        }
+      }
       if (alpha < 144) continue;
       opaque++;
       l = Math.min(l, x);
@@ -160,6 +173,12 @@ export function inspectGaps(data: Pixels, w: number, h: number) {
         for (const x of bridge) start[x] = Math.min(start[x], reach[x]);
       } else review = true;
     }
+  }
+  // A grey strip may be a cast shadow or a real seam. Inspect beyond
+  // it only to request review. Never use that pass to delete pixels.
+  if (!repair && !review && shadow && !shadowPass) {
+    const behind = inspectRows(data, w, h, true);
+    if (behind.review || behind.repair) return { ...none, review: true };
   }
   return { start, repair, review };
 }
