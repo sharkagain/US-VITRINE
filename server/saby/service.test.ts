@@ -418,6 +418,26 @@ it.each([
     expect(second?.images).toEqual(first.images);
     expect(second?.published).toBe(published);
     expect(process).toHaveBeenCalledTimes(1);
+    if (mode === 'review') {
+      const current = t.store.get(first.id)!;
+      const approved = t.store.write(
+        { ...current, published: true },
+        current.id,
+        current.version,
+      );
+      service.afterEdit(current, approved);
+      service.begin('full', true);
+      for (let i = 0; i < 60; i++) await service.tick();
+      expect(t.store.get(first.id)).toMatchObject({
+        published: true,
+        images: first.images,
+      });
+      expect(
+        t.store.db
+          .prepare('SELECT local_images FROM saby_groups WHERE product_id=?')
+          .get(first.id),
+      ).toMatchObject({ local_images: 1 });
+    }
   },
 );
 it('price-only polling cannot silently import products when automatic import is off', async () => {

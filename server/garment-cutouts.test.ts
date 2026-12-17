@@ -231,7 +231,8 @@ test('release scans every slot, keeps order, refreshes Saby and safely retries',
         items: [{ id: draft.id, version }],
       })
       .expect(200);
-    expect(bulk.body.skipped['проверить фото']).toBe(1);
+    expect(bulk.body.skipped['файл фото не найден']).toBe(1);
+    expect(t.store.get(draft.id)?.published).toBe(false);
   } finally {
     await t.close();
   }

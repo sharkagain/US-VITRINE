@@ -15,7 +15,7 @@ import {
   titleCaseUS,
   unknownCategory,
 } from '../../shared/merchandise';
-import { readyIssue } from '../../shared/review';
+import { manualPublicationAdvisory, readyIssue } from '../../shared/review';
 import {
   useEffect,
   useLayoutEffect,
@@ -929,11 +929,9 @@ export function AdminPanel({
   const problem = (p: Product) =>
     unresolvedSale?.id === p.id
       ? 'проверить продажу'
-      : photoProblem(p) || readyIssue(p, data.sources?.[p.id]);
-  const needs = (p: Product) =>
-    !p.isDemo &&
-    !p.archivedAt &&
-    (p.published ? Boolean(photoProblem(p)) : Boolean(problem(p)));
+      : readyIssue(p, data.sources?.[p.id]);
+  const advisory = (p: Product) =>
+    photoProblem(p) || manualPublicationAdvisory(p, data.sources?.[p.id]);
   const searched = scoped.filter(
     (p) =>
       normalizeSearch(`${p.name} ${p.sku} ${p.brand} ${p.category}`).includes(
@@ -2069,9 +2067,15 @@ export function AdminPanel({
                         {p.category &&
                           p.category !== unknownCategory &&
                           ' · ' + p.category}
-                        {!p.archivedAt && needs(p) && (
-                          <span className="quick-issue">
-                            {p.published ? photoProblem(p) : problem(p)}
+                        {!p.archivedAt &&
+                          !p.isDemo &&
+                          !p.published &&
+                          problem(p) && (
+                            <span className="quick-issue">{problem(p)}</span>
+                          )}
+                        {!p.archivedAt && !p.isDemo && advisory(p) && (
+                          <span className="quick-advisory">
+                            Рекомендация: {advisory(p)}
                           </span>
                         )}
                       </p>

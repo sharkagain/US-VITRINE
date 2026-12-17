@@ -18,7 +18,7 @@ test('publish all photographed matches beyond first page with explicit confirmat
   const items = Array.from({ length: 74 }, (_, i) => ({
     id: 'bulk-photo-' + i,
     sku: 'US-' + String(i + 1).padStart(6, '0'),
-    name: 'ФУТБОЛКА НОМЕР ' + i,
+    name: i === 0 ? 'ФУТБОЛКА NINE' : 'ФУТБОЛКА НОМЕР ' + i,
     brand: 'Марка',
     category: i === 67 ? 'Без категории' : 'Футболки',
     price: 1000,
@@ -53,6 +53,7 @@ test('publish all photographed matches beyond first page with explicit confirmat
           brands: ['Марка'],
           categories: ['Футболки'],
           manager: 'test',
+          photoReview: ['/images/coat.jpg'],
         },
       });
     actual = route.request().postDataJSON() as NonNullable<typeof actual>;

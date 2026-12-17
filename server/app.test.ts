@@ -2112,11 +2112,12 @@ describe('Подготовка каталога', () => {
       })
       .expect(200);
     expect(res.body).toMatchObject({
-      done: 1,
-      skipped: { 'без фото': 1, 'сверить модель': 1, 'товар изменён': 1 },
+      done: 2,
+      skipped: { 'без фото': 1, 'товар изменён': 1 },
     });
     expect(store.get(first.id)?.published).toBe(true);
-    for (const p of [noPhoto, ambiguous, manual])
+    expect(store.get(ambiguous.id)?.published).toBe(true);
+    for (const p of [noPhoto, manual])
       expect(store.get(p.id)?.published).toBe(false);
   });
 });
@@ -2137,6 +2138,10 @@ it('publishes over 60 ready photographed drafts and identifies each blocked item
   });
   const unconfirmed = t.store.write({ ...fixture, stockConfirmed: false });
   const needsReview = t.store.write({ ...fixture, images: [review] });
+  const missingFile = t.store.write({
+    ...fixture,
+    images: ['/uploads/does-not-exist.webp'],
+  });
   const stale = t.store.write(fixture);
   const already = t.store.write({ ...fixture, published: true });
   const noPhoto = t.store.write({ ...fixture, images: [] });
@@ -2145,6 +2150,7 @@ it('publishes over 60 ready photographed drafts and identifies each blocked item
     unsized,
     unconfirmed,
     needsReview,
+    missingFile,
     { ...stale, version: stale.version + 1 },
     already,
   ];
@@ -2158,18 +2164,18 @@ it('publishes over 60 ready photographed drafts and identifies each blocked item
     })
     .expect(200);
   expect(result.body).toEqual({
-    done: 68,
+    done: 69,
     skipped: {
       'указать размеры': 1,
       'наличие не подтверждено': 1,
-      'проверить фото': 1,
+      'файл фото не найден': 1,
       'товар изменён': 1,
       'уже опубликован': 1,
     },
     skippedItems: [
       { id: unsized.id, reason: 'указать размеры' },
       { id: unconfirmed.id, reason: 'наличие не подтверждено' },
-      { id: needsReview.id, reason: 'проверить фото' },
+      { id: missingFile.id, reason: 'файл фото не найден' },
       { id: stale.id, reason: 'товар изменён' },
       { id: already.id, reason: 'уже опубликован' },
     ],
@@ -2179,7 +2185,11 @@ it('publishes over 60 ready photographed drafts and identifies each blocked item
     images: [image],
     stock: fixture.stock,
   });
-  for (const p of [unsized, unconfirmed, needsReview, stale, noPhoto])
+  expect(t.store.get(needsReview.id)).toMatchObject({
+    published: true,
+    images: [review],
+  });
+  for (const p of [unsized, unconfirmed, missingFile, stale, noPhoto])
     expect(t.store.get(p.id)).toMatchObject({
       published: false,
       version: p.version,

@@ -1316,7 +1316,6 @@ export function createApp(config: Config) {
     let done = 0;
     store.db.exec('BEGIN IMMEDIATE');
     try {
-      const marked = readyOnly ? markedPhotos(store) : new Set<string>();
       if (scope === 'catalogue') {
         const current = store
           .list()
@@ -1376,10 +1375,6 @@ export function createApp(config: Config) {
           skip(id, 'уже опубликован');
           continue;
         }
-        if (p.images.some((image) => marked.has(image))) {
-          skip(id, 'проверить фото');
-          continue;
-        }
         const issue = readyOnly ? readyIssue(p, source) : publicationIssue(p);
         if (issue || source?.archived) {
           skip(id, issue ?? 'исключён из СБИС');
@@ -1398,7 +1393,12 @@ export function createApp(config: Config) {
             'status' in error &&
             (error.status === 400 || error.status === 409)
           ) {
-            skip(id, 'требуется проверка карточки');
+            skip(
+              id,
+              error.message === 'Фотография не найдена'
+                ? 'файл фото не найден'
+                : 'требуется проверка карточки',
+            );
             continue;
           }
           throw error;

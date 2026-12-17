@@ -690,3 +690,8 @@ html[data-keyboard-open='true']
 .admin .admin-publication-switch button span {
   font-variant-numeric: tabular-nums;
 }
+.admin .quick-advisory {
+  display: block;
+  margin-top: 5px;
+  font-size: 13px;
+}

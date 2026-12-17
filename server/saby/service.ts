@@ -664,6 +664,22 @@ export class SabyService {
     this.saveLocalStock(next);
     const source = this.info(previous.id);
     if (!source) return;
+    const reviewedPhotos =
+      !previous.published &&
+      next.published &&
+      next.images.length > 0 &&
+      (source.issue === 'ml_mask_review' ||
+        next.images.some((image) => this.store.setting('gap-review:' + image)));
+    if (reviewedPhotos)
+      this.store.setSetting(
+        'saby_manual_photo_review:' + next.id,
+        JSON.stringify(next.images),
+      );
+    else if (
+      !next.published ||
+      JSON.stringify(previous.images) !== JSON.stringify(next.images)
+    )
+      this.store.setSetting('saby_manual_photo_review:' + next.id, '');
     // Colour is a separate manual correction. Locking the entire presentation
     // would also stop normal updates of the name, category and brand.
     if (previous.color !== next.color)
@@ -674,7 +690,8 @@ export class SabyService {
       )
       .run(
         next.published ? 0 : 1,
-        (next.published && next.images.length === 0) ||
+        reviewedPhotos ||
+          (next.published && next.images.length === 0) ||
           JSON.stringify(previous.images) !== JSON.stringify(next.images)
           ? 1
           : 0,
@@ -1757,6 +1774,12 @@ export class SabyService {
       previous.images.length === 0;
     const effectivePrice =
       previous && !c.updatePrices ? previous.price : price!;
+    const manualReviewedGallery =
+      !!group.local_images &&
+      !!previous?.published &&
+      previous.images.length > 0 &&
+      this.store.setting('saby_manual_photo_review:' + previous.id) ===
+        JSON.stringify(previous.images);
     const input = {
       stockConfirmed:
         c.inventoryMode === 'catalogue'
@@ -1798,7 +1821,7 @@ export class SabyService {
         !unlicensedImages &&
         !group.hidden &&
         !group.archived &&
-        (!pending || manualEmptyGallery) &&
+        (!pending || manualEmptyGallery || manualReviewedGallery) &&
         (previous?.published === true ||
           ((c.inventoryMode === 'catalogue'
             ? Object.values(local?.stock ?? previous?.stock ?? {}).some(

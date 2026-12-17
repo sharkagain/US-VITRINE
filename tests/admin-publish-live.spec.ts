@@ -67,6 +67,7 @@ test('мобильная админка реально публикует имп
     };
     const pending = add('ПОЗИЦИЯ СБИС БЕЗ КАТЕГОРИИ', 1, false, true);
     const ready = add('Свитшот из СБИС — готов', 1, true);
+    store.setSetting('gap-review:' + image, '1');
     // A migrated card can retain informational JSON fields. A status-only
     // change must not send them through the strict full editor schema.
     store.db.prepare('UPDATE products SET data=? WHERE id=?').run(
@@ -165,7 +166,9 @@ test('мобильная админка реально публикует имп
     );
 
     const list = card(ready.name);
-    await list.locator('.admin-more > summary').click();
+    await expect(
+      list.getByText('Рекомендация: Проверить фото № 1'),
+    ).toBeVisible();
     const response = page.waitForResponse(
       '**/api/admin/products/' + ready.id + '/publication',
     );
@@ -175,6 +178,7 @@ test('мобильная админка реально публикует имп
     expect((await response).status()).toBe(200);
     expect(store.get(ready.id)).toMatchObject({
       published: true,
+      images: [image],
       stock: { L: 1 },
       price: 24990.75,
     });
@@ -242,6 +246,9 @@ test('мобильная админка реально публикует имп
     expect(store.get(zero.id)?.published).toBe(false);
     await page.getByRole('button', { name: 'Отмена', exact: true }).click();
     await publishedView.click();
+    await expect(
+      list.getByText('Рекомендация: Проверить фото № 1'),
+    ).toBeVisible();
     await list.locator('.admin-more > summary').click();
     const menu = list.locator('.admin-more-menu');
     const unpublish = menu.getByRole('button', {
@@ -292,6 +299,7 @@ test('мобильная админка реально публикует имп
     await expect(page.getByText(/Опубликовано: 1/)).toBeVisible();
     expect(store.get(ready.id)).toMatchObject({
       published: true,
+      images: [image],
       stock: { L: 1 },
       price: 24990.75,
     });
