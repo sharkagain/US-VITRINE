@@ -3145,22 +3145,3 @@ body:has(#root > header) {
 #collection .product-visual .favorite::before {
   background: #f2efe9de;
 }
-.storefront-info:has(.shop-ink) {
-  position: relative;
-  isolation: isolate;
-}
-.storefront-info:has(.shop-ink)::before {
-  content: '';
-  position: absolute;
-  inset: auto 0 2px;
-  height: 235px;
-  z-index: -1;
-  pointer-events: none;
-  background: repeating-linear-gradient(
-    148deg,
-    transparent 0 26px,
-    #b6ada31c 27px 30px,
-    transparent 31px 48px
-  );
-  mask-image: radial-gradient(ellipse at 29% 92%, #000 0, transparent 66%);
-}

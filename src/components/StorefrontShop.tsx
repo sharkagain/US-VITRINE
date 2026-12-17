@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  ArrowRight,
   ArrowUpRight,
   ChevronRight,
   Clock3,
@@ -22,10 +23,15 @@ export function SpecialOrderCTA({
 }) {
   return (
     <aside className="special-order-cta" aria-label="Товар под заказ">
-      <h2>Не нашли то, что искали❓</h2>
+      <h2>Не нашли то, что искали?</h2>
       <p>Поможем оформить любой товар под заказ</p>
       <button type="button" disabled={disabled} onClick={onContact}>
-        связаться с менеджером ➡️
+        <span>Связаться с менеджером</span>
+        <ArrowRight
+          className="manager-cta-arrow"
+          size={17}
+          aria-hidden="true"
+        />
       </button>
     </aside>
   );

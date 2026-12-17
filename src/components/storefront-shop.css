@@ -189,8 +189,11 @@
   overflow: hidden;
   padding: 15px 13px;
   border-radius: 18px;
-  background: linear-gradient(120deg, #c2bfb4, #96948b);
-  color: #171715;
+  border: 1px solid #3b3935;
+  background:
+    radial-gradient(ellipse at 87% 22%, #45413a 0%, transparent 62%),
+    linear-gradient(118deg, #1d1c1b, #292725);
+  color: #f2efe9;
 }
 .shop-ink-about h2 {
   font-size: 10px;
@@ -212,7 +215,7 @@
   z-index: -1;
   right: 4%;
   top: 50%;
-  color: #252421;
+  color: #c9c0ad;
   font-size: clamp(39px, 17vw, 76px);
   font-weight: 850;
   letter-spacing: -0.08em;
@@ -224,7 +227,7 @@
   content: '';
   position: absolute;
   inset: -5% -8% -9%;
-  border: 1px solid #29282155;
+  border: 1px solid #d5c9b368;
   border-radius: 50%;
   transform: rotate(-8deg);
 }
@@ -263,19 +266,49 @@
   border-radius: 12px;
 }
 .shop-ink .special-order-cta {
-  display: block;
+  display: grid;
+  justify-items: center;
   width: 100%;
   max-width: none;
   margin: 0;
-  padding: 14px 12px 5px;
-  text-align: left;
+  padding: 14px 12px 8px;
+  text-align: center;
   border: 1px solid var(--shop-edge);
   background: #171716d9;
 }
+.special-order-cta button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
 .shop-ink .special-order-cta button {
   margin-top: 6px;
-  padding: 0;
+  padding: 0 8px;
   color: #e2d4b8;
+}
+.manager-cta-arrow {
+  flex: none;
+  transition: transform 170ms ease-out;
+}
+.special-order-cta
+  button:not(:disabled):is(:hover, :focus-visible, :active)
+  .manager-cta-arrow {
+  transform: translateX(4px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .shop-ink .special-order-cta button:not(:disabled) .manager-cta-arrow {
+    animation: manager-arrow-arrive 480ms 340ms ease-out;
+  }
+}
+@keyframes manager-arrow-arrive {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  55% {
+    transform: translateX(5px);
+  }
 }
 @keyframes shop-reveal {
   from {
@@ -300,7 +333,13 @@
   .shop-map-providers:not([hidden]) {
     animation: none;
   }
-  .shop-route-chevron {
+  .shop-route-chevron,
+  .manager-cta-arrow {
     transition: none;
+  }
+  .special-order-cta
+    button:not(:disabled):is(:hover, :focus-visible, :active)
+    .manager-cta-arrow {
+    transform: none;
   }
 }

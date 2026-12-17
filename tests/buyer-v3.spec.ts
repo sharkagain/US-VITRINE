@@ -55,7 +55,7 @@ test('выдача 0, 1, 387 и 501: состояние, поиск и заде�
     'Не удалось загрузить каталог',
   );
   await expect(
-    page.getByRole('heading', { name: 'Не нашли то, что искали❓' }),
+    page.getByRole('heading', { name: 'Не нашли то, что искали?' }),
   ).toHaveCount(0);
 });
 
@@ -338,13 +338,13 @@ test('магазин: часы, маршрут на месте и заказ т�
   await expect(specialOrder).toHaveCount(0);
   await search.fill('Отсутствующая модель 000357');
   await expect(
-    specialOrder.getByRole('heading', { name: 'Не нашли то, что искали❓' }),
+    specialOrder.getByRole('heading', { name: 'Не нашли то, что искали?' }),
   ).toBeVisible();
   await expect(
     specialOrder.getByText('Поможем оформить любой товар под заказ'),
   ).toBeVisible();
   await expect(
-    specialOrder.getByRole('button', { name: 'связаться с менеджером ➡️' }),
+    specialOrder.getByRole('button', { name: 'Связаться с менеджером' }),
   ).toBeVisible();
 
   await page

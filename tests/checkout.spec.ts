@@ -97,10 +97,10 @@ test('два входа под заказ, кодирование запроса
   ).toHaveCount(0);
   await page.getByLabel('Поиск товаров').fill('модель & + #42 🖤');
   await expect(
-    page.getByRole('heading', { name: 'Не нашли то, что искали❓' }),
+    page.getByRole('heading', { name: 'Не нашли то, что искали?' }),
   ).toBeVisible();
   await page
-    .getByRole('button', { name: 'связаться с менеджером ➡️', exact: true })
+    .getByRole('button', { name: 'Связаться с менеджером', exact: true })
     .click();
   await expect
     .poll(() => page.evaluate(() => (window as any).links.length))
@@ -122,7 +122,7 @@ test('два входа под заказ, кодирование запроса
     .click();
   await page
     .getByRole('complementary', { name: 'Товар под заказ' })
-    .getByRole('button', { name: 'связаться с менеджером ➡️', exact: true })
+    .getByRole('button', { name: 'Связаться с менеджером', exact: true })
     .click();
   await expect
     .poll(() => page.evaluate(() => (window as any).links.length))
