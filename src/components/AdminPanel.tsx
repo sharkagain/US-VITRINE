@@ -179,7 +179,7 @@ export function AdminPanel({
       'unpublished',
     ),
     [photoFilter, setPhotoFilter] = useState('all'),
-    [unspecifiedStockOnly, setUnspecifiedStockOnly] = useState(false),
+    [zeroStockOnly, setZeroStockOnly] = useState(false),
     [selecting, setSelecting] = useState(false),
     [selected, setSelected] = useState<string[]>([]),
     [bulkTarget, setBulkTarget] = useState<BulkTarget | null>(null),
@@ -944,17 +944,17 @@ export function AdminPanel({
   const publishedView = publication === 'published';
   const drafts = searched.filter((p) => !p.published);
   const publishedProducts = searched.filter((p) => p.published);
-  const candidates = unspecifiedStockOnly
-    ? drafts.filter((p) => !p.hasSizes)
-    : drafts;
+  const noStock = (p: Product) =>
+    !Object.values(p.stock ?? {}).some((quantity) => quantity > 0);
+  const candidates = zeroStockOnly ? drafts.filter(noStock) : drafts;
   const matchesPhotos = (p: Product) =>
     photoFilter === 'all' ||
     (photoFilter === 'with' ? p.images.length > 0 : p.images.length === 0);
   const withPhotos = candidates.filter((p) => p.images.length > 0).length;
   const photoScope = candidates.filter(matchesPhotos);
   const list = publishedView ? publishedProducts : photoScope;
-  const unspecifiedStockCount = drafts.filter(
-    (p) => !p.hasSizes && matchesPhotos(p),
+  const zeroStockCount = drafts.filter(
+    (p) => noStock(p) && matchesPhotos(p),
   ).length;
   const visible = list.slice(0, visibleCount);
   const selectedIds = new Set(selected);
@@ -1840,14 +1840,14 @@ export function AdminPanel({
                   <button
                     className="admin-unspecified-stock-filter"
                     type="button"
-                    aria-pressed={unspecifiedStockOnly}
+                    aria-pressed={zeroStockOnly}
                     onClick={() => {
-                      setUnspecifiedStockOnly((current) => !current);
+                      setZeroStockOnly((current) => !current);
                       resetSelection();
                     }}
                   >
-                    Не указан остаток
-                    <span aria-hidden="true">{unspecifiedStockCount}</span>
+                    Без остатка
+                    <span aria-hidden="true">{zeroStockCount}</span>
                   </button>
                 </div>
               )}

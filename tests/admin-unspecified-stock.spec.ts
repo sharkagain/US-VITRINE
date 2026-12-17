@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { testInitData } from './telegram-fixture';
 for (const width of [320, 393]) {
   test(
-    'Не указан остаток: фильтр по отсутствию размеров · ' + width,
+    'Без остатка: количества по вариантам и общий остаток · ' + width,
     async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });
       await page.route('https://telegram.org/js/telegram-web-app.js', (r) =>
@@ -18,9 +18,9 @@ for (const width of [320, 393]) {
       const products = [
         {
           id: 'one',
-          name: 'БЕЗ РАЗМЕРА В НАЛИЧИИ',
+          name: 'ОПУБЛИКОВАННЫЙ НОЛЬ',
           hasSizes: false,
-          stock: { 'Без размера': 3 },
+          stock: { 'Без размера': 0 },
           sizes: [],
           images: [],
           published: true,
@@ -43,11 +43,38 @@ for (const width of [320, 393]) {
           images: [],
           published: false,
         },
+        {
+          id: 'four',
+          name: 'РАЗМЕРЫ С ОСТАТКОМ',
+          hasSizes: true,
+          stock: { S: 0, L: 2 },
+          sizes: ['S', 'L'],
+          images: ['/images/coat.jpg'],
+          published: false,
+        },
+        {
+          id: 'five',
+          name: 'СУМКА В НАЛИЧИИ',
+          hasSizes: false,
+          stock: { 'Без размера': 3 },
+          sizes: [],
+          images: [],
+          published: false,
+        },
+        {
+          id: 'six',
+          name: 'РАЗМЕРЫ БЕЗ КОЛИЧЕСТВ',
+          hasSizes: true,
+          stock: {},
+          sizes: ['M'],
+          images: ['/images/coat.jpg'],
+          published: false,
+        },
       ].map((p, i) => ({
         ...p,
         sku: 'US-90000' + i,
         brand: 'STONE ISLAND',
-        category: 'Свитшоты',
+        category: p.id === 'five' ? 'Сумки' : 'Свитшоты',
         version: 1,
         isDemo: false,
         stockConfirmed: true,
@@ -63,11 +90,11 @@ for (const width of [320, 393]) {
       const cards = page.locator('.product-admin-card');
       const group = page.locator('.admin-catalog-filter-grid');
       const filter = group.getByRole('button', {
-        name: 'Не указан остаток',
+        name: 'Без остатка',
         exact: true,
       });
-      await expect(cards).toHaveCount(2);
-      await expect(filter.locator('span')).toHaveText('1');
+      await expect(cards).toHaveCount(5);
+      await expect(filter.locator('span')).toHaveText('3');
       const bounds = await group.locator('button').evaluateAll((nodes) =>
         nodes.map((el) => {
           const b = el.getBoundingClientRect();
@@ -94,14 +121,30 @@ for (const width of [320, 393]) {
       }
       await filter.click();
       await expect(filter).toHaveAttribute('aria-pressed', 'true');
+      await expect(cards).toHaveCount(3);
+      await expect(cards.filter({ hasText: 'С РАЗМЕРОМ НОЛЬ' })).toHaveCount(1);
+      await expect(cards.filter({ hasText: 'РАЗМЕРЫ С ОСТАТКОМ' })).toHaveCount(
+        0,
+      );
+      await expect(cards.filter({ hasText: 'СУМКА В НАЛИЧИИ' })).toHaveCount(0);
+      const photoFilter = group.getByRole('button', {
+        name: 'С фото',
+        exact: true,
+      });
+      await photoFilter.click();
       await expect(cards).toHaveCount(1);
-      await expect(cards.filter({ hasText: 'С РАЗМЕРОМ НОЛЬ' })).toHaveCount(0);
+      await expect(cards).toContainText('РАЗМЕРЫ БЕЗ КОЛИЧЕСТВ');
+      const search = page.getByLabel('Поиск в админ-панели');
+      await search.fill('УСЛОВНО НЕ НАЙДЁТСЯ');
+      await expect(cards).toHaveCount(0);
+      await expect(filter.locator('span')).toHaveText('0');
+      await search.clear();
       const views = page.getByRole('group', { name: 'Статус публикации' });
       await views
         .getByRole('button', { name: 'Опубликованные', exact: true })
         .click();
       await expect(cards).toHaveCount(1);
-      await expect(cards).toContainText('БЕЗ РАЗМЕРА В НАЛИЧИИ');
+      await expect(cards).toContainText('ОПУБЛИКОВАННЫЙ НОЛЬ');
       await expect(group).toHaveCount(0);
       await views
         .getByRole('button', { name: 'Черновики', exact: true })
@@ -109,7 +152,7 @@ for (const width of [320, 393]) {
       await expect(filter).toHaveAttribute('aria-pressed', 'true');
       await expect(filter.locator('span')).toHaveText('1');
       await expect(cards).toHaveCount(1);
-      await expect(cards).toContainText('БЕЗ РАЗМЕРА НОЛЬ');
+      await expect(cards).toContainText('РАЗМЕРЫ БЕЗ КОЛИЧЕСТВ');
     },
   );
 }
