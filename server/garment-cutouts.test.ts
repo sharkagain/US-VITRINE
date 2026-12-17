@@ -243,14 +243,12 @@ test('selected items process every photo once and ignore unrelated, empty or sta
     const bytes = await garment(true).webp({ lossless: true }).toBuffer();
     const first = await t.upload(await garment().jpeg().toBuffer());
     const second = await t.upload(await garment(true).jpeg().toBuffer());
-    const photo = vi
-      .spyOn(globalThis, 'fetch')
-      .mockImplementation(
-        async () =>
-          new Response(new Uint8Array(bytes), {
-            headers: { 'Content-Type': 'image/webp' },
-          }),
-      );
+    const photo = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async () =>
+        new Response(new Uint8Array(bytes), {
+          headers: { 'Content-Type': 'image/webp' },
+        }),
+    );
     const a = t.store.write({
       ...product,
       images: [first, second],

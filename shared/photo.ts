@@ -32,3 +32,13 @@ export const photoCleanupLut = (cleanup: number) =>
     const alpha = value / 255;
     return Math.round(value * (1 - 0.55 * cleanup * (1 - alpha) ** 2));
   });
+
+export type PhotoProgress = {
+  id: string;
+  total: number;
+  done: number;
+  updated: number;
+  skipped: number;
+  failed: number;
+  finished: boolean;
+};

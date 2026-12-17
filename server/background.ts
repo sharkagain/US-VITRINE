@@ -8,7 +8,11 @@ import { z } from 'zod';
 import { rateLimit } from 'express-rate-limit';
 import type { Store } from './database';
 import type { User } from '../shared/types';
-import { galleryPhotoLimit, photoSuffix } from '../shared/photo';
+import {
+  galleryPhotoLimit,
+  photoSuffix,
+  type PhotoProgress,
+} from '../shared/photo';
 import { editAlpha } from './photo-edits';
 import { checkedMask, inspectCutout } from './cutout';
 import {
@@ -315,16 +319,7 @@ export function registerBackground(
   }
   if (batch) {
     const selection = '/api/admin/images/selected';
-    type Progress = {
-      id: string;
-      total: number;
-      done: number;
-      updated: number;
-      skipped: number;
-      failed: number;
-      finished: boolean;
-    };
-    const latest = new Map<number, Progress>();
+    const latest = new Map<number, PhotoProgress>();
     app.get(selection + '/:id', (req, res) => {
       const job = latest.get(actor(req).id);
       if (!job || job.id !== req.params.id)
@@ -363,7 +358,7 @@ export function registerBackground(
         return res
           .status(503)
           .json({ error: 'Обработка фото выключена. Исходники сохранены.' });
-      const job: Progress = {
+      const job: PhotoProgress = {
         id: randomUUID(),
         total: items.length,
         done: 0,
@@ -414,15 +409,10 @@ export function registerBackground(
             const images = previous.images.map(
               (path) => replacements.get(path) ?? path,
             );
-            store.db.exec('BEGIN IMMEDIATE');
-            try {
+            store.transaction(() => {
               batch.update(previous, images);
               store.audit(user, 'process-selected-photos', id, previous);
-              store.db.exec('COMMIT');
-            } catch (e) {
-              store.db.exec('ROLLBACK');
-              throw e;
-            }
+            });
             job.updated += previous.images.filter((path) =>
               replacements.has(path),
             ).length;

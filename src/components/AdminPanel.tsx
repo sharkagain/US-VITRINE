@@ -10,7 +10,7 @@ import { readyIssue } from '../../shared/review';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ImagePlus, X } from 'lucide-react';
 import './AdminActions.css';
-import { galleryPhotoLimit } from '../../shared/photo';
+import { galleryPhotoLimit, type PhotoProgress } from '../../shared/photo';
 import { publicationIssue } from '../../shared/publication';
 import { NO_SIZE, type Product, type Session } from '../../shared/types';
 import { api } from '../api';
@@ -125,17 +125,8 @@ export function AdminPanel({
   const busy = useRef(false);
   const galleryInput = useRef<HTMLInputElement>(null);
   const editorGeneration = useRef(0);
-  type Job = {
-    id: string;
-    total: number;
-    done: number;
-    updated: number;
-    skipped: number;
-    failed: number;
-    finished: boolean;
-  };
   const jobKey = 'vitrina-picked-photos-' + actor;
-  const [job, setJob] = useState<Job | null>(null);
+  const [job, setJob] = useState<PhotoProgress | null>(null);
   const [visibleCount, setVisibleCount] = useState(60);
   const [stockProductId, setStockProductId] = useState<string>();
   const [serverVersion, setServerVersion] = useState<Product | null>(null);
@@ -306,6 +297,64 @@ export function AdminPanel({
           : 'Сервер пока не подтвердил продажу. Не создавайте новую отметку: повторите ту же попытку или закройте её.',
     );
   };
+  useEffect(() => {
+    if (!session.isAdmin) return;
+    let id = job?.id;
+    if (!id) {
+      try {
+        id = localStorage.getItem(jobKey) || undefined;
+      } catch {}
+    }
+    if (!id) return;
+    const url = '/api/admin/images/selected/' + encodeURIComponent(id);
+    let stopped = false;
+    let timer: number;
+    let retries = 0;
+    const poll = async () => {
+      try {
+        const current = await api<PhotoProgress>(url);
+        if (stopped) return;
+        retries = 0;
+        if (current.finished) {
+          try {
+            localStorage.removeItem(jobKey);
+          } catch {}
+          setJob(null);
+          setNotice(
+            'Готово · обновлено фото ' +
+              current.updated +
+              ' · без изменений ' +
+              current.skipped +
+              ' · ошибок ' +
+              current.failed,
+          );
+          void load();
+          window.dispatchEvent(new Event('catalog-updated'));
+          return;
+        }
+        setJob(current);
+        timer = window.setTimeout(poll, 1500);
+      } catch (e) {
+        if (stopped) return;
+        if (++retries < 4) {
+          timer = window.setTimeout(poll, 3000);
+          return;
+        }
+        try {
+          localStorage.removeItem(jobKey);
+        } catch {}
+        setJob(null);
+        setError(
+          'Не удалось получить статус обработки. Обновите список товаров.',
+        );
+      }
+    };
+    void poll();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [job?.id, jobKey, session.isAdmin]);
   if (!session.isAdmin)
     return (
       <section className="admin">
@@ -727,7 +776,7 @@ export function AdminPanel({
     setError('');
     setBulkTarget(null);
     try {
-      const current = await api<Job>('/api/admin/images/selected', {
+      const current = await api<PhotoProgress>('/api/admin/images/selected', {
         method: 'POST',
         body: JSON.stringify({
           items: picked.map(({ id, version }) => ({ id, version })),
@@ -746,64 +795,6 @@ export function AdminPanel({
       setLoading(false);
     }
   };
-  useEffect(() => {
-    if (!session.isAdmin) return;
-    let id = job?.id;
-    if (!id) {
-      try {
-        id = localStorage.getItem(jobKey) || undefined;
-      } catch {}
-    }
-    if (!id) return;
-    const url = '/api/admin/images/selected/' + encodeURIComponent(id);
-    let stopped = false;
-    let timer: number;
-    let retries = 0;
-    const poll = async () => {
-      try {
-        const current = await api<Job>(url);
-        if (stopped) return;
-        retries = 0;
-        if (current.finished) {
-          try {
-            localStorage.removeItem(jobKey);
-          } catch {}
-          setJob(null);
-          setNotice(
-            'Готово · обновлено фото ' +
-              current.updated +
-              ' · без изменений ' +
-              current.skipped +
-              ' · ошибок ' +
-              current.failed,
-          );
-          void load();
-          window.dispatchEvent(new Event('catalog-updated'));
-          return;
-        }
-        setJob(current);
-        timer = window.setTimeout(poll, 1500);
-      } catch (e) {
-        if (stopped) return;
-        if (++retries < 4) {
-          timer = window.setTimeout(poll, 3000);
-          return;
-        }
-        try {
-          localStorage.removeItem(jobKey);
-        } catch {}
-        setJob(null);
-        setError(
-          'Не удалось получить статус обработки. Обновите список товаров.',
-        );
-      }
-    };
-    void poll();
-    return () => {
-      stopped = true;
-      window.clearTimeout(timer);
-    };
-  }, [job?.id, jobKey, session.isAdmin]);
   const prepareBulk = (
     action: BulkAction,
     products: Product[],
