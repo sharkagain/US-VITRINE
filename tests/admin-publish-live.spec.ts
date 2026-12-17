@@ -237,16 +237,17 @@ test('мобильная админка реально публикует имп
     await list.locator('.admin-more > summary').click();
     const menu = list.locator('.admin-more-menu');
     const unpublish = menu.getByRole('button', {
-      name: 'Снять с публикации',
+      name: 'Скрыть',
       exact: true,
     });
-    await expect(menu.locator('button').first()).toHaveText(
-      'Снять с публикации',
-    );
+    await expect(menu.locator('button').first()).toHaveText('Скрыть');
+    await expect(unpublish).toHaveCount(1);
     await expect(
       menu.getByText('Остатки и продажа', { exact: true }),
     ).toHaveCount(0);
-    await expect(menu.getByText('Скрыть', { exact: true })).toHaveCount(0);
+    await expect(
+      menu.getByText('Снять с публикации', { exact: true }),
+    ).toHaveCount(0);
     const beforeUnpublish = store.get(ready.id)!;
     expect((await fetch(backend + '/api/products/' + ready.id)).ok).toBe(true);
     const patch = page.waitForRequest((req) =>
