@@ -65,7 +65,9 @@ async function examine(bytes, ml, maySegment) {
   const prediction = await ml.process(bytes);
   if (
     ml.qualityWarnings.some((warning) =>
-      ['mask_review_required', 'mask_uncertain', 'mask_coverage'].includes(warning),
+      ['mask_review_required', 'mask_uncertain', 'mask_coverage'].includes(
+        warning,
+      ),
     )
   )
     return review;
@@ -76,9 +78,7 @@ async function examine(bytes, ml, maySegment) {
   if (!bounds || !height) return review;
   const centered = await renderCentered(mask.bytes, bounds, height);
   const final = await inspectCutout(centered);
-  return final.review
-    ? review
-    : { state: 'segmented', bytes: final.bytes };
+  return final.review ? review : { state: 'segmented', bytes: final.bytes };
 }
 
 export async function scanGallery(directory, { apply = false, ml } = {}) {
@@ -108,9 +108,7 @@ export async function scanGallery(directory, { apply = false, ml } = {}) {
       'SELECT p.data FROM products p LEFT JOIN saby_groups g ON g.product_id=p.id WHERE p.id=? AND coalesce(g.hidden,0)<>2 AND coalesce(g.archived,0)=0',
     );
     const setting = db.prepare('SELECT value FROM settings WHERE key=?');
-    const source = db.prepare(
-      'SELECT source FROM image_variants WHERE path=?',
-    );
+    const source = db.prepare('SELECT source FROM image_variants WHERE path=?');
     const proof = db.prepare(
       'SELECT warnings FROM photo_processing WHERE path=?',
     );
@@ -139,14 +137,21 @@ export async function scanGallery(directory, { apply = false, ml } = {}) {
       );
       if (!result.bytes) return result;
       if (result.bytes.length > maxBytes) return review;
-      const centered = result.state === 'segmented' || image.endsWith('-a5.webp');
-      const target = '/uploads/' + randomUUID() + (centered ? '-a5.webp' : '-a3.webp');
+      const centered =
+        result.state === 'segmented' || image.endsWith('-a5.webp');
+      const target =
+        '/uploads/' + randomUUID() + (centered ? '-a5.webp' : '-a3.webp');
       if (apply)
         await writeFile(join(directory, target.slice(1)), result.bytes, {
           flag: 'wx',
           mode: 0o600,
         });
-      return { state: result.state, target, original: prior || image, warnings };
+      return {
+        state: result.state,
+        target,
+        original: prior || image,
+        warnings,
+      };
     }
 
     // Only keep small descriptors in memory. All files for a card are
@@ -163,8 +168,9 @@ export async function scanGallery(directory, { apply = false, ml } = {}) {
         for (const [image, result] of entries) {
           const key = 'gap-review:' + image;
           if (result.state === 'review') {
-            db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)')
-              .run(key, '1');
+            db.prepare(
+              'INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
+            ).run(key, '1');
             continue;
           }
           db.prepare('DELETE FROM settings WHERE key=?').run(key);
@@ -172,7 +178,10 @@ export async function scanGallery(directory, { apply = false, ml } = {}) {
           const { target, original, warnings } = result;
           replacements.set(image, target);
           if (cache.has(image)) continue;
-          db.prepare('INSERT INTO media(path,createdAt) VALUES(?,?)').run(target, now);
+          db.prepare('INSERT INTO media(path,createdAt) VALUES(?,?)').run(
+            target,
+            now,
+          );
           db.prepare(
             "INSERT INTO image_variants(path,source,background) VALUES(?,?,'stone')",
           ).run(target, original);
@@ -183,26 +192,29 @@ export async function scanGallery(directory, { apply = false, ml } = {}) {
             target,
             image,
           );
-          db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)').run(
-            'gap-fixed:' + image,
-            target,
-          );
+          db.prepare(
+            'INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
+          ).run('gap-fixed:' + image, target);
         }
         if (replacements.size) {
           const replace = (s) => replacements.get(s) ?? s;
           p.images = p.images.map(replace);
-          if (Array.isArray(p.modelImages)) p.modelImages = p.modelImages.map(replace);
+          if (Array.isArray(p.modelImages))
+            p.modelImages = p.modelImages.map(replace);
           p.version++;
           p.updatedAt = now;
-          const update = db.prepare(
-            'UPDATE products SET data=? WHERE id=? AND data=?',
-          ).run(JSON.stringify(p), id, previous);
+          const update = db
+            .prepare('UPDATE products SET data=? WHERE id=? AND data=?')
+            .run(JSON.stringify(p), id, previous);
           if (update.changes !== 1) throw Error('Версия карточки изменилась');
-          const audit = db.prepare(
-            "INSERT INTO audit(actor,action,target,createdAt) VALUES(0,'check-gallery',?,?)",
-          ).run(id, now);
-          db.prepare('INSERT INTO product_audit(audit_id,previous) VALUES(?,?)')
-            .run(audit.lastInsertRowid, previous);
+          const audit = db
+            .prepare(
+              "INSERT INTO audit(actor,action,target,createdAt) VALUES(0,'check-gallery',?,?)",
+            )
+            .run(id, now);
+          db.prepare(
+            'INSERT INTO product_audit(audit_id,previous) VALUES(?,?)',
+          ).run(audit.lastInsertRowid, previous);
         }
         db.exec('COMMIT');
         return true;
@@ -223,7 +235,8 @@ export async function scanGallery(directory, { apply = false, ml } = {}) {
       const entries = new Map();
       for (const image of p.images) {
         if (entries.has(image)) continue;
-        const result = cache.get(image) ?? (await prepare(image).catch(() => review));
+        const result =
+          cache.get(image) ?? (await prepare(image).catch(() => review));
         entries.set(image, result);
       }
       stats.photos += p.images.length;
@@ -239,7 +252,9 @@ export async function scanGallery(directory, { apply = false, ml } = {}) {
           stats.conflicts++;
           for (const [image, value] of entries) {
             if (value.target && !cache.has(image))
-              await unlink(join(directory, value.target.slice(1))).catch(() => {});
+              await unlink(join(directory, value.target.slice(1))).catch(
+                () => {},
+              );
           }
           console.warn('Карточка пропущена', sku);
           continue;
@@ -271,15 +286,23 @@ if (import.meta.main) {
     throw Error('Укажите --check или --apply');
   sharp.cache(false);
   sharp.concurrency(1);
-  const { stats } = await scanGallery(process.env.DATA_DIR || '/data', { apply });
+  const { stats } = await scanGallery(process.env.DATA_DIR || '/data', {
+    apply,
+  });
   console.log(
     'Проверка фото завершена.',
-    'Товаров', stats.products,
-    'фото', stats.photos,
-    apply ? 'заменено' : 'возможных замен', stats.changed,
-    'на проверку', stats.review,
-    'без фото', stats.empty,
-    'конфликты', stats.conflicts,
+    'Товаров',
+    stats.products,
+    'фото',
+    stats.photos,
+    apply ? 'заменено' : 'возможных замен',
+    stats.changed,
+    'на проверку',
+    stats.review,
+    'без фото',
+    stats.empty,
+    'конфликты',
+    stats.conflicts,
   );
   if (stats.conflicts) process.exitCode = 2;
 }

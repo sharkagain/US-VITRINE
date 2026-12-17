@@ -183,6 +183,24 @@ class GarmentGapTests(unittest.TestCase):
         self.assertEqual(n,0)
         np.testing.assert_array_equal(result,a)
 
+    def test_low_alpha_haze_between_dark_sleeves_preserves_tie_and_closed_print(self):
+        from ai.matte import trim_gap_haze
+        gray=np.ones((240,240),np.float32)
+        a=np.zeros_like(gray)
+        gray[20:205,30:210]=.16
+        a[20:205,30:210]=1.
+        for left in [49,119,166]:
+            gray[115:205,left:left+10]=1.
+            a[115:205,left:left+10]=.31
+        a[172:180,119:129]=1.
+        gray[172:180,119:129]=.23
+        a[115:205,166:176]=.98
+        self.assertGreater(trim_gap_haze(a,gray),500)
+        self.assertEqual(a[134,51],0.)
+        self.assertGreater(a[148,124],.3)
+        self.assertEqual(a[174,125],1.)
+        self.assertGreater(a[150,168],.95)
+
     def test_long_bent_exterior_channel_stays_open(self):
         from ai.matte import exterior_low
         mask=np.zeros((320,320),bool)

@@ -267,6 +267,33 @@ def clear_open_backdrop(alpha, rgb):
     result[cleared]=0
     return result,count
 
+def trim_gap_haze(alpha, gray):
+    """Clear weak white spill between contrasting edges at guide resolution."""
+    h, w = gray.shape
+    if min(h, w) < 70 or np.mean((gray > .94) & (alpha < .04)) < .05:
+        return 0
+    # Require a narrow passage to the bottom, including curved sleeves.
+    # An opaque stripe, a tie or a seam blocks the path.
+    edge = (gray < .62) & (alpha > .75)
+    passage = ((gray > .93) & (alpha < .67)) | (alpha < .04)
+    reach = passage[-1].copy()
+    count = 0
+    for y in range(h - 2, int(.35*h), -1):
+        reach = passage[y] & (reach | np.r_[False, reach[:-1]] | np.r_[reach[1:], False])
+        if not np.any(reach & (alpha[y] > .015)):
+            continue
+        indices = np.flatnonzero(edge[y])
+        if indices.size < 2:
+            continue
+        gaps = np.flatnonzero((np.diff(indices) >= 3) & (np.diff(indices) < .085*w))
+        for i in gaps:
+            l, r = indices[i]+1, indices[i+1]
+            clear = reach[l:r] & (gray[y,l:r] > .93) & (alpha[y,l:r] <= .58)
+            count += int(np.count_nonzero(clear & (alpha[y,l:r] > .015)))
+            alpha[y,l:r][clear] = 0.
+    return count
+
+
 def box_mean(value, radius):
     # Float64 integral avoids cancellation; float32 output at bounded guide resolution.
     padded=np.pad(value,((radius,radius),(radius,radius)),mode='edge')
@@ -326,5 +353,7 @@ def refine(image, prediction, box, cleanup=.4):
         # Keep a localized core rather than enlarging low-confidence bounds.
         np.maximum(refined, np.where(minimum >= .40, minimum, 0), out=refined)
         floor_img.close()
+    if trim_gap_haze(refined, gray):
+        warnings.append('sleeve_haze_cleared')
     result=Image.fromarray(np.uint8(refined*255)).resize(image.size,Image.Resampling.LANCZOS)
     return result,warnings

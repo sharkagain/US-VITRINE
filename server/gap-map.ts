@@ -129,8 +129,7 @@ export function inspectGaps(data: Pixels, w: number, h: number) {
   for (const gap of gaps) {
     if (!gap || gap.white < Math.max(14, opaque * 0.0007)) continue;
     const supported =
-      gap.strong &&
-      ((pair && gap !== gaps[1]) || gap.open > gap.pixels * 0.12);
+      gap.strong && ((pair && gap !== gaps[1]) || gap.open > gap.pixels * 0.12);
     if (!supported) {
       review = true;
       continue;
@@ -150,8 +149,7 @@ export function inspectGaps(data: Pixels, w: number, h: number) {
     const bridge: number[] = [];
     for (let x = from; x < to; x++) {
       const y = reach[x];
-      if (y < hem - height * 0.07 || y <= t + height * 0.72 || y > b)
-        continue;
+      if (y < hem - height * 0.07 || y <= t + height * 0.72 || y > b) continue;
       if (b - y > height * 0.08) continue;
       if (!dark[(y - 2) * w + x] || !dark[(y - 4) * w + x]) continue;
       bridge.push(x);

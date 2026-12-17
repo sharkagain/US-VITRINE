@@ -283,7 +283,9 @@ export function registerBackground(
           if (original !== image && /-a5\.webp$/.test(image)) {
             const meta = await sharp(filename(image)).metadata();
             if (meta.hasAlpha && meta.width === 1200 && meta.height === 1200) {
-              const check = await inspectCutout(await readFile(filename(image)));
+              const check = await inspectCutout(
+                await readFile(filename(image)),
+              );
               if (!check.review) {
                 const url = check.changed
                   ? (

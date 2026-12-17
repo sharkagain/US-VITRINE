@@ -11,6 +11,8 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Check formatting and show fixes on failure
+        id: formatting
+        continue-on-error: true
         run: |
           npm run format:check || {
             npm run format
@@ -25,6 +27,9 @@ jobs:
           python3 -m venv /tmp/vitrina-mask-tests
           /tmp/vitrina-mask-tests/bin/pip install --no-cache-dir numpy==2.3.5 pillow==12.1.0
           /tmp/vitrina-mask-tests/bin/python -m unittest ai.test_matte
+      - name: Require formatted code
+        if: steps.formatting.outcome == 'failure'
+        run: exit 1
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
@@ -35,7 +40,6 @@ jobs:
           path: test-results/
 
   docker:
-    needs: check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

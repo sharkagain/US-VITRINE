@@ -121,6 +121,10 @@ class ReleaseTests(unittest.TestCase):
 
     def test_update_3_keeps_ai_off_when_background_is_not_running(self):
         self.updater.update(self.target,with_ai=False,preserve_ai=True)
+        photos=next(i for i,e in enumerate(self.events) if 'scripts/audit-gallery.mjs' in e)
+        public=next(i for i,e in enumerate(self.events) if e[0]=='curl')
+        self.assertGreater(photos,public)
+        self.assertIn('--apply',self.events[photos])
         self.assertTrue(self.app_new);self.assertFalse(self.background)
         self.assertFalse(any('build' in e and 'background' in e for e in self.events))
         self.assertFalse(any('ai/download-model.py' in e for e in self.events))

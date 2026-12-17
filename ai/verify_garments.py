@@ -15,14 +15,17 @@ def check(name, points):
             raise AssertionError(name + ': invalid alpha or dimensions')
         alpha = np.asarray(image.getchannel('A'))
     samples = []
+    errors = []
     for x, y, keep in points:
         mean = float(alpha[y-3:y+4, x-3:x+4].mean()) / 255
         samples.append(round(mean,3))
         if (keep and mean < .85) or (not keep and mean > .12):
-            raise AssertionError(f'{name} {x},{y}: keep={keep}, alpha={mean:.3f}')
+            errors.append(f'{name} {x},{y}: keep={keep}, alpha={mean:.3f}')
     if 'mask_review_required' in warnings:
         raise AssertionError(name + ': rejected mask')
     print(name, 'alpha at reference points', samples, 'warnings', warnings, flush=True)
+    if errors:
+        raise AssertionError(', '.join(errors))
 
 if __name__ == '__main__':
     service.session = service.load_model()
